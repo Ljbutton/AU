@@ -16,18 +16,9 @@ public sealed class NullLog : ILog
 }
 
 /// <summary>Forwards to three delegates, so the plugin can hand over BepInEx's logger.</summary>
-public sealed class DelegateLog : ILog
+public sealed class DelegateLog(Action<string> info, Action<string> warn, Action<string> error) : ILog
 {
-    private readonly Action<string> _info, _warn, _error;
-
-    public DelegateLog(Action<string> info, Action<string> warn, Action<string> error)
-    {
-        _info = info;
-        _warn = warn;
-        _error = error;
-    }
-
-    public void Info(string message) => _info(message);
-    public void Warn(string message) => _warn(message);
-    public void Error(string message) => _error(message);
+    public void Info(string message) => info(message);
+    public void Warn(string message) => warn(message);
+    public void Error(string message) => error(message);
 }

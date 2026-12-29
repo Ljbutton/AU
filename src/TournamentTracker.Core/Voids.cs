@@ -31,45 +31,37 @@ public sealed partial class TournamentSession
             Reply(makeVoid
                 ? $"Game {current.Name} is void: it's kept for the record but won't count. Restart when ready."
                 : $"Game {current.Name} counts again.", true);
-            return;
         }
-
-        var game = LastGame;
-        if (game == null)
-        {
-            Reply($"No game to {(makeVoid ? "void" : "unvoid")} since the mod started: pick the game in The Button's Referee tab, under Games.", false);
-            return;
-        }
-        VoidFinished(game, makeVoid, reason, true);
+        else if (LastGame != null) VoidFinished(LastGame, makeVoid, reason, isPublic: true);
+        else Reply($"No game to {(makeVoid ? "void" : "unvoid")} since the mod started: pick the game in The Button's Referee tab, under Games.");
     }
 
     /// <summary>Voids (or brings back) a finished game, waiting for Submit or already sent, and says so.</summary>
     /// <param name="isPublic">The line for the game's chat goes to everyone.</param>
-    private void VoidFinished(GameRecord game, bool makeVoid, string reason, bool isPublic)
+    private void VoidFinished(GameRecord game, bool makeVoid, string reason, bool isPublic = false)
     {
         if (game.Voided == makeVoid)
         {
-            Reply($"Game {game.Name} is already {(makeVoid ? "void" : "counted")}.", false);
+            Reply($"Game {game.Name} is already {(makeVoid ? "void" : "counted")}.");
             return;
         }
-        SetVoid(game, makeVoid, reason);
+        ApplyVoid(game, makeVoid, reason);
+        _points = null;
         if (IsWaiting(game))
         {
-            SaveHeld();
-            Reply(makeVoid ? $"Game {game.Name} is void: it won't count, and won't go to Discord." : $"Game {game.Name} counts again (still waiting for Submit).", false);
+            Reply(makeVoid ? $"Game {game.Name} is void: it won't count, and won't go to Discord." : $"Game {game.Name} counts again (still waiting for Submit).");
             return;
         }
         string text = SharedResults.VoidNotice(game);
         Reply(text, isPublic);
-        AnnounceVoid(game, text);
+        AnnounceChange(game, text);
     }
 
     /// <summary>Tells Discord, and republishes the game so the combined standings pick it up.</summary>
-    private void AnnounceVoid(GameRecord game, string text)
+    private void AnnounceChange(GameRecord game, string text)
     {
         if (Shared != null) ShowInCombinedNow(game);
         var message = new WebhookMessage { Username = ReportFormatter.BotName, Content = text };
-        string url = _settings.StatsWebhookUrl;
         if (_settings.Mode == TrackerMode.Preliminary)
         {
             // The new copy of the data file is what the organiser's job goes by.
@@ -78,12 +70,9 @@ public sealed partial class TournamentSession
             return;
         }
 
-        Post(url, message);
+        Post(_settings.StatsWebhookUrl, message);
         if (Shared != null) Chain(() => PublishAndPostStandingsAsync(game));
-        else if (_settings.PostLeaderboardAfterEachGame)
-        {
-            Post(url, LeaderboardMessage());
-        }
+        else if (_settings.PostLeaderboardAfterEachGame) Post(_settings.StatsWebhookUrl, LeaderboardMessage());
     }
 
     /// <summary>
@@ -92,77 +81,78 @@ public sealed partial class TournamentSession
     /// </summary>
     private async Task SettleVoidsAsync(SharedLoad load)
     {
-        if (Shared == null || load.Unsettled.Count == 0) return;
         string lobby = LobbyLabel();
-        foreach (var file in load.Unsettled)
+        foreach (var (game, file, commands) in load.Unsettled)
         {
-            var game = load.GameRecords.FirstOrDefault(g => g.Id == file.Key);
-            if (game == null || !game.Host.Same(lobby)) continue;
-            var commands = load.Voids.Where(v => v.Game == game && !v.Settled).ToList();
-            string key = string.Join(",", commands.Select(c => c.Command.MessageId));
-            if (!_settledVoids.Add(key)) continue;
-            if (!await Shared.SettleVoidAsync(Shared.ChannelId, game, file.Value, commands).ConfigureAwait(false))
-            {
-                _settledVoids.Remove(key);
-                continue;
-            }
+            if (!game.Host.Same(lobby)) continue;
             var built = commands.Select(c => c.Command.MessageId).ToList();
-            _mainThread.Enqueue(() => MatchLocal(game.Id, game.Voided, game.VoidReason, built));
+            string key = string.Join(",", built);
+            if (!_settledVoids.Add(key)) continue;
+            if (await Shared!.SettleVoidAsync(Shared.ChannelId, game, file, commands).ConfigureAwait(false))
+                _mainThread.Enqueue(() => MatchLocal(game.Id, game.Voided, game.VoidReason, built));
+            else _settledVoids.Remove(key);
         }
     }
 
     private void MatchLocal(string id, bool voided, string reason, List<string> built)
     {
-        var game = LastGame != null && LastGame.Id == id ? LastGame : LoadGameFile(id);
+        var game = LastGame?.Id == id ? LastGame : LoadGameFile(id);
         if (game == null) return;
         // Keep the referee's commands on the local copy, so a later !void or !unvoid here builds on them.
         game.VoidCommands.AddRange(built.Where(b => !game.VoidCommands.Contains(b)));
         if (game.Voided == voided)
         {
-            TrySave(() => SaveGameFile(game), "game record");
+            SaveGameFile(game);
             return;
         }
         ApplyVoid(game, voided, reason);
-        SaveStatsAndGame(game);
-        Reply(voided ? $"A referee voided game {game.Name}." : $"A referee brought back game {game.Name}.", false);
+        Reply(voided ? $"A referee voided game {game.Name}." : $"A referee brought back game {game.Name}.");
     }
 
-    /// <summary>Takes a counted game out of the totals, rounds and impostor counts as it's voided (or back in), and marks it.</summary>
+    /// <summary>Marks the game void (or not), takes it out of everything it counts in (or puts it back), and saves.</summary>
     private void ApplyVoid(GameRecord game, bool voided, string reason)
     {
-        if (voided && game.Counted) { Store.Remove(game); CountRoundGame(game, -1); CountImpostorGames(game, -1); }
+        if (voided && game.Counted) Count(game, -1);
         game.Voided = voided;
         game.VoidReason = voided ? reason : "";
-        if (!voided && game.Counted) { Store.Apply(game); CountRoundGame(game, 1); CountImpostorGames(game, 1); }
+        if (!voided && game.Counted) Count(game, 1);
+        SaveStatsAndGame(game);
+    }
+
+    /// <summary>Puts a counted game into the totals, its round and the impostor rotation (1), or takes it out again (-1).</summary>
+    private void Count(GameRecord game, int change)
+    {
+        if (change > 0) Store.Apply(game);
+        else Store.Remove(game);
+        CountRoundGame(game, change);
+        CountImpostorGames(game, change);
     }
 
     /// <summary>Saves the totals and the game's file after the game changed.</summary>
     private void SaveStatsAndGame(GameRecord game)
     {
         TrySave(() => Store.Save(_statsPath), "stats");
-        TrySave(() => SaveGameFile(game), "game record");
+        SaveGameFile(game);
     }
 
     private static readonly string[] GameFileSuffixes = { "", "-abandoned", "-void" };
 
-    private void SaveGameFile(GameRecord game)
+    private string GamePath(string id, string suffix) => Path.Combine(_gamesDir, $"game-{id}{suffix}.json");
+
+    private void SaveGameFile(GameRecord game) => TrySave(() =>
     {
         // The new copy is saved whole first; only then does a copy under another name (before a void, say) go.
         string tag = game.Voided ? "-void" : game.Counted ? "" : "-abandoned";
-        string path = Path.Combine(_gamesDir, $"game-{game.Id}{tag}.json");
-        SafeFile.WriteAllText(path, JsonSerializer.Serialize(game, JsonAs.Indented));
+        SafeFile.WriteAllText(GamePath(game.Id, tag), JsonSerializer.Serialize(game, JsonAs.Indented));
         foreach (var suffix in GameFileSuffixes)
-        {
-            string old = Path.Combine(_gamesDir, $"game-{game.Id}{suffix}.json");
-            if (suffix != tag && File.Exists(old)) File.Delete(old);
-        }
-    }
+            if (suffix != tag && File.Exists(GamePath(game.Id, suffix))) File.Delete(GamePath(game.Id, suffix));
+    }, "game record");
 
     private GameRecord? LoadGameFile(string id)
     {
         foreach (var suffix in GameFileSuffixes)
         {
-            string path = Path.Combine(_gamesDir, $"game-{id}{suffix}.json");
+            string path = GamePath(id, suffix);
             if (!File.Exists(path)) continue;
             try { return JsonSerializer.Deserialize<GameRecord>(File.ReadAllText(path)); }
             catch (Exception e) { _log.Error($"Could not read {path}: {e.Message}"); }

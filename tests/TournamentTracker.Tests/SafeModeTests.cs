@@ -215,17 +215,16 @@ public class SafeModeTests : IDisposable
     }
 
     [Fact]
-    public void The_status_has_the_versions_and_the_choice()
+    public void It_has_the_versions_and_the_choice()
     {
         var safe = new SafeMode(_dir.Path, NullLog.Instance, "2026.10.20", "2026.9.29-pre");
-        var status = safe.Status();
-        Assert.True(status.On);
-        Assert.Equal("2026.10.20", status.GameVersion);
-        Assert.Equal("2026.9.29", status.BuiltFor);
-        Assert.False(status.Overridden);
-        Assert.Contains("newer", status.Reason);
+        Assert.True(safe.On);
+        Assert.Equal("2026.10.20", safe.GameVersion);
+        Assert.Equal("2026.9.29", safe.BuiltFor);
+        Assert.False(safe.Overridden);
+        Assert.Contains("newer", safe.Reason);
 
-        var unknown = new SafeMode(_dir.Path, NullLog.Instance, null, null).Status();
+        var unknown = new SafeMode(_dir.Path, NullLog.Instance, null, null);
         Assert.False(unknown.On);
         Assert.Null(unknown.GameVersion);
         Assert.Null(unknown.BuiltFor);

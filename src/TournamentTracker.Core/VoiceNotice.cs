@@ -12,11 +12,9 @@ public sealed partial class TournamentSession
     /// </summary>
     private void VoiceNoticeCommand()
     {
-        string? token = _settings.AutoMute.BotTokens.FirstOrDefault();
-        string? channel = token == null ? null : GameVoiceChannel(Players);
-        if (token == null || channel == null)
+        if (BotToken is not { } token || GameVoiceChannel(VoiceMembers) is not { } channel)
         {
-            Reply("No voice channel found for this lobby (automute with a bot, and players in voice, are needed).", false);
+            Reply("No voice channel found for this lobby (automute with a bot, and players in voice, are needed).");
             return;
         }
         var now = _clock();
@@ -24,7 +22,7 @@ public sealed partial class TournamentSession
         {
             if (_voiceNoticeAt.TryGetValue(channel, out var at) && now - at < TimeSpan.FromMinutes(30))
             {
-                Reply("The voice notice is already up in this lobby's voice channel.", false);
+                Reply("The voice notice is already up in this lobby's voice channel.");
                 return;
             }
             _voiceNoticeAt[channel] = now;
@@ -34,6 +32,6 @@ public sealed partial class TournamentSession
             var result = await _rest.PostMessageAsync(token, channel, VoiceNoticeText).ConfigureAwait(false);
             if (!result.Ok) lock (_voiceNoticeAt) _voiceNoticeAt.Remove(channel);
         });
-        Reply("Posted the voice notice in this lobby's voice channel.", false);
+        Reply("Posted the voice notice in this lobby's voice channel.");
     }
 }

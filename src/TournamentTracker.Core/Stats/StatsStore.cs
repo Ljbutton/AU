@@ -44,7 +44,6 @@ public sealed class PlayerTotals
 /// <summary>Cumulative per-player totals for one tournament, persisted as JSON.</summary>
 public sealed class StatsStore
 {
-
     public string Tournament { get; set; } = "";
     public int GamesRecorded { get; set; }
     public int CrewWins { get; set; }
@@ -54,9 +53,9 @@ public sealed class StatsStore
     /// <summary>Games finished per lobby label, counted or not, so each host's games number 1, 2, 3…</summary>
     public Dictionary<string, int> GamesByHost { get; set; } = new();
 
-    public int NextGameNumber(string host) => (GamesByHost.TryGetValue(host, out var n) ? n : 0) + 1;
+    public int NextGameNumber(string host) => GamesByHost.GetValueOrDefault(host) + 1;
 
-    public void NoteFinished(GameRecord game) => GamesByHost[game.Host] = Math.Max(game.GameNumber, GamesByHost.TryGetValue(game.Host, out var n) ? n : 0);
+    public void NoteFinished(GameRecord game) => GamesByHost[game.Host] = Math.Max(game.GameNumber, GamesByHost.GetValueOrDefault(game.Host));
 
     public void Apply(GameRecord game)
     {
@@ -72,8 +71,6 @@ public sealed class StatsStore
 
     private void Add(GameRecord game, int n)
     {
-        if (game.Winner == null) return;
-
         GamesRecorded += n;
         if (game.Winner == Outcome.Impostors) ImpostorWins += n;
         else CrewWins += n;
@@ -85,12 +82,7 @@ public sealed class StatsStore
 
         foreach (var p in game.Players)
         {
-            if (!Players.TryGetValue(p.Key, out var t))
-            {
-                t = new PlayerTotals { Key = p.Key };
-                Players[p.Key] = t;
-            }
-
+            if (!Players.TryGetValue(p.Key, out var t)) Players[p.Key] = t = new PlayerTotals { Key = p.Key };
             if (n > 0)
             {
                 t.Name = p.Name;
@@ -132,14 +124,15 @@ public sealed class StatsStore
         }
     }
 
-    public IReadOnlyList<PlayerTotals> Leaderboard() => Players.Values
-        .OrderByDescending(t => t.Points)
-        .ThenByDescending(t => t.Wins)
-        .ThenByDescending(t => t.Kills)
-        .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-        .ToList();
+    public IReadOnlyList<PlayerTotals> Leaderboard() => Rank(Players.Values, t => t);
 
-    public PlayerTotals? Find(string key) => Players.TryGetValue(key, out var t) ? t : null;
+    /// <summary>The order of every table: points, then wins, then kills, then the name.</summary>
+    public static List<T> Rank<T>(IEnumerable<T> rows, Func<T, PlayerTotals> of) => rows
+        .OrderByDescending(r => of(r).Points)
+        .ThenByDescending(r => of(r).Wins)
+        .ThenByDescending(r => of(r).Kills)
+        .ThenBy(r => of(r).Name, StringComparer.OrdinalIgnoreCase)
+        .ToList();
 
     /// <summary>The saved totals; a fresh store when there are none. A corrupt file must never stop a tournament game: a copy is kept (stats.json.corrupt-…) and it starts over.</summary>
     public static StatsStore Load(string path, string tournament, Action<string>? warn = null) =>

@@ -53,8 +53,8 @@ public sealed class GameRecord
 
     public double DurationSeconds => ((EndedUtc ?? StartedUtc) - StartedUtc).TotalSeconds;
 
-    public GamePlayer? ById(byte playerId) => Players.FirstOrDefault(p => p.PlayerId == playerId);
-    public GamePlayer? ByKey(string key) => Players.FirstOrDefault(p => p.Key == key);
+    public GamePlayer? ById(byte? playerId) => Players.FirstOrDefault(p => p.PlayerId == playerId);
+    public GamePlayer? ByKey(string? key) => Players.FirstOrDefault(p => p.Key == key);
 }
 
 public sealed class GamePlayer
@@ -168,19 +168,13 @@ public sealed class TimelineEvent
 }
 
 /// <summary>One cast vote as the game reports it: raw player ids plus the special skip/missed ids.</summary>
-public readonly struct VoteCast
+public readonly struct VoteCast(byte voterId, byte votedForId)
 {
     public const byte DeadVote = 252;
     public const byte SkippedVote = 253;
     public const byte MissedVote = 254;
     public const byte HasNotVoted = 255;
 
-    public VoteCast(byte voterId, byte votedForId)
-    {
-        VoterId = voterId;
-        VotedForId = votedForId;
-    }
-
-    public byte VoterId { get; }
-    public byte VotedForId { get; }
+    public byte VoterId { get; } = voterId;
+    public byte VotedForId { get; } = votedForId;
 }

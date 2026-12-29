@@ -21,35 +21,30 @@ public static class SafeFile
     public const string CorruptMark = ".corrupt-";
 
     /// <summary>A side file this old is left over from a crash (a save in progress is never this slow).</summary>
-    public static readonly TimeSpan LeftoverAge = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan LeftoverAge = TimeSpan.FromMinutes(1);
 
-    private const int Tries = 5;
+    /// <summary>How often a busy file is tried, and the first wait before trying again (doubling each time).</summary>
+    private const int Tries = 5, RetryMs = 15;
     private static readonly UTF8Encoding Utf8 = new(false);
 
     // Saves of the same file in this program take turns (several threads save some files); different files never wait on each other.
     private static readonly ConcurrentDictionary<string, object> Locks = new(StringComparer.OrdinalIgnoreCase);
     private static object LockFor(string fullPath) => Locks.GetOrAdd(fullPath, _ => new object());
 
-    /// <summary>The first wait before trying a busy file again (doubling each time; five tries in all).</summary>
-    internal static int RetryMs = 15;
-
-    /// <summary>Like File.WriteAllText (UTF-8 without a byte order mark), but safely.</summary>
-    public static void WriteAllText(string path, string text) => WriteAllText(path, text, Utf8);
-
-    /// <summary>Like File.WriteAllText with an encoding (its byte order mark first, if it has one), but safely.</summary>
-    public static void WriteAllText(string path, string text, Encoding encoding)
+    /// <summary>Like File.WriteAllText (UTF-8 without a byte order mark; another encoding's mark is written first), but safely.</summary>
+    public static void WriteAllText(string path, string text, Encoding? encoding = null)
     {
-        byte[] preamble = encoding.GetPreamble();
+        encoding ??= Utf8;
         byte[] body = encoding.GetBytes(text);
         Write(path, s =>
         {
-            if (preamble.Length > 0) s.Write(preamble, 0, preamble.Length);
-            s.Write(body, 0, body.Length);
+            s.Write(encoding.GetPreamble());
+            s.Write(body);
         });
     }
 
     /// <summary>Like File.WriteAllBytes, but safely.</summary>
-    public static void WriteAllBytes(string path, byte[] bytes) => Write(path, s => s.Write(bytes, 0, bytes.Length));
+    public static void WriteAllBytes(string path, byte[] bytes) => Write(path, s => s.Write(bytes));
 
     /// <summary>
     /// Writes the file through <paramref name="write"/> (its folder made first): into the side file,
@@ -109,13 +104,13 @@ public static class SafeFile
 
     private static bool Busy(Exception e) =>
         e is UnauthorizedAccessException
-        || e is IOException && !(e is FileNotFoundException) && !(e is DirectoryNotFoundException) && !(e is PathTooLongException)
+        || e is IOException and not (FileNotFoundException or DirectoryNotFoundException or PathTooLongException)
            && (!OperatingSystem.IsWindows() || (e.HResult & 0xFFFF) is SharingViolation or LockViolation);   // elsewhere (tests) the codes differ
 
     /// <summary>The file's text, read without stopping another program from saving it meanwhile (tried again while it's busy).</summary>
     public static string ReadAllText(string path) => Retry(_ =>
     {
-        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var f = OpenShared(path);
         using var r = new StreamReader(f, Utf8, detectEncodingFromByteOrderMarks: true);
         return r.ReadToEnd();
     });
@@ -123,11 +118,13 @@ public static class SafeFile
     /// <summary>The file's bytes, read the same way as <see cref="ReadAllText"/>.</summary>
     public static byte[] ReadAllBytes(string path) => Retry(_ =>
     {
-        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var f = OpenShared(path);
         using var m = new MemoryStream();
         f.CopyTo(m);
         return m.ToArray();
     });
+
+    private static FileStream OpenShared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     /// <summary>
     /// Reads and parses the file. Null when there's no file (or <paramref name="parse"/> gives null).
@@ -139,15 +136,14 @@ public static class SafeFile
     public static T? ReadOrRecover<T>(string path, Func<string, T?> parse, Action<string>? warn = null) where T : class
     {
         if (string.IsNullOrEmpty(path)) return null;
-        RemoveLeftover(path);
+        RemoveLeftover(new FileInfo(path + TempSuffix));
         string text;
         try
         {
             if (!File.Exists(path)) return null;
             text = ReadAllText(path);
         }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         try
         {
             if (text.Trim().Length == 0) throw new InvalidDataException("the file is empty");
@@ -167,7 +163,7 @@ public static class SafeFile
     /// its path. A copy of the same contents made earlier is used again rather than made twice.
     /// Null when there's no file or it can't be copied.
     /// </summary>
-    public static string? KeepCorrupt(string path, DateTime? utcNow = null)
+    public static string? KeepCorrupt(string path)
     {
         try
         {
@@ -176,11 +172,10 @@ public static class SafeFile
             byte[] now = ReadAllBytes(path);
             var last = Directory.GetFiles(dir, name + CorruptMark + "*").OrderBy(f => f, StringComparer.Ordinal).LastOrDefault();
             if (last != null && new FileInfo(last).Length == now.Length && ReadAllBytes(last).AsSpan().SequenceEqual(now)) return last;
-            string stamp = (utcNow ?? DateTime.UtcNow).ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-            string to = Path.Combine(dir, name + CorruptMark + stamp);
-            for (int i = 2; File.Exists(to); i++) to = Path.Combine(dir, name + CorruptMark + stamp + "-" + i);
-            File.WriteAllBytes(to, now);
-            return to;
+            string to = Path.Combine(dir, name + CorruptMark + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)), free = to;
+            for (int i = 2; File.Exists(free); i++) free = to + "-" + i;
+            File.WriteAllBytes(free, now);
+            return free;
         }
         catch (Exception) { return null; }
     }
@@ -192,21 +187,17 @@ public static class SafeFile
         if (at < 0) return null;
         string stamp = fileName.Substring(at + CorruptMark.Length);
         if (stamp.Length > 14) stamp = stamp.Substring(0, 14);
-        return DateTime.TryParseExact(stamp, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : (DateTime?)null;
+        return DateTime.TryParseExact(stamp, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : null;
     }
 
     /// <summary>The name of a file saving leaves next to the real one for a moment (a side file), or of a kept broken copy.</summary>
     public static bool IsSideFile(string fileName) =>
         fileName.EndsWith(TempSuffix, StringComparison.OrdinalIgnoreCase) || fileName.IndexOf(CorruptMark, StringComparison.Ordinal) >= 0;
 
-    /// <summary>Removes the file's side file when a crash left it there (one older than <see cref="LeftoverAge"/>).</summary>
-    public static void RemoveLeftover(string path)
+    /// <summary>Removes a side file when a crash left it there (one older than <see cref="LeftoverAge"/>).</summary>
+    private static void RemoveLeftover(FileInfo temp)
     {
-        try
-        {
-            var temp = new FileInfo(path + TempSuffix);
-            if (temp.Exists && DateTime.UtcNow - temp.LastWriteTimeUtc > LeftoverAge) temp.Delete();
-        }
+        try { if (temp.Exists && DateTime.UtcNow - temp.LastWriteTimeUtc > LeftoverAge) temp.Delete(); }
         catch (Exception) { }
     }
 
@@ -219,8 +210,7 @@ public static class SafeFile
             if (!dir.Exists) return;
             // The pattern also matches longer extensions on Windows (".tmpl"): only exact side files go.
             foreach (var f in dir.EnumerateFiles("*" + TempSuffix))
-                if (f.Name.EndsWith(TempSuffix, StringComparison.OrdinalIgnoreCase) && DateTime.UtcNow - f.LastWriteTimeUtc > LeftoverAge)
-                    try { f.Delete(); } catch (Exception) { }
+                if (f.Name.EndsWith(TempSuffix, StringComparison.OrdinalIgnoreCase)) RemoveLeftover(f);
         }
         catch (Exception) { }
     }

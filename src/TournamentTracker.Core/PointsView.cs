@@ -21,7 +21,7 @@ public sealed partial class TournamentSession
         _nextPoints = now + PointsInterval;
 
         var local = LocalGameFilesRead();
-        string key = $"{Combined?.GameRecords.Count}|{Combined?.GetHashCode()}|{Round}|{LobbyLabel()}|{Links.Version}|{local.Count}|{(local.Count > 0 ? local.Max(f => f.LastWriteTimeUtc).Ticks : 0)}";
+        string key = $"{Combined?.GameRecords.Count}|{Combined?.GetHashCode()}|{Round}|{LobbyLabel()}|{Links.Version}|{local.Count}|{(local.Count > 0 ? local.Max(x => x.File.LastWriteTimeUtc).Ticks : 0)}";
         if (_points != null && key == _pointsKey) return _points;
         _pointsKey = key;
         try { _points = BuildPoints(); }
@@ -31,33 +31,24 @@ public sealed partial class TournamentSession
 
     // This PC's game files, listed and read off the game's main thread (every few seconds, with
     // the points view): what the last look found, each file with its game.
-    private volatile List<(FileInfo File, GameRecord? Game)> _localGames = new List<(FileInfo, GameRecord?)>();
-    private readonly Dictionary<string, (DateTime Written, GameRecord? Game)> _localGameCache = new Dictionary<string, (DateTime, GameRecord?)>();
+    private volatile List<(FileInfo File, GameRecord? Game)> _localGames = new();
     private int _localGamesQueued;
 
     /// <summary>The game files as last read (and another look queued). Inline (tests, tools): read now.</summary>
-    private List<FileInfo> LocalGameFilesRead()
+    private List<(FileInfo File, GameRecord? Game)> LocalGameFilesRead()
     {
-        if (System.Threading.Interlocked.Exchange(ref _localGamesQueued, 1) == 0)
+        if (Interlocked.Exchange(ref _localGamesQueued, 1) == 0)
             Work.Post(() =>
             {
                 try
                 {
-                    var list = new List<(FileInfo, GameRecord?)>();
-                    lock (_localGameCache)
-                        foreach (var f in LocalGameFiles())
-                        {
-                            if (!_localGameCache.TryGetValue(f.FullName, out var known) || known.Written != f.LastWriteTimeUtc)
-                            {
-                                _localGameCache[f.FullName] = known = (f.LastWriteTimeUtc, ReadGameFile(f.FullName));
-                            }
-                            list.Add((f, known.Game));
-                        }
-                    _localGames = list;
+                    // Only a file written since the last look is read again.
+                    var known = _localGames.ToDictionary(x => (x.File.FullName, x.File.LastWriteTimeUtc), x => x.Game);
+                    _localGames = LocalGameFiles().Select(f => (f, known.TryGetValue((f.FullName, f.LastWriteTimeUtc), out var game) ? game : ReadGameFile(f.FullName))).ToList();
                 }
-                finally { System.Threading.Interlocked.Exchange(ref _localGamesQueued, 0); }
+                finally { Interlocked.Exchange(ref _localGamesQueued, 0); }
             });
-        return _localGames.Select(x => x.File).ToList();
+        return _localGames;
     }
 
     private List<FileInfo> LocalGameFiles()
@@ -71,10 +62,11 @@ public sealed partial class TournamentSession
     }
 
     /// <summary>This PC's saved games for the tournament (every game file in the games folder).</summary>
-    private List<GameRecord> LocalGames(List<FileInfo>? files = null) =>
-        (files ?? LocalGameFiles()).Select(f => ReadGameFile(f.FullName)).Where(g => g != null).Select(g => g!).ToList();
+    private List<GameRecord> LocalGames() => LocalGameFiles().Select(f => ReadGameFile(f.FullName)).OfType<GameRecord>().ToList();
 
-    /// <summary>A saved game, or null when its file can't be read.</summary>
+    /// <summary>The same as last read by <see cref="LocalGameFilesRead"/>.</summary>
+    private IEnumerable<GameRecord> LocalGamesRead => _localGames.Select(x => x.Game).OfType<GameRecord>();
+
     private static GameRecord? ReadGameFile(string path)
     {
         try { return JsonSerializer.Deserialize<GameRecord>(File.ReadAllText(path)); }
@@ -84,32 +76,27 @@ public sealed partial class TournamentSession
     private object BuildPoints()
     {
         bool combined = Combined != null;
-        IReadOnlyList<GameRecord> games = Combined?.GameRecords ?? _localGames.Where(x => x.Game != null).Select(x => x.Game!).ToList();
+        var games = Combined?.GameRecords ?? LocalGamesRead.ToList();
         var counted = games.Where(g => g.Counted).ToList();
         var sections = new List<object>();
-        string lobby = LobbyLabel();
 
-        if (_settings.Mode == TrackerMode.Tournament && Round > 0)
+        if (InTournament && Round > 0)
         {
-            int played = Stats.Standings.GamesPlayed(games, lobby, Round);
-            sections.Add(Section($"Round {Round} · {(lobby.Length > 0 ? lobby + "'s lobby" : "this lobby")}",
-                $"After game {played} of {_settings.GamesPerRound}. The top {_settings.AdvanceCount} move on.",
-                Stats.Standings.Lobby(games, lobby, Round, _settings.AdvanceCount, _settings.GamesPerRound), _settings.AdvanceCount, withTotal: Round > 1));
+            sections.Add(Section($"Round {Round} · {LobbyName("this lobby")}",
+                $"After game {Standings.GamesPlayed(games, LobbyLabel(), Round)} of {_settings.GamesPerRound}. The top {_settings.AdvanceCount} move on.",
+                LobbyRows(games, Round), _settings.AdvanceCount, withTotal: Round > 1));
             if (combined)
                 sections.Add(Section($"Round {Round} · every lobby", "Players move on per lobby, so there's no cut line here.",
-                    Stats.Standings.Round(games, Round, _settings.AdvanceCount, _settings.GamesPerRound), 0, withTotal: Round > 1));
+                    RoundRows(games), 0, withTotal: Round > 1));
         }
-        var all = Stats.Standings.Build(counted, "").Leaderboard()
-            .Select(t => new StandingRow { Stats = t, Total = t.Points }).ToList();
-        string allNote = _settings.Mode == TrackerMode.Tournament
-            ? "Every counted game in every round" + (combined ? ", every lobby." : " this lobby played.")
-            : _settings.Mode == TrackerMode.Preliminary
-                ? "Every counted game in this lobby. The organiser's bot posts the combined preliminary board every 10 minutes."
-                : "Every counted game in this lobby.";
         // In the first round the running total is the round table again: only show it once there's more.
-        bool sameAsRound = _settings.Mode == TrackerMode.Tournament && Round > 0 && counted.All(g => g.Round == Round);
-        if (!sameAsRound)
-            sections.Add(Section(_settings.Mode == TrackerMode.Tournament ? "Running total" : "Leaderboard", allNote, all, 0, withTotal: false));
+        if (!InTournament || Round <= 0 || counted.Any(g => g.Round != Round))
+        {
+            var all = Standings.Build(counted, "").Leaderboard().Select(t => new StandingRow { Stats = t, Total = t.Points }).ToList();
+            string note = InTournament ? "Every counted game in every round" + (combined ? ", every lobby." : " this lobby played.")
+                : "Every counted game in this lobby." + (_settings.Mode == TrackerMode.Preliminary ? " The organiser's bot posts the combined preliminary board every 10 minutes." : "");
+            sections.Add(Section(InTournament ? "Running total" : "Leaderboard", note, all, 0, withTotal: false));
+        }
 
         return new
         {
@@ -140,7 +127,7 @@ public sealed partial class TournamentSession
             Impostor = $"{r.Stats.ImpostorWins}/{r.Stats.ImpostorGames}",
             r.Stats.Kills,
             Votes = $"{r.Stats.CorrectVotes}✓ {r.Stats.IncorrectVotes}✗",
-            Advancing = r.Advancing,
+            r.Advancing,
         }).ToList(),
     };
 }

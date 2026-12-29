@@ -124,7 +124,7 @@ public sealed partial class TournamentSession
         if (arg == "on" || arg == "off")
         {
             AutoMute.Enabled = arg == "on";
-            _autoMuteOff = !AutoMute.Enabled;
+            _state.AutoMuteOff = !AutoMute.Enabled;
             SaveState();
         }
         Reply(AutoMute.Enabled ? "Automute is ON." : "Automute is OFF: the bot won't touch anyone's voice (you can use AutoMuteUs instead). It stays off until you turn it on.", false);

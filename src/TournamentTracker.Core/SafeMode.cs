@@ -8,32 +8,22 @@ namespace TournamentTracker;
 /// so is the game-libraries package the mod is built against, so comparing the two dates says
 /// whether the game is newer than anything the mod was checked with.
 /// </summary>
-public readonly struct GameDate : IComparable<GameDate>, IEquatable<GameDate>
+public readonly struct GameDate(int year, int month, int day) : IComparable<GameDate>
 {
     // Year, month and day anywhere in the text, so "2026.9.29", "v2026.9.29s", "2026.9.29.1" and a
     // package version such as "2026.9.29-patch" all read the same.
     private static readonly Regex DatePattern = new(@"(?<!\d)(\d{4})[._\-](\d{1,2})[._\-](\d{1,2})(?!\d)", RegexOptions.CultureInvariant);
 
-    public GameDate(int year, int month, int day)
-    {
-        Year = year;
-        Month = month;
-        Day = day;
-    }
-
-    public int Year { get; }
-    public int Month { get; }
-    public int Day { get; }
+    public int Year { get; } = year;
+    public int Month { get; } = month;
+    public int Day { get; } = day;
 
     /// <summary>The date in a version text, or null when it has none (or an impossible one).</summary>
     public static GameDate? Parse(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        var m = DatePattern.Match(text);
-        if (!m.Success) return null;
-        return Make(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
-            int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture),
-            int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture));
+        var m = DatePattern.Match(text ?? "");
+        int Part(int group) => int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture);
+        return m.Success ? Make(Part(1), Part(2), Part(3)) : null;
     }
 
     /// <summary>
@@ -41,16 +31,7 @@ public readonly struct GameDate : IComparable<GameDate>, IEquatable<GameDate>
     /// day × 50 + revision, the game's own Constants.GetVersion). The revision is left out, so the
     /// host authority flag (+25 on the revision) doesn't change it.
     /// </summary>
-    public static GameDate? FromBroadcastVersion(int version)
-    {
-        if (version <= 0) return null;
-        int year = version / 25000;
-        version -= year * 25000;
-        int month = version / 1800;
-        version -= month * 1800;
-        int day = version / 50;
-        return Make(year, month, day);
-    }
+    public static GameDate? FromBroadcastVersion(int version) => Make(version / 25000, version % 25000 / 1800, version % 25000 % 1800 / 50);
 
     /// <summary>
     /// The running game's date, read the way the game-libraries packages are named: from
@@ -63,36 +44,24 @@ public readonly struct GameDate : IComparable<GameDate>, IEquatable<GameDate>
         Parse(applicationVersion) ?? FromBroadcastVersion(broadcastVersion);
 
     private static GameDate? Make(int year, int month, int day) =>
-        year >= 2018 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31 ? new GameDate(year, month, day) : (GameDate?)null;
+        year is >= 2018 and <= 2100 && month is >= 1 and <= 12 && day is >= 1 and <= 31 ? new GameDate(year, month, day) : null;
 
-    public int CompareTo(GameDate other) =>
-        Year != other.Year ? Year.CompareTo(other.Year) : Month != other.Month ? Month.CompareTo(other.Month) : Day.CompareTo(other.Day);
-
-    public bool Equals(GameDate other) => CompareTo(other) == 0;
-    public override bool Equals(object? obj) => obj is GameDate d && Equals(d);
-    public override int GetHashCode() => (Year * 13 + Month) * 32 + Day;
+    public int CompareTo(GameDate other) => (Year, Month, Day).CompareTo((other.Year, other.Month, other.Day));
     public override string ToString() => $"{Year}.{Month}.{Day}";
 }
 
 /// <summary>What safe mode decided: on or off, why, and whether the host chose to run normally anyway.</summary>
-public sealed class SafeModeDecision
+/// <param name="reason">Why it's (or would be) on; null when there's no reason to be.</param>
+/// <param name="runNormally">The host said to run normally on this game version.</param>
+public sealed class SafeModeDecision(string? reason, bool runNormally)
 {
-    public SafeModeDecision(bool on, bool automatic, string? reason, bool overridden)
-    {
-        On = on;
-        Automatic = automatic;
-        Reason = reason;
-        Overridden = overridden;
-    }
-
     /// <summary>Safe mode is on: the risky features are off.</summary>
-    public bool On { get; }
+    public bool On => Automatic && !runNormally;
     /// <summary>What it would be without the host's choice.</summary>
-    public bool Automatic { get; }
-    /// <summary>Why it's (or would be) on; null when there's no reason to be.</summary>
-    public string? Reason { get; }
-    /// <summary>It would be on, but the host said to run normally on this game version.</summary>
-    public bool Overridden { get; }
+    public bool Automatic => Reason != null;
+    public string? Reason { get; } = reason;
+    /// <summary>It would be on, but for the host's choice.</summary>
+    public bool Overridden => Automatic && runNormally;
 }
 
 /// <summary>
@@ -104,42 +73,24 @@ public sealed class SafeModeDecision
 /// </summary>
 public static class SafeModeRules
 {
-    /// <param name="running">The game's version (null when it couldn't be read).</param>
-    /// <param name="builtFor">The game libraries' version the mod was built against (null when unknown).</param>
     /// <param name="riskyHooksFailed">Hooks of the risky features that the startup self-check couldn't put in.</param>
-    /// <param name="runNormally">The host said to run normally on this game version.</param>
     public static SafeModeDecision Decide(GameDate? running, GameDate? builtFor, IReadOnlyCollection<string>? riskyHooksFailed, bool runNormally)
     {
         var failed = riskyHooksFailed ?? Array.Empty<string>();
         // Only a newer game counts: the same day is what the mod was built for, and an older game
         // with this mod is caught by the hooks' own self-check.
-        bool newer = running.HasValue && builtFor.HasValue && running.Value.CompareTo(builtFor.Value) > 0;
+        bool newer = running is { } now && builtFor is { } then && now.CompareTo(then) > 0;
         string? reason = null;
         if (newer)
             reason = $"Among Us {running} is newer than this mod (built for {builtFor}): risky features are off until an update"
                      + (failed.Count > 0 ? $" (hooks failed too: {Names(failed)})" : "");
         else if (failed.Count > 0)
             reason = $"hooks failed: {Names(failed)} {(failed.Count == 1 ? "isn't" : "aren't")} in place, so risky features are off until an update";
-        bool automatic = reason != null;
-        return new SafeModeDecision(automatic && !runNormally, automatic, reason, automatic && runNormally);
+        return new SafeModeDecision(reason, runNormally);
     }
 
-    private static string Names(IReadOnlyCollection<string> names)
-    {
-        var shown = names.Take(4).ToList();
-        string list = string.Join(", ", shown);
-        return names.Count > shown.Count ? $"{list} and {names.Count - shown.Count} more" : list;
-    }
-}
-
-/// <summary>Safe mode as The Button reads it (status JSON "safeMode").</summary>
-public sealed class SafeModeStatus
-{
-    public bool On { get; set; }
-    public string? Reason { get; set; }
-    public string? GameVersion { get; set; }
-    public string? BuiltFor { get; set; }
-    public bool Overridden { get; set; }
+    private static string Names(IReadOnlyCollection<string> names) =>
+        string.Join(", ", names.Take(4)) + (names.Count > 4 ? $" and {names.Count - 4} more" : "");
 }
 
 /// <summary>
@@ -153,13 +104,13 @@ public sealed class SafeMode
 
     private sealed class Saved
     {
-        /// <summary>The game version the host said to run normally on.</summary>
         public string? RunNormallyOn { get; set; }
     }
 
     private readonly string _path;
     private readonly ILog _log;
     private readonly GameDate? _running, _builtFor;
+    private readonly IReadOnlyCollection<string>? _riskyHooksFailed;
     private volatile SafeModeDecision _decision;
 
     /// <param name="gameVersion">The running game's version text (its date, or what the game said when that isn't a date).</param>
@@ -171,7 +122,7 @@ public sealed class SafeMode
         _builtFor = GameDate.Parse(builtFor);
         GameVersion = _running?.ToString() ?? Clean(gameVersion);
         BuiltFor = _builtFor?.ToString() ?? Clean(builtFor);
-        RiskyHooksFailed = (riskyHooksFailed ?? Array.Empty<string>()).ToList();
+        _riskyHooksFailed = riskyHooksFailed;
         _decision = Decide(LoadRunNormallyOn() == VersionKey);
     }
 
@@ -179,11 +130,10 @@ public sealed class SafeMode
     public string? GameVersion { get; }
     /// <summary>The game libraries the mod was built against ("2026.9.29"), or null when unknown.</summary>
     public string? BuiltFor { get; }
-    public IReadOnlyList<string> RiskyHooksFailed { get; }
 
     public bool On => _decision.On;
 
-    // Safe mode as it stood when the game being played began: 1 on, 0 off, -1 no game held.
+    // Safe mode as held for the game being played: 1 on, 0 off, -1 no game held.
     private volatile int _game = -1;
 
     /// <summary>
@@ -198,17 +148,16 @@ public sealed class SafeMode
         get
         {
             int game = _game;
-            return game < 0 ? _decision.On : game == 1;
+            return game < 0 ? On : game == 1;
         }
     }
 
-    /// <summary>A game is being played and safe mode is held for it.</summary>
     public bool HeldForGame => _game >= 0;
 
-    /// <summary>A game begins (its roles are handed out): safe mode is held as it is now until <see cref="ReleaseGame"/>.</summary>
-    public void HoldForGame() => _game = _decision.On ? 1 : 0;
+    /// <summary>A game's roles are being handed out.</summary>
+    public void HoldForGame() => _game = On ? 1 : 0;
 
-    /// <summary>Back in the lobby or the menus: safe mode follows the decision again.</summary>
+    /// <summary>Back in the lobby or the menus.</summary>
     public void ReleaseGame() => _game = -1;
 
     public bool Overridden => _decision.Overridden;
@@ -218,12 +167,6 @@ public sealed class SafeMode
 
     /// <summary>What the host's choice is saved under: this game version.</summary>
     private string VersionKey => GameVersion ?? "unknown";
-
-    public SafeModeStatus Status()
-    {
-        var d = _decision;
-        return new SafeModeStatus { On = d.On, Reason = d.Reason, GameVersion = GameVersion, BuiltFor = BuiltFor, Overridden = d.Overridden };
-    }
 
     /// <summary>
     /// "safemode off" (true): run normally on this game version, saved for it only.
@@ -243,7 +186,6 @@ public sealed class SafeMode
         _decision = Decide(yes);
     }
 
-    /// <summary>One line for the log: the versions, and what that means.</summary>
     public string Describe()
     {
         string versions = $"Among Us {GameVersion ?? "(version unknown)"}, mod built for {BuiltFor ?? "(unknown)"}";
@@ -254,7 +196,7 @@ public sealed class SafeMode
         return $"Safe mode off ({versions}).";
     }
 
-    private SafeModeDecision Decide(bool runNormally) => SafeModeRules.Decide(_running, _builtFor, RiskyHooksFailed, runNormally);
+    private SafeModeDecision Decide(bool runNormally) => SafeModeRules.Decide(_running, _builtFor, _riskyHooksFailed, runNormally);
 
     private string? LoadRunNormallyOn()
     {
@@ -280,22 +222,15 @@ public sealed class SafeMode
 
 public sealed partial class TournamentSession
 {
-    /// <summary>
-    /// Safe mode for this run of the game (set by the mod, which reads the versions and the hooks'
-    /// self-check; null in tests that don't need it).
-    /// </summary>
+    /// <summary>Set by the mod, which reads the versions and the hooks' self-check; null in tests that don't need it.</summary>
     public SafeMode? SafeMode { get; set; }
 
-    /// <summary>Safe mode for the game being played (held from its start until the lobby); between games, as it is now.</summary>
     public bool SafeModeThisGame => SafeMode?.OnThisGame ?? false;
 
     private readonly HashSet<string> _safeModeSaid = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// The mod didn't do something because safe mode is on (the referee slot, the rotation, the
-    /// settings lock…): in the log, and on Home once a session for each.
-    /// <paramref name="advice"/>: what that means for the host, when it isn't obvious.
-    /// </summary>
+    /// <summary>Safe mode kept the mod from doing something (the referee slot, the settings lock…): in the log, and on Home once a session for each.</summary>
+    /// <param name="advice">What that means for the host, when it isn't obvious.</param>
     public void SafeModeHeldBack(string what, string? advice = null)
     {
         if (!_safeModeSaid.Add(what)) return;
@@ -305,10 +240,7 @@ public sealed partial class TournamentSession
              " Tracking, stats, overlays and Discord work as usual. To run everything anyway on this Among Us version, turn safe mode off in The Button.");
     }
 
-    /// <summary>
-    /// Changed during a game: that game carries on as it started (the referee slot can't switch on or
-    /// off half way through), and the change applies from the next one. Empty otherwise.
-    /// </summary>
+    /// <summary>Changed during a game: that game carries on as it started, and the change applies from the next one. Empty otherwise.</summary>
     private static string ThisGameCarriesOn(SafeMode safe) =>
         !safe.HeldForGame || safe.OnThisGame == safe.On ? ""
         : safe.OnThisGame
@@ -321,16 +253,16 @@ public sealed partial class TournamentSession
         var safe = SafeMode;
         if (safe == null)
         {
-            Reply("Safe mode isn't set up: the mod hasn't checked the game's version.", false);
+            Reply("Safe mode isn't set up: the mod hasn't checked the game's version.");
             return;
         }
-        string arg = args.FirstOrDefault()?.ToLowerInvariant() ?? "";
+        string arg = FirstWord(args);
         string version = safe.GameVersion ?? "this version";
         if (arg == "off")
         {
             if (!safe.WouldBeOn)
             {
-                Reply($"Safe mode is already off: everything runs normally on Among Us {version}.", false);
+                Reply($"Safe mode is already off: everything runs normally on Among Us {version}.");
                 return;
             }
             safe.RunNormally(true);
@@ -339,7 +271,7 @@ public sealed partial class TournamentSession
             Reply($"Safe mode OFF for Among Us {version}: everything runs as normal, at your own risk ({safe.Reason}). " +
                   "Host authority applies from the next lobby you host (it's sent as Among Us connects). " +
                   ThisGameCarriesOn(safe) +
-                  "Safe mode comes back by itself when Among Us updates again.", false);
+                  "Safe mode comes back by itself when Among Us updates again.");
         }
         else if (arg == "on")
         {
@@ -348,14 +280,14 @@ public sealed partial class TournamentSession
             Reply((safe.On
                 ? $"Safe mode is ON: {safe.Reason}. Host authority, the referee ghost slot, the impostor rotation and the settings lock are off; tracking, stats, overlays and Discord keep working."
                 : $"Safe mode is back to automatic, and off: Among Us {version} is what this mod was built for (or the versions can't be compared).")
-                + (ThisGameCarriesOn(safe) is { Length: > 0 } note ? " " + note.TrimEnd() : ""), false);
+                + (ThisGameCarriesOn(safe) is { Length: > 0 } note ? " " + note.TrimEnd() : ""));
         }
         else
         {
             Reply(safe.OnThisGame != safe.On ? $"Safe mode is {(safe.On ? "ON" : "OFF")} from the next game; this game carries on {(safe.OnThisGame ? "in safe mode" : "without it")}."
                 : safe.On ? $"Safe mode is ON: {safe.Reason}."
                 : safe.Overridden ? $"Safe mode is OFF on Among Us {version} because you chose to run normally ({safe.Reason})."
-                : "Safe mode is off.", false);
+                : "Safe mode is off.");
         }
     }
 }

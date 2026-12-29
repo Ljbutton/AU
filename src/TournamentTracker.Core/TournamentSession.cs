@@ -7,16 +7,10 @@ using TournamentTracker.Voice;
 namespace TournamentTracker;
 
 /// <summary>A line to show in the in-game chat. Public lines are sent to the whole lobby.</summary>
-public sealed class ChatReply
+public sealed class ChatReply(string text, bool isPublic)
 {
-    public ChatReply(string text, bool isPublic)
-    {
-        Text = text;
-        Public = isPublic;
-    }
-
-    public string Text { get; }
-    public bool Public { get; }
+    public string Text { get; } = text;
+    public bool Public { get; } = isPublic;
 }
 
 /// <summary>
@@ -26,7 +20,6 @@ public sealed class ChatReply
 /// </summary>
 public sealed partial class TournamentSession : IDisposable
 {
-
     private readonly TrackerSettings _settings;
     private readonly ILog _log;
     private readonly Func<DateTime> _clock;
@@ -67,7 +60,7 @@ public sealed partial class TournamentSession : IDisposable
         SafeFile.RemoveLeftovers(_gamesDir);
         Store = StatsStore.Load(_statsPath, settings.TournamentName, m => log.Warn(m + " The totals start again from this game."));
         LoadState();
-        if (_overlayOn) StartOverlay();
+        if (_state.OverlayOn) StartOverlay();
         Links = LinkRegistry.Load(Path.Combine(dataDir, "links.json"), log);
         Tracker = new GameTracker(settings.Scoring);
 
@@ -81,24 +74,23 @@ public sealed partial class TournamentSession : IDisposable
             _dispatcher = new MuteDispatcher(voiceApi ?? new DiscordVoiceApi(_rest, mute.GuildId), mute.BotTokens, log);
             AutoMute = new AutoMuteController(mute, Links, _dispatcher, _clock);
             // Switched off by the host before: stays off (the bot never touches voice).
-            if (_autoMuteOff) AutoMute.Enabled = false;
+            if (_state.AutoMuteOff) AutoMute.Enabled = false;
             _log.Info($"Automute ready with {mute.BotTokens.Count} bot token(s)");
 
             // Spectator muting and auto-link need to see who is in voice; that only
             // comes over the gateway, which uses the first bot token.
             Presence = presence;
-            bool listen = settings.ResultsChannelId.Length > 0 && settings.Mode == TrackerMode.Tournament;
             // The gateway also carries /link and /unlink, so it always runs. The Button keeps the
             // connection; the mod asks it what happened.
             if (Presence == null)
             {
+                bool listen = settings.ResultsChannelId.Length > 0 && InTournament;
                 _gateway = new ButtonGateway(dataDir, mute.BotTokens[0], mute.GuildId, listen, log);
                 _gateway.ButtonChanged += open => _mainThread.Enqueue(() => ButtonChanged(open));
                 _gateway.Start();
                 Presence = _gateway;
             }
-            var state = presence as VoicePresenceState ?? _gateway?.State;
-            if (state != null)
+            if (PresenceState is { } state)
             {
                 state.MessageCreated += OnChannelMessage;
                 state.InteractionCreated += OnInteraction;
@@ -110,18 +102,14 @@ public sealed partial class TournamentSession : IDisposable
             _log.Warn("Automute is enabled but BotTokens or GuildId is empty; it stays off.");
         }
 
-        string? token = settings.AutoMute.BotTokens.FirstOrDefault();
-        if (settings.ResultsChannelId.Length > 0)
+        if (settings.ResultsChannelId.Length > 0 && BotToken is { } token)
         {
-            if (token == null)
-            {
-                _log.Warn("ResultsChannelId is set but there is no bot token; the combined leaderboard is off.");
-            }
-            else
-            {
-                Shared = new SharedResults(_rest, token, settings.ResultsChannelId, log);
-                Chain(RefreshCombinedAsync);
-            }
+            Shared = new SharedResults(_rest, token, settings.ResultsChannelId, log);
+            Chain(RefreshCombinedAsync);
+        }
+        else if (settings.ResultsChannelId.Length > 0)
+        {
+            _log.Warn("ResultsChannelId is set but there is no bot token; the combined leaderboard is off.");
         }
 
         if (string.IsNullOrWhiteSpace(settings.StatsWebhookUrl))
@@ -141,9 +129,17 @@ public sealed partial class TournamentSession : IDisposable
     /// <summary>The latest combined leaderboard read from the results channel.</summary>
     public SharedLoad? Combined { get; private set; }
 
-    /// <summary>The leaderboard to show: combined across hosts when available, else this host's.</summary>
-    public StatsStore Standings => Combined?.Store ?? Store;
     private readonly ButtonGateway? _gateway;
+
+    /// <summary>What the bot knows of the server's voice channels (null: automute isn't set up).</summary>
+    private VoicePresenceState? PresenceState => Presence as VoicePresenceState ?? _gateway?.State;
+
+    private bool InTournament => _settings.Mode == TrackerMode.Tournament;
+
+    /// <summary>The first bot: posts in channels, keeps the live message and hears the gateway.</summary>
+    private string? BotToken => _settings.AutoMute.BotTokens.FirstOrDefault();
+
+    private string? DiscordIdOf(string playerKey) => Links.Find(playerKey)?.DiscordUserId is { Length: > 0 } id ? id : null;
 
     /// <summary>The most recent player list the plugin reported, used to resolve chat command targets.</summary>
     public IReadOnlyList<PlayerSnapshot> Players { get; private set; } = Array.Empty<PlayerSnapshot>();
@@ -161,14 +157,14 @@ public sealed partial class TournamentSession : IDisposable
         if (Tracker.InGame) return;
         // Safe mode is held for the whole game (the mod holds it as the roles are handed out, just
         // before this), so who counts as the referee can't change half way through.
-        if (SafeMode != null && !SafeMode.HeldForGame) SafeMode.HoldForGame();
+        if (SafeMode is { HeldForGame: false }) SafeMode.HoldForGame();
         // The caster's picks were for the last game's players, and ids are used again: this game's
         // camera and vision pick by themselves until the caster picks (Red Alert sends a pick made
         // between games again once this game shows in the feed).
         Spectator.CamPlayer = null;
         Spectator.Focus = null;
         Players = players;
-        string label = LobbyLabel(players);
+        string label = LobbyLabel();
         players = WithoutReferee(players);
         var game = Tracker.Start(Store.NextGameNumber(label), _settings.TournamentName, lobbyCode, map, players, _clock());
         game.Host = label;
@@ -181,11 +177,11 @@ public sealed partial class TournamentSession : IDisposable
         StartReplay(game);
         FeedGameStarted(game);
         WarnIfNoButton();
-        if (_settings.Mode == TrackerMode.Tournament && Round == 0)
-            Reply($"No round set, so this game counts as round 0. {Cap(HowTo("Next round"))} before the next game.", false);
-        else if (_settings.Mode == TrackerMode.Tournament && _settings.GamesPerRound > 0 && GamesThisRound >= _settings.GamesPerRound)
+        if (InTournament && Round == 0)
+            Reply($"No round set, so this game counts as round 0. {HowTo("Next round").Cap()} before the next game.");
+        else if (InTournament && _settings.GamesPerRound > 0 && GamesThisRound >= _settings.GamesPerRound)
             Reply($"This lobby has already played {GamesThisRound} of {_settings.GamesPerRound} games in round {Round}, so this one is extra. " +
-                  $"If it shouldn't count, {HowTo("Void")}. If a new round has started, {HowTo("Next round")} before the next game.", false);
+                  $"If it shouldn't count, {HowTo("Void")}. If a new round has started, {HowTo("Next round")} before the next game.");
     }
 
     /// <summary>A kill. <paramref name="at"/>: where it happened (for the caster's feed), when the plugin can tell.</summary>
@@ -228,30 +224,29 @@ public sealed partial class TournamentSession : IDisposable
         Tracker.Sabotage(playerId, system, _clock());
         FeedSabotageBy(playerId, system);
     }
+
     /// <summary>A player left mid-game: recorded, and the host is told what their options are.</summary>
     public void PlayerLeft(byte playerId)
     {
-        var game = Tracker.Current;
-        var p = game?.ById(playerId);
-        if (game == null || p == null || p.DeathCause == "Disconnected") return;
+        if (Tracker.Current is not { } game || game.ById(playerId) is not { DeathCause: not "Disconnected" } p) return;
         Tracker.Disconnected(playerId, _clock());
 
-        string at = TimeSpan.FromSeconds(p.DiedAtSeconds ?? 0).ToString(@"m\:ss");
-        if (game.Meetings.Count == 0)
-        {
-            Reply($"{p.Name} left at {at}, before the first meeting. To restart, {HowTo("Void")}, then start a new game.", false);
-        }
-        else
-        {
-            // Nothing to do mid-game: kept out of the chat (the referee's screen shows it), on Home only.
-            Note($"{p.Name} left at {at}. The game plays on: they keep the points they'd earned and take the loss if their team loses. (To throw the game out instead, {HowTo("Void")}.)");
-        }
-        if (Shared != null && _settings.Mode == TrackerMode.Tournament)
-        {
-            string note = $"Disconnect · {game.Name}: {p.Name} ({(p.IsImpostor ? "impostor" : "crewmate")}) left at {at}{(game.Meetings.Count == 0 ? ", before the first meeting" : "")}.";
-            Chain(() => Shared.PostNoteAsync(note));
-        }
+        bool early = game.Meetings.Count == 0;
+        string at = Clock(p.DiedAtSeconds ?? 0) + (early ? ", before the first meeting" : "");
+        if (early) Reply($"{p.Name} left at {at}. To restart, {HowTo("Void")}, then start a new game.");
+        // Nothing to do mid-game: kept out of the chat (the referee's screen shows it), on Home only.
+        else Note($"{p.Name} left at {at}. The game plays on: they keep the points they'd earned and take the loss if their team loses. (To throw the game out instead, {HowTo("Void")}.)");
+        NoteForReferees($"Disconnect · {game.Name}: {p.Name} ({(p.IsImpostor ? "impostor" : "crewmate")}) left at {at}.");
     }
+
+    /// <summary>A tournament's note in the private results channel, for the referees.</summary>
+    private void NoteForReferees(string note)
+    {
+        if (Shared != null && InTournament) Chain(() => Shared.PostNoteAsync(note));
+    }
+
+    /// <summary>A moment in the game as "m:ss".</summary>
+    private static string Clock(double seconds) => TimeSpan.FromSeconds(seconds).ToString(@"m\:ss");
 
     /// <summary>The game ended normally. <paramref name="reason"/> is the GameOverReason name.</summary>
     public GameRecord? GameEnded(string reason, IReadOnlyList<PlayerSnapshot> players) =>
@@ -267,29 +262,22 @@ public sealed partial class TournamentSession : IDisposable
         if (game == null) return null;
         FeedGameEnded(game, reason);
         LastGame = game;
-        foreach (var p in game.Players)
-        {
-            string? linked = Links.Find(p.Key)?.DiscordUserId;
-            p.DiscordId = string.IsNullOrEmpty(linked) ? null : linked;
-        }
+        foreach (var p in game.Players) p.DiscordId = DiscordIdOf(p.Key);
         bool roundDone = false;
         if (game.Counted)
         {
-            CountRoundGame(game, 1);
-            CountImpostorGames(game, 1);
-            roundDone = _settings.Mode == TrackerMode.Tournament && _settings.GamesPerRound > 0 && GamesThisRound == _settings.GamesPerRound && game.Round == Round;
+            Count(game, 1);
+            roundDone = InTournament && _settings.GamesPerRound > 0 && GamesThisRound == _settings.GamesPerRound && game.Round == Round;
             if (roundDone)
-                Reply($"That was game {GamesThisRound} of {_settings.GamesPerRound}: round {Round} is done for this lobby." + (Shared != null ? " The round's scores are posted in the results channel." : ""), false);
+                Reply($"That was game {GamesThisRound} of {_settings.GamesPerRound}: round {Round} is done for this lobby." + (Shared != null ? " The round's scores are posted in the results channel." : ""));
         }
-
-        Store.Apply(game);
         Store.NoteFinished(game);
         SaveStatsAndGame(game);
         FinishReplay(game);
 
         _log.Info($"Game {game.Name} over: {game.Winner ?? "no result"} ({reason})");
         if (_settings.Mode == TrackerMode.Preliminary)
-            foreach (var line in StandingsFormatter.ChatSummary(game)) Reply(line, false);
+            foreach (var line in StandingsFormatter.ChatSummary(game)) Reply(line);
         // Nothing goes to Discord until the host has checked the game in The Button (Referee).
         if (PostsResults && _settings.VerifyResults) Hold(game, roundDone);
         else PostResults(game, roundDone);
@@ -310,14 +298,11 @@ public sealed partial class TournamentSession : IDisposable
         {
             ShowInCombinedNow(game);
             if (game.Counted || game.Voided)
-            {
-                int round = game.Round;
                 Chain(async () =>
                 {
                     await PublishAndPostStandingsAsync(game).ConfigureAwait(false);
-                    if (roundDone) await PostRoundSummaryAsync(round).ConfigureAwait(false);
+                    if (roundDone) await PostRoundSummaryAsync(game.Round).ConfigureAwait(false);
                 });
-            }
         }
         else if (game.Counted && _settings.PostLeaderboardAfterEachGame)
         {
@@ -343,14 +328,15 @@ public sealed partial class TournamentSession : IDisposable
             });
         if (leaderboard) Post(url, LeaderboardMessage());
         UpdatePrelimCount();
-        PostPublic(ReportFormatter.PublicReport(game));
+        // The public channel gets the game's results and timeline, and nothing else (no standings, no data).
+        Post(_settings.PublicWebhookUrl, ReportFormatter.PublicReport(game));
     }
 
     /// <summary>The game to the results channel, then the standings it changed (else the Referee page's board).</summary>
     private async Task PublishAndPostStandingsAsync(GameRecord game)
     {
         await Shared!.PublishAsync(game).ConfigureAwait(false);
-        if (_settings.Mode == TrackerMode.Tournament) await PostLobbyStandingsAsync().ConfigureAwait(false);
+        if (InTournament) await PostLobbyStandingsAsync().ConfigureAwait(false);
         else if (_settings.PostLeaderboardAfterEachGame) await PostCombinedAsync().ConfigureAwait(false);
         else await RefreshCombinedAsync().ConfigureAwait(false);
     }
@@ -358,8 +344,8 @@ public sealed partial class TournamentSession : IDisposable
     private WebhookMessage LeaderboardMessage(StatsStore? store = null, string? note = null)
     {
         var message = ReportFormatter.Leaderboard(store ?? Store, _settings.LeaderboardSize,
-            _settings.LeaderboardMinGames, _settings.LeaderboardMentions ? key => Links.Find(key)?.DiscordUserId : null);
-        if (note != null && message.Embeds?.FirstOrDefault()?.Footer is EmbedFooter footer) footer.Text = note + " · " + footer.Text;
+            _settings.LeaderboardMinGames, _settings.LeaderboardMentions ? DiscordIdOf : null);
+        if (note != null) message.Embeds![0].Footer!.Text = $"{note} · {message.Embeds[0].Footer!.Text}";
         return message;
     }
 
@@ -369,31 +355,30 @@ public sealed partial class TournamentSession : IDisposable
     /// </summary>
     private void ShowInCombinedNow(GameRecord game)
     {
-        var combined = Combined;
-        if (combined == null) return;
-        int at = combined.GameRecords.FindIndex(g => g.Id.Length > 0 && g.Id == game.Id);
-        if (at >= 0) combined.GameRecords[at] = game;
-        else combined.GameRecords.Add(game);
+        if (Combined?.GameRecords is not { } games) return;
+        int at = games.FindIndex(g => g.Id.Length > 0 && g.Id == game.Id);
+        if (at >= 0) games[at] = game;
+        else games.Add(game);
         _points = null;
         _nextPoints = default;
     }
 
-    private async Task RefreshCombinedAsync()
+    /// <summary>Reads the results channel again. False when it couldn't be read (the last read stands).</summary>
+    private async Task<bool> RefreshCombinedAsync()
     {
-        if (Shared == null) return;
-        var load = await Shared.LoadAsync(_settings.EffectiveTournamentId, _settings.TournamentName).ConfigureAwait(false);
-        if (load == null) return;
+        if (Shared == null || await Shared.LoadAsync(_settings.EffectiveTournamentId, _settings.TournamentName).ConfigureAwait(false) is not { } load) return false;
         Combined = load;
         await SettleVoidsAsync(load).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>Reads every host's games from the results channel and posts the combined leaderboard.</summary>
     private async Task PostCombinedAsync()
     {
         await RefreshCombinedAsync().ConfigureAwait(false);
-        if (Combined == null || string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl)) return;
-        string note = $"All lobbies ({Combined.Hosts} host{(Combined.Hosts == 1 ? "" : "s")})" + (Combined.SinceReset ? " since the last reset" : "");
-        await PostNowAsync(_settings.StatsWebhookUrl, LeaderboardMessage(Combined.Store, note)).ConfigureAwait(false);
+        if (Combined == null) return;
+        string note = $"All lobbies ({Combined.Hosts.Of("host")})" + (Combined.SinceReset ? " since the last reset" : "");
+        await PostNowAsync(LeaderboardMessage(Combined.Store, note)).ConfigureAwait(false);
     }
 
     // ---- Voice ---------------------------------------------------------------------
@@ -401,8 +386,7 @@ public sealed partial class TournamentSession : IDisposable
     /// <summary>Emergency stop: gives everyone their voice back and turns automute off.</summary>
     public void UnmuteEveryone()
     {
-        if (AutoMute == null) return;
-        AutoMute.Enabled = false;
+        if (AutoMute != null) AutoMute.Enabled = false;
     }
 
     // ---- Main-thread plumbing --------------------------------------------------------
@@ -425,7 +409,6 @@ public sealed partial class TournamentSession : IDisposable
     private readonly bool _viaButton;
     private bool _buttonClosedOnce;
 
-    /// <summary>This lobby uses Discord at all: a bot, a results channel or a webhook.</summary>
     private bool UsesDiscord => AutoMute != null || Shared != null || !string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl) || !string.IsNullOrWhiteSpace(_settings.StatusWebhookUrl);
 
     /// <summary>The Button is open, so Discord works (always true when the mod talks to Discord itself).</summary>
@@ -437,11 +420,11 @@ public sealed partial class TournamentSession : IDisposable
         if (!open)
         {
             _buttonClosedOnce = true;
-            Reply("The Button closed, so Discord is off: automute stops and results won't post until it's open again.", false);
+            Reply("The Button closed, so Discord is off: automute stops and results won't post until it's open again.");
         }
         else if (_buttonClosedOnce)
         {
-            Reply("The Button is open again: Discord is back on.", false);
+            Reply("The Button is open again: Discord is back on.");
             _dispatcher?.ResendAll();
         }
         RefreshStatus();
@@ -451,10 +434,8 @@ public sealed partial class TournamentSession : IDisposable
     private void WarnIfNoButton()
     {
         if (UsesDiscord && !ButtonOpen)
-            Reply("The Button isn't open, so this game won't post to Discord" + (AutoMute != null ? " and automute is off" : "") + ". Open The Button to turn Discord on.", false);
+            Reply("The Button isn't open, so this game won't post to Discord" + (AutoMute != null ? " and automute is off" : "") + ". Open The Button to turn Discord on.");
     }
-
-    private void Reply(string text, bool isPublic) => Reply(text, isPublic, false);
 
     /// <summary>Worth knowing but not worth a chat line (links): the log and The Button's Home only.</summary>
     private void Note(string text)
@@ -466,28 +447,28 @@ public sealed partial class TournamentSession : IDisposable
     /// <summary>How the host does something, for messages: the button in The Button ("press Void in The Button").</summary>
     private static string HowTo(string button) => $"press {button} in The Button";
 
-    private static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
+    /// <summary>A command's first word ("on", "off"…) in lower case, or "".</summary>
+    private static string FirstWord(string[] args) => args.FirstOrDefault()?.ToLowerInvariant() ?? "";
 
-    /// <summary>
-    /// <paramref name="lobbyChat"/>: goes to everyone's chat even with PublicChat off. Only in
-    /// the lobby, where the host talking in chat is normal (never while the host is playing).
-    /// </summary>
-    private void Reply(string text, bool isPublic, bool lobbyChat)
+    /// <param name="isPublic">For the whole lobby's chat (when PublicChat is on), not just the host's.</param>
+    private void Reply(string text, bool isPublic = false)
     {
         Log(text);
         // Something the game said on its own (not an answer to a button): Home shows it.
         if (!_answeringApp) AddNotice(text);
-        _outbox.Add(new ChatReply(text, isPublic && (_settings.PublicChat || (lobbyChat && _phase == VoicePhase.Lobby))));
+        _outbox.Add(new ChatReply(text, isPublic && _settings.PublicChat));
     }
 
     /// <summary>Queues a webhook post. Posts go out one at a time, in order, off the game thread.</summary>
     private void Post(string webhookUrl, WebhookMessage message)
     {
-        if (!string.IsNullOrWhiteSpace(webhookUrl)) Chain(() => PostNowAsync(webhookUrl, message));
+        if (!string.IsNullOrWhiteSpace(webhookUrl)) Chain(() => PostNowAsync(message, webhookUrl));
     }
 
-    private async Task PostNowAsync(string webhookUrl, WebhookMessage message)
+    /// <param name="webhookUrl">Null: the results webhook.</param>
+    private async Task PostNowAsync(WebhookMessage message, string? webhookUrl = null)
     {
+        webhookUrl ??= _settings.StatsWebhookUrl;
         if (string.IsNullOrWhiteSpace(webhookUrl)) return;
         var result = await _rest.ExecuteWebhookAsync(webhookUrl, message).ConfigureAwait(false);
         if (!result.Ok) _log.Error("Discord webhook post failed: " + result);
@@ -515,10 +496,10 @@ public sealed partial class TournamentSession : IDisposable
     private string _hostLabel = "";
 
     /// <summary>The configured LobbyLabel, else the host's in-game name.</summary>
-    public string LobbyLabel(IReadOnlyList<PlayerSnapshot>? players = null)
+    public string LobbyLabel()
     {
         if (_settings.LobbyLabel.Trim().Length > 0) return Clean(_settings.LobbyLabel);
-        var host = (players ?? Players).FirstOrDefault(p => p.IsHost);
+        var host = Players.FirstOrDefault(p => p.IsHost);
         if (host != null && host.Name.Trim().Length > 0) _hostLabel = Clean(host.Name);
         return _hostLabel;
 
@@ -529,16 +510,17 @@ public sealed partial class TournamentSession : IDisposable
         }
     }
 
+    /// <summary>"LJ's lobby", or <paramref name="unnamed"/> while the lobby has no name.</summary>
+    private string LobbyName(string unnamed) => LobbyLabel() is { Length: > 0 } label ? label + "'s lobby" : unnamed;
+
     /// <summary>JSON work kept off the game's main thread (inline until <see cref="BackgroundWork.Start"/>).</summary>
     public BackgroundWork Work { get; }
 
     /// <summary>Gives everyone their voice back and waits briefly for Discord, for when the game closes.</summary>
     /// <remarks>
-    /// The "lobby closed" status goes first: it's made on the background thread, which is what
-    /// queues its edit with the posts. Asked for last, the edit wasn't queued yet when the posts
-    /// were waited for, and closing the game usually lost it (the status stayed on the old lobby).
-    /// A "lobby closed" edit that fails is tried once more, queued after the posts waited for:
-    /// that's waited for too, in the same time.
+    /// The "lobby closed" status goes first: it's made on the background thread, and only then is its
+    /// edit queued with the posts that are waited for. If that edit fails it's tried once more, queued
+    /// after them: that's waited for too, in the same time.
     /// </remarks>
     public async Task ShutdownAsync(TimeSpan timeout)
     {
@@ -559,8 +541,8 @@ public sealed partial class TournamentSession : IDisposable
         Work.Dispose();
         _dispatcher?.Dispose();
         _gateway?.Dispose();
-        _overlay?.Dispose();
-        _control?.Dispose();
+        Overlay?.Dispose();
+        Control?.Dispose();
         Cam.Dispose();
     }
 }

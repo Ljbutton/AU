@@ -24,7 +24,7 @@ public sealed partial class TournamentSession
     public bool IsLead => _isLead ?? _settings.Lead;
 
     /// <summary>The lobbies being put together for the next round (lead only).</summary>
-    public LobbyPlan? Plan { get; private set; }
+    public LobbyPlan? Plan => _state.Plan;
 
     /// <summary>A round set from the channel while a game was running: applied when it ends.</summary>
     private int? _pendingRound;
@@ -46,27 +46,27 @@ public sealed partial class TournamentSession
         // typed by a person in the channel is ignored.
         if (!m.FromBotAccount) return;
         string text = m.Content.Trim();
-        // Another lobby took over answering.
         if (text.StartsWith(LeadNotePrefix, StringComparison.Ordinal))
         {
             _isLead = text.StartsWith(LeadNotePrefix + LobbyLabel() + " ", StringComparison.OrdinalIgnoreCase);
             return;
         }
         // Other bot messages are notes and results, except the commands from The Button.
-        if (!text.StartsWith("!", StringComparison.Ordinal) || text.StartsWith(SharedResults.ResetCommand, StringComparison.OrdinalIgnoreCase)) return;
+        if (!text.StartsWith("!", StringComparison.Ordinal)) return;
         var parts = text.Substring(1).Split(new[] { ' ', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0) return;
         string command = parts[0].ToLowerInvariant();
         var args = parts.Skip(1).ToList();
+        int round = RoundIn(args.FirstOrDefault()) ?? 0;
 
         if (command == "start")
         {
-            if (args.Count == 0 || !int.TryParse(args[0].TrimStart('r', 'R'), out int round) || round <= 0)
+            if (round <= 0)
             {
-                if (IsLead) Answer(m, "Couldn't start the round: it has no round number.", ok: false);
+                if (IsLead) CantDo(m, "Couldn't start the round: it has no round number.");
                 return;
             }
-            int? minutes = args.Count >= 3 && args[1].Equals("in", StringComparison.OrdinalIgnoreCase) && int.TryParse(args[2], out var mins) ? mins : (int?)null;
+            int? minutes = args.Count >= 3 && args[1].Same("in") && int.TryParse(args[2], out var mins) ? mins : null;
             StartRoundFromChannel(round);
             if (IsLead) Chain(() => AnnounceRoundAsync(m, round, minutes));
             return;
@@ -75,9 +75,9 @@ public sealed partial class TournamentSession
 
         if (command == "lobbies")
         {
-            if (args.Count == 0 || !int.TryParse(args[0].TrimStart('r', 'R'), out int round) || round < 2)
+            if (round < 2)
             {
-                Answer(m, "Lobbies are built for round 2 or later, from the round before.", ok: false);
+                CantDo(m, "Lobbies are built for round 2 or later, from the round before.");
                 return;
             }
             Chain(async () =>
@@ -87,45 +87,37 @@ public sealed partial class TournamentSession
                 var plan = LobbyPlan.Build(Combined.GameRecords, round, _settings.AdvanceCount, _settings.GamesPerRound);
                 if (plan.Lobbies.Sum(l => l.Players.Count) == 0)
                 {
-                    await AnswerAsync(m, $"Nobody has moved on from round {round - 1} yet.", false).ConfigureAwait(false);
+                    await CantDoAsync(m, $"Nobody has moved on from round {round - 1} yet.").ConfigureAwait(false);
                     return;
                 }
-                _mainThread.Enqueue(() => { Plan = plan; SaveState(); });
-                await PostPlanAsync(plan, $"Round {round} lobbies, seeded from round {round - 1}.").ConfigureAwait(false);
-                await Shared!.ReactAsync(m.Id, "✅").ConfigureAwait(false);
+                _mainThread.Enqueue(() => { _state.Plan = plan; SaveState(); });
+                await PostPlanAsync(m, plan, $"Round {round} lobbies, seeded from round {round - 1}.").ConfigureAwait(false);
             });
-            return;
         }
-        if (PlanCommands.Contains(command))
+        else if (PlanCommands.Contains(command))
         {
-            if (Plan == null)
+            if (Plan is not { } plan)
             {
-                Answer(m, "No lobbies to change yet: build them first in The Button's Organiser tab.", ok: false);
+                CantDo(m, "No lobbies to change yet: build them first in The Button's Organiser tab.");
                 return;
             }
-            string result = Plan.Apply(command, args);
+            string result = plan.Apply(command, args);
             SaveState();
-            var plan = Plan;
-            Chain(async () =>
-            {
-                await PostPlanAsync(plan, result).ConfigureAwait(false);
-                await Shared!.ReactAsync(m.Id, "✅").ConfigureAwait(false);
-            });
+            Chain(() => PostPlanAsync(m, plan, result));
         }
     }
 
     /// <summary>Take over (lead): this lobby carries out the Organiser tab's round changes from now on.</summary>
     private void LeadCommand()
     {
-        if (Shared == null || _settings.Mode != TrackerMode.Tournament)
+        if (Shared == null || !InTournament)
         {
-            Reply("Leading the rounds needs a tournament host code with a results channel.", false);
+            Reply("Leading the rounds needs a tournament host code with a results channel.");
             return;
         }
         _isLead = true;
-        string label = LobbyLabel();
-        Chain(() => Shared.PostNoteAsync($"{LeadNotePrefix}{label} carries out the round changes from The Button's Organiser tab now."));
-        Reply("This lobby now carries out the round changes from The Button's Organiser tab (lobbies, round starts).", false);
+        NoteForReferees($"{LeadNotePrefix}{LobbyLabel()} carries out the round changes from The Button's Organiser tab now.");
+        Reply("This lobby now carries out the round changes from The Button's Organiser tab (lobbies, round starts).");
     }
 
     private void StartRoundFromChannel(int round)
@@ -135,10 +127,9 @@ public sealed partial class TournamentSession
         if (Tracker.InGame)
         {
             _pendingRound = round;
-            Reply($"Round {round} was started by the organiser: it begins after this game.", false);
-            return;
+            Reply($"Round {round} was started by the organiser: it begins after this game.");
         }
-        StartRound(round, "was started by the organiser", sayRotation: false);
+        else StartRound(round, byOrganiser: true);
     }
 
     /// <summary>
@@ -147,9 +138,7 @@ public sealed partial class TournamentSession
     /// </summary>
     private void PostWhereToGo(int round)
     {
-        if (string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl)) return;
-        string? voice = GameVoiceChannel(Players);
-        string label = LobbyLabel();
+        string? voice = GameVoiceChannel(VoiceMembers);
         if (voice == null && _lobbyCode.Length == 0) return;          // nothing useful to say yet
         var parts = new List<string>();
         if (voice != null) parts.Add($"voice <#{voice}>");
@@ -158,93 +147,79 @@ public sealed partial class TournamentSession
         Post(_settings.StatsWebhookUrl, new WebhookMessage
         {
             Username = ReportFormatter.BotName,
-            Content = $"**Round {round} · {(label.Length > 0 ? label + "'s lobby" : "Lobby")}:** join " + string.Join(" · ", parts),
+            Content = $"**Round {round} · {LobbyName("Lobby")}:** join " + string.Join(" · ", parts),
         });
     }
 
     /// <summary>Called after a game ends: a round the organiser started during it takes effect now.</summary>
     private void ApplyPendingRound()
     {
-        if (_pendingRound is int round)
-        {
-            _pendingRound = null;
-            StartRound(round, "was started by the organiser", sayRotation: false);
-        }
+        if (_pendingRound is not int round) return;
+        _pendingRound = null;
+        StartRound(round, byOrganiser: true);
     }
 
     /// <summary>Pings each lobby's players (linked ones by mention) in the tournament channel.</summary>
     private async Task AnnounceRoundAsync(ChannelMessage m, int round, int? minutes)
     {
-        var plan = Plan != null && Plan.Round == round ? Plan : null;
-        string when = minutes.HasValue ? $"starts in {minutes} minute{(minutes == 1 ? "" : "s")}" : "is starting now";
-        var sb = new StringBuilder($"**Round {round} {when}!**");
-        var mentions = new List<string>();
-        if (plan != null)
+        var sb = new StringBuilder($"**Round {round} {(minutes is int left ? $"starts in {left.Of("minute")}" : "is starting now")}!**");
+        var plan = Plan;
+        var lobbies = plan?.Round == round ? plan.Lobbies : new();
+        foreach (var lobby in lobbies)
         {
-            foreach (var lobby in plan.Lobbies)
-            {
-                sb.Append($"\n\n**{lobby.Name}**{(lobby.Host.Length > 0 ? $" (host {lobby.Host})" : "")}: ");
-                sb.Append(string.Join(" ", lobby.Players.Select(p => p.DiscordId != null ? $"<@{p.DiscordId}>" : p.Name)));
-                mentions.AddRange(lobby.Players.Where(p => p.DiscordId != null).Select(p => p.DiscordId!));
-            }
+            sb.Append($"\n\n**{lobby.Name}**{(lobby.Host.Length > 0 ? $" (host {lobby.Host})" : "")}: ");
+            sb.Append(string.Join(" ", lobby.Players.Select(p => p.DiscordId != null ? $"<@{p.DiscordId}>" : p.Name)));
         }
-        var message = new WebhookMessage
-        {
-            Username = ReportFormatter.BotName,
-            Content = ReportFormatter.Clip(sb.ToString(), 2000),
-            AllowedMentions = new AllowedMentions { Users = mentions.Distinct().Take(100).ToList() },
-        };
-        if (!string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl))
-        {
-            var result = await _rest.ExecuteWebhookAsync(_settings.StatsWebhookUrl, message).ConfigureAwait(false);
-            if (!result.Ok) _log.Error("Could not post the round start: " + result);
-        }
+        var mentions = lobbies.SelectMany(l => l.Players).Select(p => p.DiscordId).OfType<string>().Distinct().ToList();
+        if (await PingAsync(sb.ToString(), mentions).ConfigureAwait(false) is { Ok: false } result) _log.Error("Could not post the round start: " + result);
         await Shared!.ReactAsync(m.Id, "✅").ConfigureAwait(false);
 
-        if (minutes > 0) _ = ReminderAsync(round, minutes.Value, mentions.Distinct().ToList());
+        if (minutes > 0) _ = ReminderAsync(round, minutes.Value, mentions);
     }
+
+    /// <summary>Posts to the tournament channel, pinging these people (null: no webhook to post with).</summary>
+    private async Task<DiscordResult?> PingAsync(string text, List<string> mentions) =>
+        string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl) ? null : await _rest.ExecuteWebhookAsync(_settings.StatsWebhookUrl, new WebhookMessage
+        {
+            Username = ReportFormatter.BotName,
+            Content = ReportFormatter.Clip(text, 2000),
+            AllowedMentions = new AllowedMentions { Users = mentions.Take(100).ToList() },
+        }).ConfigureAwait(false);
 
     /// <summary>Waits for the start time off the post queue, then pings everyone again.</summary>
     private async Task ReminderAsync(int round, int minutes, List<string> mentions)
     {
         try { await Delay(TimeSpan.FromMinutes(minutes)).ConfigureAwait(false); }
         catch (Exception) { return; }
-        Chain(async () =>
-        {
-            var now = new WebhookMessage
-            {
-                Username = ReportFormatter.BotName,
-                Content = ReportFormatter.Clip($"**Round {round} is starting now!** Head to your lobby." + (mentions.Count > 0 ? " " + string.Join(" ", mentions.Select(id => $"<@{id}>")) : ""), 2000),
-                AllowedMentions = new AllowedMentions { Users = mentions.Take(100).ToList() },
-            };
-            if (!string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl))
-                await _rest.ExecuteWebhookAsync(_settings.StatsWebhookUrl, now).ConfigureAwait(false);
-        });
+        Chain(() => PingAsync(string.Join(" ", mentions.Select(id => $"<@{id}>").Prepend($"**Round {round} is starting now!** Head to your lobby.")), mentions));
     }
 
     /// <summary>How the start reminder waits; tests replace it.</summary>
     public Func<TimeSpan, Task> Delay { get; set; } = t => Task.Delay(t);
 
-    private async Task PostPlanAsync(LobbyPlan plan, string headline)
+    /// <summary>The lobbies as they are now, in the results channel, and the ✅ on the message that asked.</summary>
+    private async Task PostPlanAsync(ChannelMessage m, LobbyPlan plan, string headline)
     {
         var sb = new StringBuilder(headline);
         foreach (var lobby in plan.Lobbies)
         {
-            sb.Append($"\n\n**{lobby.Name}** · {(lobby.Host.Length > 0 ? "host " + lobby.Host : "no host yet")} · {lobby.Players.Count} player{(lobby.Players.Count == 1 ? "" : "s")}\n");
+            sb.Append($"\n\n**{lobby.Name}** · {(lobby.Host.Length > 0 ? "host " + lobby.Host : "no host yet")} · {lobby.Players.Count.Of("player")}\n");
             sb.Append(string.Join("\n", lobby.Players.Select((p, i) =>
-                $"`{i + 1,2}.` {p.Name} — {LobbyPlan.Pts(p.Points)} ({p.From}){(p.DiscordId == null ? " · not linked" : "")}")));
+                $"`{i + 1,2}.` {p.Name} — {ReportFormatter.Pts(p.Points)} ({p.From}){(p.DiscordId == null ? " · not linked" : "")}")));
         }
         if (plan.Alternates.Count > 0)
-            sb.Append("\n\n**Alternates:** " + string.Join(", ", plan.Alternates.Take(5).Select(p => $"{p.Name} ({LobbyPlan.Pts(p.Points)})")));
+            sb.Append("\n\n**Alternates:** " + string.Join(", ", plan.Alternates.Take(5).Select(p => $"{p.Name} ({ReportFormatter.Pts(p.Points)})")));
         sb.Append($"\n\nChange them in The Button's Organiser tab (Rounds), then start round {plan.Round} there.");
         await Shared!.PostNoteAsync(ReportFormatter.Clip(sb.ToString(), 2000)).ConfigureAwait(false);
+        await Shared.ReactAsync(m.Id, "✅").ConfigureAwait(false);
     }
 
-    private void Answer(ChannelMessage m, string text, bool ok) => Chain(() => AnswerAsync(m, text, ok));
+    /// <summary>Says in the results channel why this command can't be done, and marks it ❓.</summary>
+    private void CantDo(ChannelMessage m, string why) => Chain(() => CantDoAsync(m, why));
 
-    private async Task AnswerAsync(ChannelMessage m, string text, bool ok)
+    private async Task CantDoAsync(ChannelMessage m, string why)
     {
-        await Shared!.PostNoteAsync(text).ConfigureAwait(false);
-        await Shared.ReactAsync(m.Id, ok ? "✅" : "❓").ConfigureAwait(false);
+        await Shared!.PostNoteAsync(why).ConfigureAwait(false);
+        await Shared.ReactAsync(m.Id, "❓").ConfigureAwait(false);
     }
 }

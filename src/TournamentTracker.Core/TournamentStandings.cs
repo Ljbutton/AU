@@ -8,6 +8,12 @@ public sealed partial class TournamentSession
 {
     private readonly HashSet<string> _acknowledged = new();
 
+    private List<StandingRow> LobbyRows(IReadOnlyList<GameRecord> games, int round) =>
+        Standings.Lobby(games, LobbyLabel(), round, _settings.AdvanceCount, _settings.GamesPerRound);
+
+    private List<StandingRow> RoundRows(IReadOnlyList<GameRecord> games) =>
+        Standings.Round(games, Round, _settings.AdvanceCount, _settings.GamesPerRound);
+
     /// <summary>
     /// The results channel as the lobby standings just read it, and when. The next step of the
     /// same job (the round summary after a game, the round standings after !standings) uses it
@@ -16,15 +22,6 @@ public sealed partial class TournamentSession
     private SharedLoad? _freshLoad;
     private DateTime _freshLoadAt;
     private static readonly TimeSpan FreshLoadFor = TimeSpan.FromSeconds(10);
-
-    /// <summary>Reads the results channel, recording the load as fresh (only if the read worked).</summary>
-    private async Task RefreshCombinedFreshAsync()
-    {
-        var before = Combined;
-        await RefreshCombinedAsync().ConfigureAwait(false);
-        _freshLoad = ReferenceEquals(Combined, before) ? null : Combined;
-        _freshLoadAt = DateTime.UtcNow;
-    }
 
     /// <summary>
     /// Reads the results channel unless the lobby standings read it moments ago and nothing has
@@ -40,13 +37,13 @@ public sealed partial class TournamentSession
     /// <summary>This lobby's standings for the current round, with the cut line.</summary>
     private async Task PostLobbyStandingsAsync()
     {
-        await RefreshCombinedFreshAsync().ConfigureAwait(false);
+        _freshLoad = await RefreshCombinedAsync().ConfigureAwait(false) ? Combined : null;
+        _freshLoadAt = DateTime.UtcNow;
         if (Combined == null) return;
         await AcknowledgeAdjustmentsAsync(Combined).ConfigureAwait(false);
         string lobby = LobbyLabel();
-        var rows = Stats.Standings.Lobby(Combined.GameRecords, lobby, Round, _settings.AdvanceCount, _settings.GamesPerRound);
-        int played = Stats.Standings.GamesPlayed(Combined.GameRecords, lobby, Round);
-        await PostNowAsync(_settings.StatsWebhookUrl, StandingsFormatter.Lobby(_settings.TournamentName, lobby.Length > 0 ? lobby : "This lobby", Round, rows,
+        int played = Standings.GamesPlayed(Combined.GameRecords, lobby, Round);
+        await PostNowAsync(StandingsFormatter.Lobby(_settings.TournamentName, lobby.Length > 0 ? lobby : "This lobby", Round, LobbyRows(Combined.GameRecords, Round),
             _settings.AdvanceCount, played, _settings.GamesPerRound)).ConfigureAwait(false);
         await NoteTiebreaksAsync(Combined).ConfigureAwait(false);
     }
@@ -58,14 +55,13 @@ public sealed partial class TournamentSession
     private async Task PostRoundSummaryAsync(int round)
     {
         if (Shared == null) return;
-        // After a game this follows the lobby standings, which read the channel a moment ago.
         await RefreshCombinedUnlessFreshAsync().ConfigureAwait(false);
-        IReadOnlyList<GameRecord> games = Combined?.GameRecords ?? (IReadOnlyList<GameRecord>)LocalGames();
-        string lobby = LobbyLabel();
-        var rows = Stats.Standings.Lobby(games, lobby, round, _settings.AdvanceCount, _settings.GamesPerRound);
+        var games = Combined?.GameRecords ?? LocalGames();
+        var rows = LobbyRows(games, round);
         if (rows.Count == 0) return;
+        string lobby = LobbyLabel();
         var roundGames = games.Where(g => g.Round == round && g.Host.Same(lobby)).ToList();
-        var message = StandingsFormatter.RoundSummary(_settings.TournamentName, lobby.Length > 0 ? lobby + "'s lobby" : "This lobby", round, rows, roundGames);
+        var message = StandingsFormatter.RoundSummary(_settings.TournamentName, LobbyName("This lobby"), round, rows, roundGames);
         var result = await _rest.PostEmbedsAsync(Shared.Token, Shared.ChannelId, message).ConfigureAwait(false);
         if (!result.Ok) _log.Warn("Couldn't post the round summary: " + result);
     }
@@ -75,13 +71,12 @@ public sealed partial class TournamentSession
     {
         await RefreshCombinedUnlessFreshAsync().ConfigureAwait(false);
         if (Combined == null) return;
-        var rows = Stats.Standings.Round(Combined.GameRecords, Round, _settings.AdvanceCount, _settings.GamesPerRound);
         var progress = Combined.GameRecords.Where(g => g.Round == Round && g.Counted)
             .GroupBy(g => g.Host, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => (g.Key, g.Count()))
             .ToList();
-        await PostNowAsync(_settings.StatsWebhookUrl, StandingsFormatter.Round(_settings.TournamentName, Round, rows, progress, _settings.GamesPerRound)).ConfigureAwait(false);
+        await PostNowAsync(StandingsFormatter.Round(_settings.TournamentName, Round, RoundRows(Combined.GameRecords), progress, _settings.GamesPerRound)).ConfigureAwait(false);
     }
 
     /// <summary>Servers ranked by their players' total points; home servers come from the preliminary channels.</summary>
@@ -96,8 +91,8 @@ public sealed partial class TournamentSession
             var data = await Shared.ReadAsync(channel).ConfigureAwait(false);
             if (data != null) prelims.AddRange(data.Games.Where(g => g.Mode == nameof(TrackerMode.Preliminary)));
         }
-        var servers = Stats.Standings.Servers(prelims, Combined.GameRecords, Round);
-        await PostNowAsync(_settings.StatsWebhookUrl, StandingsFormatter.Servers(_settings.TournamentName, servers)).ConfigureAwait(false);
+        var servers = Standings.Servers(prelims, Combined.GameRecords, Round);
+        await PostNowAsync(StandingsFormatter.Servers(_settings.TournamentName, servers)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -110,8 +105,7 @@ public sealed partial class TournamentSession
         string lobby = LobbyLabel();
         foreach (var r in load.Adjustments)
         {
-            if (r.Game == null || !r.Game.Host.Same(lobby)) continue;
-            if (!_acknowledged.Add(r.Adjustment.MessageId)) continue;
+            if (r.Game == null || !r.Game.Host.Same(lobby) || !_acknowledged.Add(r.Adjustment.MessageId)) continue;
             await Shared.ReactAsync(r.Adjustment.MessageId, r.Applied ? "✅" : "❓").ConfigureAwait(false);
         }
     }
@@ -123,12 +117,11 @@ public sealed partial class TournamentSession
     {
         if (Shared == null) return;
         string lobby = LobbyLabel();
-        foreach (var tie in Stats.Standings.Tiebreaks(load.GameRecords, _settings.AdvanceCount, _settings.GamesPerRound))
+        foreach (var tie in Standings.Tiebreaks(load.GameRecords, _settings.AdvanceCount, _settings.GamesPerRound))
         {
             if (!tie.Host.Same(lobby)) continue;
             string text = "Tiebreak · " + tie.Describe();
-            if (!_notedTiebreaks.Add(text)) continue;
-            if (load.Notes.Contains(text)) continue;   // already posted before a restart
+            if (!_notedTiebreaks.Add(text) || load.Notes.Contains(text)) continue;   // (already posted before a restart)
             await Shared.PostNoteAsync(text).ConfigureAwait(false);
         }
     }

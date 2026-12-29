@@ -19,7 +19,6 @@ public sealed class PlayerSnapshot
     public int LongTasksCompleted { get; set; }
     public int LongTasksTotal { get; set; }
 
-    /// <summary>This is the host (the player running the mod).</summary>
     public bool IsHost { get; set; }
 
     public bool IsAlive => !IsDead && !Disconnected;
@@ -43,24 +42,17 @@ public static class Colors
 
     public static int? Parse(string text)
     {
-        for (int i = 0; i < Names.Length; i++)
-            if (string.Equals(Names[i], text, System.StringComparison.OrdinalIgnoreCase))
-                return i;
-        if (string.Equals(text, "grey", System.StringComparison.OrdinalIgnoreCase)) return 15;
-        return null;
+        int i = Array.FindIndex(Names, n => n.Same(text.Same("grey") ? "gray" : text));
+        return i < 0 ? null : i;
     }
 }
 
 public static class Maps
 {
-    public static string Name(int mapId) => mapId switch
-    {
-        0 => "The Skeld",
-        1 => "MIRA HQ",
-        2 => "Polus",
-        3 => "dlekS ehT",
-        4 => "Airship",
-        5 => "The Fungle",
-        _ => "Map " + mapId,
-    };
+    private static readonly string[] Names = { "The Skeld", "MIRA HQ", "Polus", "dlekS ehT", "Airship", "The Fungle" };
+
+    public static string Name(int mapId) => mapId >= 0 && mapId < Names.Length ? Names[mapId] : "Map " + mapId;
+
+    /// <summary>The map's number by its name, or -1.</summary>
+    public static int IdOf(string name) => Array.IndexOf(Names, name);
 }

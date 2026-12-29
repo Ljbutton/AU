@@ -12,20 +12,10 @@ public static class Outcome
     public static string? WinnerFromReason(string reason)
     {
         string r = reason.ToLowerInvariant();
-        bool crew = r.Contains("human") || r.Contains("crewmate");
-        bool imp = r.Contains("impostor") || r.Contains("imposter");
-
-        if (r.Contains("disconnect"))
-        {
-            // "ImpostorDisconnect": the impostors left, so the crew wins, and vice versa.
-            if (imp) return Crewmates;
-            if (crew) return Impostors;
-            return null;
-        }
-
-        if (imp && !crew) return Impostors;
-        if (crew && !imp) return Crewmates;
-        return null;
+        bool crew = r.Contains("human") || r.Contains("crewmate"), imp = r.Contains("impostor") || r.Contains("imposter");
+        if (crew == imp) return null;
+        // "ImpostorDisconnect": the impostors left, so the crew wins, and vice versa.
+        return imp != r.Contains("disconnect") ? Impostors : Crewmates;
     }
 
     /// <summary>How the game was decided: "Tasks", "Vote", "Kill", "Sabotage", "Disconnect" or "Other".</summary>

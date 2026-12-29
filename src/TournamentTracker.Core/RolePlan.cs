@@ -43,13 +43,12 @@ public static class RolePlan
         // No one to swap with (the referee as the only choice): plain crewmate.
         foreach (var id in outgoing.Skip(incoming.Count)) { role[id] = Crewmate; imp[id] = false; }
 
-        // The referee: a plain crewmate (an engineer or scientist role goes to a plain crewmate instead).
+        // The referee, never an impostor by now: a plain crewmate (an engineer or scientist role goes to a plain crewmate instead).
         if (referee is byte rf && role.TryGetValue(rf, out var rr) && rr != Crewmate)
         {
             var plain = role.Keys.Where(id => id != rf && role[id] == Crewmate && !imp[id]).OrderBy(_ => random.Next()).ToList();
-            if (plain.Count > 0 && !imp[rf]) role[plain[0]] = rr;
+            if (plain.Count > 0) role[plain[0]] = rr;
             role[rf] = Crewmate;
-            imp[rf] = false;
         }
         return role;
     }
