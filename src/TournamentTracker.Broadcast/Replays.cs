@@ -54,7 +54,7 @@ public sealed class ReplaySettings
     /// <summary>Keys for the replay controls (JavaScript key names, e.g. "Space", "ArrowLeft", "KeyJ"). Change them here or in the Caster tab.</summary>
     public Dictionary<string, string> Hotkeys { get; set; } = DefaultHotkeys();
 
-    public static Dictionary<string, string> DefaultHotkeys() => new Dictionary<string, string>
+    public static Dictionary<string, string> DefaultHotkeys() => new()
     {
         ["playPause"] = "Space",
         ["back"] = "ArrowLeft",
@@ -90,7 +90,7 @@ public sealed class ReplaySettings
 public sealed class TrackSample
 {
     public DateTime At { get; set; }
-    public Dictionary<int, (double X, double Y, bool Vent)> P { get; set; } = new Dictionary<int, (double, double, bool)>();
+    public Dictionary<int, (double X, double Y, bool Vent)> P { get; set; } = new();
 }
 
 /// <summary>
@@ -99,29 +99,30 @@ public sealed class TrackSample
 /// </summary>
 public sealed class Tracks
 {
+    private static readonly TimeSpan Keep = TimeSpan.FromSeconds(90);
     private readonly object _lock = new();
-    private readonly Dictionary<string, List<TrackSample>> _byLobby = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Queue<double>> _offsets = new(StringComparer.OrdinalIgnoreCase);
-    public TimeSpan Keep { get; set; } = TimeSpan.FromSeconds(90);
+    private readonly Dictionary<string, (List<TrackSample> Samples, Queue<double> Offsets)> _lobbies = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Notes when a message from a lobby, stamped <paramref name="hostMs"/>, arrived.</summary>
-    public void Forget(Func<string, bool> which)
+    /// <summary>A lobby's samples and clock offsets (called under the lock).</summary>
+    private (List<TrackSample> Samples, Queue<double> Offsets) Of(string lobby)
     {
-        lock (_lock)
-        {
-            foreach (var k in _byLobby.Keys.Where(which).ToList()) _byLobby.Remove(k);
-            foreach (var k in _offsets.Keys.Where(which).ToList()) _offsets.Remove(k);
-        }
+        if (!_lobbies.TryGetValue(lobby, out var l)) _lobbies[lobby] = l = (new(), new());
+        return l;
     }
 
+    public void Forget(Func<string, bool> which)
+    {
+        lock (_lock) foreach (var k in _lobbies.Keys.Where(which).ToList()) _lobbies.Remove(k);
+    }
+
+    /// <summary>Notes when a message from a lobby, stamped <paramref name="hostMs"/>, arrived.</summary>
     public void Arrived(string lobby, long hostMs, DateTime now)
     {
         if (hostMs <= 0) return;
-        double offset = (now - DateTimeOffset.FromUnixTimeMilliseconds(hostMs).UtcDateTime).TotalMilliseconds;
         lock (_lock)
         {
-            if (!_offsets.TryGetValue(lobby, out var q)) _offsets[lobby] = q = new Queue<double>();
-            q.Enqueue(offset);
+            var q = Of(lobby).Offsets;
+            q.Enqueue((now - DateTimeOffset.FromUnixTimeMilliseconds(hostMs).UtcDateTime).TotalMilliseconds);
             while (q.Count > 60) q.Dequeue();
         }
     }
@@ -129,12 +130,10 @@ public sealed class Tracks
     /// <summary>A host time on the caster's clock.</summary>
     public DateTime ToCaster(string lobby, long hostMs)
     {
-        double offset;
-        lock (_lock) offset = _offsets.TryGetValue(lobby, out var q) && q.Count > 0 ? q.Min() : 0;
-        return DateTimeOffset.FromUnixTimeMilliseconds(hostMs).UtcDateTime.AddMilliseconds(offset);
+        lock (_lock) return DateTimeOffset.FromUnixTimeMilliseconds(hostMs).UtcDateTime.AddMilliseconds(Of(lobby).Offsets.DefaultIfEmpty().Min());
     }
 
-    /// <summary>A "track" message from a lobby.</summary>
+    /// <summary>A lobby's "track" message.</summary>
     public void Add(string lobby, JsonElement msg, DateTime now)
     {
         if (!msg.TryGetProperty("samples", out var samples) || samples.ValueKind != JsonValueKind.Array) return;
@@ -150,7 +149,7 @@ public sealed class Tracks
         }
         lock (_lock)
         {
-            if (!_byLobby.TryGetValue(lobby, out var all)) _byLobby[lobby] = all = new List<TrackSample>();
+            var all = Of(lobby).Samples;
             all.AddRange(list);
             all.Sort((a, b) => a.At.CompareTo(b.At));
             all.RemoveAll(x => now - x.At > Keep);
@@ -159,13 +158,12 @@ public sealed class Tracks
 
     public List<TrackSample> Between(string lobby, DateTime from, DateTime to)
     {
-        lock (_lock)
-            return _byLobby.TryGetValue(lobby, out var all) ? all.Where(x => x.At >= from && x.At <= to).ToList() : new List<TrackSample>();
+        lock (_lock) return Of(lobby).Samples.Where(x => x.At >= from && x.At <= to).ToList();
     }
 }
 
-/// <summary>A saved replay clip and what it's about.</summary>
-public sealed class Clip
+/// <summary>What a clip is about and where its file is: all a montage's archive keeps of it, enough to build the montage again.</summary>
+public class ArchivedClip
 {
     public string Id { get; set; } = "";
     public string Lobby { get; set; } = "";
@@ -174,16 +172,6 @@ public sealed class Clip
     public string Rule { get; set; } = "";
     public string? Game { get; set; }
     public int Round { get; set; }
-    public string? Room { get; set; }
-    /// <summary>The key player (the card shows them): killer, reporter, caller, ejected.</summary>
-    public string? KeyPlayer { get; set; }
-    public int? KeyPlayerId { get; set; }
-    /// <summary>A still for the Moments library, and whether a custom montage has used it.</summary>
-    public string? Thumbnail { get; set; }
-    public bool Used { get; set; }
-    public string? CardId { get; set; }
-    /// <summary>When it first played as a replay (Best replay passes it over after that), or null.</summary>
-    public DateTime? PlayedAt { get; set; }
     /// <summary>When the play happened (caster's clock).</summary>
     public DateTime EventAt { get; set; }
     /// <summary>When OBS saved the clip: its last frame is about now.</summary>
@@ -193,17 +181,45 @@ public sealed class Clip
     public double? Duration { get; set; }
     public double Pre { get; set; }
     public double Post { get; set; }
+    /// <summary>The key player (the card shows them): killer, reporter, caller, ejected.</summary>
+    public string? KeyPlayer { get; set; }
+    public int? KeyPlayerId { get; set; }
+
+    public ArchivedClip() { }
+    public ArchivedClip(ArchivedClip c)
+    {
+        Id = c.Id; Lobby = c.Lobby; Title = c.Title; Rule = c.Rule; Game = c.Game; Round = c.Round;
+        EventAt = c.EventAt; SavedAt = c.SavedAt; File = c.File; Duration = c.Duration; Pre = c.Pre; Post = c.Post;
+        KeyPlayer = c.KeyPlayer; KeyPlayerId = c.KeyPlayerId;
+    }
+}
+
+/// <summary>A saved replay clip (or a montage's video, while it plays) and what it's about.</summary>
+public sealed class Clip : ArchivedClip
+{
+    public Clip() { }
+    /// <summary>An archived montage's clip, to cut again.</summary>
+    public Clip(ArchivedClip c) : base(c) => State = "ready";
+
+    public string? Room { get; set; }
+    /// <summary>A still for the Moments library, and whether a custom montage has used it.</summary>
+    public string? Thumbnail { get; set; }
+    public bool Used { get; set; }
+    public string? CardId { get; set; }
+    /// <summary>When it first played as a replay (Best replay passes it over after that), or null.</summary>
+    public DateTime? PlayedAt { get; set; }
     /// <summary>Who the crop keeps in frame (killer and victim; or whoever the play is about).</summary>
     public List<int> Focus { get; set; } = new();
     /// <summary>Fixed points to keep in frame from a time on (the body, where the kill was).</summary>
-    public List<(DateTime From, double X, double Y)> Marks { get; set; } = new List<(DateTime, double, double)>();
+    public List<(DateTime From, double X, double Y)> Marks { get; set; } = new();
     public List<TrackSample> Samples { get; set; } = new();
     /// <summary>"saving", "ready", or "failed".</summary>
     public string State { get; set; } = "saving";
+    public string? Problem { get; set; }
     /// <summary>
     /// The other angle: the lobby's player camera at the same moment (saved with the wide clip
-    /// when the camera was on), and who it was following. <see cref="File"/>, <see cref="Duration"/>
-    /// and <see cref="SavedAt"/> are always the angle on screen; switching swaps them with these.
+    /// when the camera was on), and who it was following. File, Duration and SavedAt are always
+    /// the angle on screen; switching swaps them with these.
     /// </summary>
     public string? CamFile { get; set; }
     public double? CamDuration { get; set; }
@@ -211,41 +227,37 @@ public sealed class Clip
     public int? CamPlayerId { get; set; }
     /// <summary>"wide" (the host's whole-map screen, cropped to the play) or "cam" (the player camera, full frame).</summary>
     public string Angle { get; set; } = "wide";
+    /// <summary>A montage's sponsor, and its moments (for their player cards).</summary>
+    public string? Sponsor { get; set; }
+    public List<MontageMoment> Moments { get; set; } = new();
 
-    /// <summary>Puts the other angle on (swaps the files, lengths and save times). False if there's only one.</summary>
-    public bool SwapAngle()
+    /// <summary>Puts the other angle on (there has to be one): swaps the files, lengths and save times.</summary>
+    public void SwapAngle()
     {
-        if (CamFile == null) return false;
         (File, CamFile) = (CamFile, File);
         (Duration, CamDuration) = (CamDuration, Duration);
         (SavedAt, CamSavedAt) = (CamSavedAt, SavedAt);
         Angle = Angle == "cam" ? "wide" : "cam";
-        return true;
     }
-    public string? Problem { get; set; }
 
     /// <summary>A moment of the clip (seconds from its start) on the caster's clock.</summary>
     public DateTime TimeAt(double clipSeconds, int videoDelayMs) =>
         (SavedAt ?? EventAt).AddSeconds(-(Duration ?? 0) + clipSeconds).AddMilliseconds(-videoDelayMs);
 
+    /// <summary>Where the play is in the clip (its length known), in seconds.</summary>
+    public double PlayAt(int videoDelayMs) => Duration!.Value - ((SavedAt ?? EventAt) - EventAt).TotalSeconds - videoDelayMs / 1000.0;
+
     /// <summary>Where in the clip the replay starts (Pre seconds before the play), in seconds.</summary>
-    public double StartAt(int videoDelayMs)
-    {
-        if (Duration == null || SavedAt == null) return 0;
-        double fromEnd = (SavedAt.Value - EventAt).TotalSeconds + Pre + videoDelayMs / 1000.0;
-        return Math.Max(0, Math.Min(Duration.Value, Duration.Value - fromEnd));
-    }
+    public double StartAt(int videoDelayMs) =>
+        Duration is { } length && SavedAt != null ? Math.Max(0, Math.Min(length, PlayAt(videoDelayMs) - Pre)) : 0;
 }
 
 /// <summary>Where the replay crop looks at one moment: centre (0–1 of the screen) and zoom (1 = whole screen).</summary>
-public readonly struct View
+public readonly record struct View(double X, double Y, double Zoom)
 {
-    public readonly double X, Y, Zoom;
-    public View(double x, double y, double zoom) { X = x; Y = y; Zoom = zoom; }
-    public override string ToString() => $"({X:0.###}, {Y:0.###}) ×{Zoom:0.##}";
+    public static readonly View Whole = new(0.5, 0.5, 1);
 }
 
-/// <summary>The crop and zoom maths for replays.</summary>
 public static class Framing
 {
     /// <summary>
@@ -254,58 +266,52 @@ public static class Framing
     /// </summary>
     public static View Fit(IReadOnlyCollection<(double X, double Y)> points, double maxZoom, double margin)
     {
-        if (points.Count == 0) return new View(0.5, 0.5, 1);
+        if (points.Count == 0) return View.Whole;
         double minX = points.Min(p => p.X) - margin, maxX = points.Max(p => p.X) + margin;
         double minY = points.Min(p => p.Y) - margin, maxY = points.Max(p => p.Y) + margin;
         double need = Math.Max(maxX - minX, maxY - minY);
-        double zoom = Math.Max(1, Math.Min(maxZoom, 1 / Math.Max(need, 1e-6)));
-        return Clamp(new View((minX + maxX) / 2, (minY + maxY) / 2, zoom));
+        return Clamp(new View((minX + maxX) / 2, (minY + maxY) / 2, Math.Min(maxZoom, 1 / Math.Max(need, 1e-6))));
     }
 
     /// <summary>Keeps the view on the screen (no black edges).</summary>
-    public static View Clamp(View v)
+    private static View Clamp(View v)
     {
         double z = Math.Max(1, v.Zoom), half = 0.5 / z;
-        return new View(Math.Max(half, Math.Min(1 - half, v.X)), Math.Max(half, Math.Min(1 - half, v.Y)), z);
+        return new View(Math.Clamp(v.X, half, 1 - half), Math.Clamp(v.Y, half, 1 - half), z);
     }
 
     /// <summary>Where the focus players are around <paramref name="at"/> (averaged over a short window so the crop doesn't shake).</summary>
-    public static List<(double X, double Y)> PointsAt(Clip clip, DateTime at, double window = 0.4)
+    public static List<(double X, double Y)> PointsAt(Clip clip, DateTime at)
     {
-        var near = clip.Samples.Where(s => Math.Abs((s.At - at).TotalSeconds) <= window).ToList();
-        if (near.Count == 0)
-        {
-            var closest = clip.Samples.OrderBy(s => Math.Abs((s.At - at).TotalSeconds)).FirstOrDefault();
-            if (closest != null && Math.Abs((closest.At - at).TotalSeconds) <= 2) near.Add(closest);
-        }
+        double Away(TrackSample s) => Math.Abs((s.At - at).TotalSeconds);
+        var near = clip.Samples.Where(s => Away(s) <= 0.4).ToList();
+        if (near.Count == 0 && clip.Samples.MinBy(Away) is { } closest && Away(closest) <= 2) near.Add(closest);
         var points = new List<(double X, double Y)>();
         foreach (int id in clip.Focus)
         {
             var seen = near.Where(s => s.P.ContainsKey(id) && !s.P[id].Vent).Select(s => s.P[id]).ToList();
             if (seen.Count == 0) continue;
-            var p = (seen.Average(x => x.X), seen.Average(x => x.Y));
+            double x = seen.Average(p => p.X), y = seen.Average(p => p.Y);
             // Far off screen means they're not in this shot: don't chase them.
-            if (p.Item1 > -0.25 && p.Item1 < 1.25 && p.Item2 > -0.25 && p.Item2 < 1.25) points.Add(p);
+            if (x > -0.25 && x < 1.25 && y > -0.25 && y < 1.25) points.Add((x, y));
         }
-        foreach (var m in clip.Marks.Where(m => at >= m.From)) points.Add((m.X, m.Y));
-        return points.Select(p => (Math.Max(0, Math.Min(1, p.X)), Math.Max(0, Math.Min(1, p.Y)))).ToList();
+        points.AddRange(clip.Marks.Where(m => at >= m.From).Select(m => (m.X, m.Y)));
+        return points.Select(p => (Math.Clamp(p.X, 0, 1), Math.Clamp(p.Y, 0, 1))).ToList();
     }
 
     /// <summary>
     /// The replay's view at a moment: the crop that keeps the focus players in frame, eased in
     /// from the wide shot over the push-in, with any manual zoom and pan on top.
     /// </summary>
-    public static View At(Clip clip, ReplaySettings s, double clipSeconds, double playedSeconds, double zoomBy = 1, double panX = 0, double panY = 0, bool follow = true)
+    public static View At(Clip clip, ReplaySettings s, double clipSeconds, double playedSeconds, double zoomBy = 1, double panX = 0, double panY = 0)
     {
-        var target = follow ? Fit(PointsAt(clip, clip.TimeAt(clipSeconds, s.VideoDelayMs)), s.MaxZoom, s.Margin) : new View(0.5, 0.5, 1);
-        double k = s.PushInSeconds <= 0 ? 1 : Ease(Math.Max(0, Math.Min(1, playedSeconds / s.PushInSeconds)));
+        var target = Fit(PointsAt(clip, clip.TimeAt(clipSeconds, s.VideoDelayMs)), s.MaxZoom, s.Margin);
+        double t = s.PushInSeconds <= 0 ? 1 : Math.Clamp(playedSeconds / s.PushInSeconds, 0, 1);
+        double k = t * t * (3 - 2 * t);        // slow in, slow out
         double zoom = 1 + (target.Zoom - 1) * k;
         double x = 0.5 + (target.X - 0.5) * k, y = 0.5 + (target.Y - 0.5) * k;
-        return Clamp(new View(x + panX, y + panY, Math.Max(1, Math.Min(Math.Max(s.MaxZoom, 1) * 2, zoom * zoomBy))));
+        return Clamp(new View(x + panX, y + panY, Math.Min(Math.Max(s.MaxZoom, 1) * 2, zoom * zoomBy)));
     }
-
-    /// <summary>Slow in, slow out.</summary>
-    public static double Ease(double t) => t * t * (3 - 2 * t);
 
     /// <summary>The media source's place on the canvas for a view: scaled up, with the view's centre in the middle.</summary>
     public static (double X, double Y, double W, double H) Place(View v, double canvasW, double canvasH)
