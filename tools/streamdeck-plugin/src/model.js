@@ -21,8 +21,7 @@ export function onlineLobbies(state) {
 }
 
 export function lobbyByNo(state, no) {
-	const n = Number(no);
-	return Number.isFinite(n) ? lobbies(state).find((l) => l.no === n) ?? null : null;
+	return lobbies(state).find((l) => l.no === Number(no)) ?? null;
 }
 
 export function lobbyByName(state, name) {
@@ -45,7 +44,7 @@ export function previewLobby(state) {
 
 /** A key's target lobby: "pgm", "pvw" or a lobby number. */
 export function targetLobby(state, target) {
-	if (target === "pgm" || target === undefined || target === null || target === "") return programLobby(state);
+	if (target === "pgm") return programLobby(state);
 	if (target === "pvw") return previewLobby(state);
 	return lobbyByNo(state, target);
 }
@@ -116,9 +115,8 @@ export function playerHex(player) {
 /** Red Alert's layout names, folded to the five the Layout key offers. */
 export function normLayout(layout) {
 	const l = String(layout ?? "").toLowerCase();
-	if (l === "4up" || l === "quad") return "quad";
-	if (l === "cam" || l === "cams") return "cams";
-	if (l === "2up" || l === "full" || l === "grid") return l;
+	if (l === "4up") return "quad";
+	if (l === "cam") return "cams";
 	return l || "none";
 }
 
@@ -133,8 +131,7 @@ export function camOnProgram(state, lobby) {
 export function sabotageLeft(lobby, receivedAt, now) {
 	const s = lobby?.sabotage;
 	if (!s || !Number.isFinite(s.left)) return null;
-	const left = s.left - Math.max(0, (now - receivedAt) / 1000);
-	return left > 0 ? left : 0;
+	return Math.max(0, s.left - Math.max(0, (now - receivedAt) / 1000));
 }
 
 /**
