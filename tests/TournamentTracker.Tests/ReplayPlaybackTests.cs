@@ -60,9 +60,7 @@ public class ReplayPlaybackTests
         Assert.Equal(2, body.Player);
         Assert.InRange(body.From, 2.95, 3.05);
         Assert.InRange(body.Until, 5.95, 6.15);                  // the meeting event
-        Assert.Empty(r.BodiesAt(2));
-        Assert.Single(r.BodiesAt(4));
-        Assert.Empty(r.BodiesAt(7));
+        Assert.False(r.At(2)[2].Dead);
         Assert.True(r.At(4)[2].Dead);
         Assert.True(r.InMeeting(7));
         Assert.Contains(r.EventsUpTo(7, 3), e => e.Kind == "kill");

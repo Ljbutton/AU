@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.Discord;
 using Xunit;
 
@@ -12,7 +10,7 @@ namespace TournamentTracker.Tests;
 /// <summary>A local stand-in for Discord's gateway: each connection runs the test's script.</summary>
 public sealed class FakeGatewayServer : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly Task _accept;
 
     public sealed class Conn
@@ -68,9 +66,8 @@ public sealed class FakeGatewayServer : IDisposable
     /// <param name="refuse">Connections (by index) turned away before they become a websocket, as when the network is down.</param>
     public FakeGatewayServer(Func<Conn, Task> script, Func<int, bool>? refuse = null)
     {
-        Port = Random.Shared.Next(20000, 40000);
-        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
-        _listener.Start();
+        _listener = Wait.Listen(out int port);
+        Port = port;
         _accept = Task.Run(async () =>
         {
             while (_listener.IsListening)
@@ -155,7 +152,7 @@ public class GatewayResumeTests
         gateway.State.MessageCreated += messages.Enqueue;
         gateway.Start();
 
-        await Wait.Until(() => messages.Count == 1 && gateway.Connected, 5000);
+        await Wait.Until(() => messages.Count == 1 && gateway.State.Connected, 5000);
         Assert.Equal("!start", messages.Single().Content);
         Assert.Equal(1, identifies);                                  // resumed, not identified again
         Assert.Equal(6, resume!.Value.GetProperty("op").GetInt32());
@@ -163,7 +160,7 @@ public class GatewayResumeTests
         Assert.Equal("sess-1", d.GetProperty("session_id").GetString());
         Assert.Equal(2, d.GetProperty("seq").GetInt32());
         Assert.Equal("tok", d.GetProperty("token").GetString());
-        Assert.Single(gateway.Members);                               // voice states kept across the resume
+        Assert.Single(gateway.State.Members);                               // voice states kept across the resume
     }
 
     [Fact]
@@ -197,7 +194,7 @@ public class GatewayResumeTests
         gateway.State.MessageCreated += messages.Enqueue;
         gateway.Start();
 
-        await Wait.Until(() => ops.Count >= 2 && messages.Count == 1 && gateway.Connected, 5000);
+        await Wait.Until(() => ops.Count >= 2 && messages.Count == 1 && gateway.State.Connected, 5000);
         Assert.Equal(new[] { (0, 2), (5, 6) }, ops.Take(2));          // still resumed, not identified again
         Assert.Equal("!start", messages.Single().Content);
     }
@@ -226,7 +223,7 @@ public class GatewayResumeTests
         // A five-hundredth of the real waits: the five-minute resume window is 0.6 s.
         using var gateway = new VoiceGateway("tok", "g1", NullLog.Instance, server.Url) { WaitScale = 0.002 };
         gateway.Start();
-        await Wait.Until(() => ops.Count >= 2 && gateway.Connected, 8000);
+        await Wait.Until(() => ops.Count >= 2 && gateway.State.Connected, 8000);
         Assert.Equal(new[] { (0, 2), (1, 2) }, ops.Take(2));          // identified afresh on the main address
     }
 
@@ -253,7 +250,7 @@ public class GatewayResumeTests
 
         using var gateway = new VoiceGateway("tok", "g1", NullLog.Instance, server.Url) { WaitScale = 0.01 };
         gateway.Start();
-        await Wait.Until(() => ops.Count >= 2 && gateway.Connected, 5000);
+        await Wait.Until(() => ops.Count >= 2 && gateway.State.Connected, 5000);
         Assert.Equal(new[] { (0, 2), (1, 2) }, ops.Take(2));          // identify, then identify again (no resume)
     }
 
@@ -323,10 +320,10 @@ public class GatewayResumeTests
     {
         var server = new FakeGatewayServer(async c =>
         {
-            await c.Send("""{"op":10,"d":{"heartbeat_interval":15}}""");
+            await c.Send("""{"op":10,"d":{"heartbeat_interval":200}}""");
             await c.Expect(2);
             var acks = Task.Run(async () => { while (await c.Expect(1) != null) await c.Send("""{"op":11}"""); });
-            await Task.Delay(120);                                     // heartbeats flying both ways
+            await Task.Delay(700);                                     // heartbeats flying both ways
             await c.Close(4004);
             await acks;
         });
@@ -338,7 +335,7 @@ public class GatewayResumeTests
         Assert.StartsWith("Discord turned down the bot's token", gateway.State.Problem);
         await Task.Delay(300);
         Assert.Equal(1, server.Connections);                           // never tried again
-        Assert.False(gateway.Connected);
+        Assert.False(gateway.State.Connected);
     }
 
     [Fact]

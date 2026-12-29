@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using TournamentTracker.App.Broadcast;
 using TournamentTracker.Setup;
 using Xunit;
@@ -285,7 +284,7 @@ public class BestReplayDeckTests : IAsyncLifetime
         Keep("r2", "eject", "[[1|Bob]] ejected: Crewmate");
         await ConnectObs();
         Assert.Equal(HttpStatusCode.OK, (await Press("replay/best")).Status);
-        _server.Replays!.Forget("r2");
+        await _server.Replays!.ForgetAsync(l => l == "Lobby 3");
         Assert.Equal((HttpStatusCode.Conflict, "That replay is gone: Preview is cleared."), await Press("take"));
         Assert.True(Desk.Preview.IsEmpty);
     }

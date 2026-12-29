@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using TournamentTracker.App.Broadcast;
 using Xunit;
@@ -97,12 +96,17 @@ public class HostTallyTests : IDisposable
         Assert.True(m.Success);
         string fn = m.Value;
         // Over each lobby's own data link, only its own entry; refreshed every 3 s; nothing while Red Alert isn't answering.
-        Assert.Contains("for (const [lobby, f] of Object.entries(RECV))", fn);
-        Assert.Contains("(DESK.lobbies || []).find(x => x.lobby === lobby)", fn);
-        Assert.Contains("{ v: l.hostTally.v, state: l.hostTally.state, view: l.hostTally.view || null }", fn);
-        Assert.Contains("now - was.at < 3000", fn);
+        Assert.Contains("for (const lobby of Object.keys(RECV))", fn);
+        Assert.Contains("const t = lobbyNamed(lobby)?.hostTally;", fn);
+        Assert.Contains("keepSent('ttt', lobby, { v: t?.v ?? 1, state: t?.state ?? 'none', view: t?.view || null }, 3000);", fn);
         Assert.Contains("performance.now() - Math.max(liveAt, fullAt) > 6000) return;", fn);
-        Assert.Contains("f.contentWindow.postMessage({ sendData: { ttt: t }, type: 'rpcs' }, '*');", fn);
+        // How it's sent: to that lobby's own frame, when it changed or the time is up.
+        string keep = Regex.Match(page, "function keepSent\\(kind, lobby, data, every\\) \\{.*?\\n\\}\\n", RegexOptions.Singleline).Value;
+        Assert.Contains("const win = RECV[lobby]?.contentWindow", keep);
+        Assert.Contains("if (!win || (was?.json === json && now - was.at < every)) return;", keep);
+        Assert.Contains("toFrame(win, { [kind]: data });", keep);
+        Assert.Contains("const toFrame = (win, data) => win.postMessage({ sendData: data, type: 'rpcs' }, '*');", page);
+        Assert.Contains("const lobbyNamed = n => DESK?.lobbies.find(l => l.lobby === n);", page);
         Assert.Contains("setInterval(sendTallies, 500);", page);
     }
 }

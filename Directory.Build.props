@@ -2,9 +2,13 @@
   <PropertyGroup>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings>
-    <Version>0.1.68</Version>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.1.69</Version>
     <Authors>Ljbutton</Authors>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Text" />
+    <Using Include="System.Text.Json" />
+  </ItemGroup>
 </Project>

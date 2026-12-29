@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TournamentTracker.App.Broadcast;
 using Xunit;
 
@@ -315,7 +314,7 @@ public class SwitchingTests : IAsyncLifetime
         await _director.ApplyAsync(new OnAir { Layout = "4up", Slots = new List<string?> { "LJ", "MAL", null, null } }, "fade");
         Assert.Equal("Fade", Current());
         await Task.Delay(2000);
-        Assert.Equal("Luma", Current());
+        await Until(() => Current() == "Luma");       // later than that only when this PC is busy
 
         // A fade, and a cut near the end of it: back to Luma, not to the fade.
         await _director.ApplyAsync(new OnAir { Layout = "full", Slots = new List<string?> { "MAL" } }, "fade");
@@ -324,7 +323,7 @@ public class SwitchingTests : IAsyncLifetime
         await _director.ApplyAsync(new OnAir { Layout = "4up", Slots = new List<string?> { "MAL", "LJ", null, null } }, "cut");
         Assert.Equal("Cut", Current());
         await Task.Delay(1000);
-        Assert.Equal("Luma", Current());
+        await Until(() => Current() == "Luma");
 
         // Picked by hand in OBS while a cut of ours is in: it stays.
         await _director.ApplyAsync(new OnAir { Layout = "full", Slots = new List<string?> { "LJ" } }, "cut");

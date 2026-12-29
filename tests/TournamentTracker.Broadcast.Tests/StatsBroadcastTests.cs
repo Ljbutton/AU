@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TournamentTracker.App.Broadcast;
 using TournamentTracker.Stats;
 using Xunit;
@@ -108,7 +107,7 @@ public class StatsBroadcastTests : IDisposable
             var expected = Standings.Round(desk.Games.ToList(), round, 5, 3);
             Assert.Equal(expected[0].Stats.Key, table[0].Key);
             Assert.Equal(Math.Round(expected[0].Stats.Points, 2), table[0].Points);
-            Assert.Equal(Math.Round(expected[0].Total, 2), table[0].Total);
+            Assert.Equal((expected[0].Stats.Games, expected[0].Stats.Wins), (table[0].Games, table[0].Wins));
             Assert.Equal(table.Select(r => r.Points).OrderByDescending(x => x), table.Select(r => r.Points));   // ranked by what it shows
             Assert.Contains(table, r => r.Name.Contains(' '));          // roster names (simulated roster)
 
@@ -145,10 +144,10 @@ public class StatsBroadcastTests : IDisposable
             return g;
         }
         games.Add(G(1, "Crewmates"));
-        tables.Update(new[] { "LJ" }, _clock.Now);
+        tables.Update(new[] { "LJ" });
         Assert.Null(tables.Change);
         games.Add(G(2, "Impostors"));
-        tables.Update(new[] { "LJ" }, _clock.Now);
+        tables.Update(new[] { "LJ" });
         var change = JsonSerializer.SerializeToElement(tables.Change, TestJson.Camel);
         Assert.Equal("LJ", change.GetProperty("lobby").GetString());
         Assert.Contains(change.GetProperty("rows").EnumerateArray(), r => r.GetProperty("was").ValueKind == JsonValueKind.Number);

@@ -1,6 +1,4 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using Xunit;
 using static TournamentTracker.Tests.ButtonApp;
@@ -16,7 +14,7 @@ public class StreamTallyTests : IDisposable
     private readonly TempDir _dir = new();
     public void Dispose() => _dir.Dispose();
 
-    private static readonly DateTime T0 = new DateTime(2026, 10, 20, 18, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime T0 = new(2026, 10, 20, 18, 0, 0, DateTimeKind.Utc);
 
     private static JsonElement? View(StreamTally t, DateTime now) => t.View(now) is { } v ? JsonSerializer.SerializeToElement(v, TestJson.Camel) : null;
 
@@ -102,7 +100,7 @@ public class StreamTallyTests : IDisposable
     [Fact]
     public void The_send_page_passes_on_only_a_well_formed_tally()
     {
-        Assert.Contains("if(got&&got.ttt&&typeof got.ttt==='object'){const t=got.ttt;if(/^(pgm|pvw|none)$/.test(t.state)&&(t.view==null||/^[a-z0-9]{1,12}$/.test(t.view)))post('/app/tally',{state:t.state,view:t.view||''}).catch(()=>{});return;}", SendPage.Html);
+        Assert.Contains("if(got&&got.ttt&&typeof got.ttt==='object'){const t=got.ttt;if(/^(pgm|pvw|none)$/.test(t.state)&&(t.view==null||/^[a-z0-9]{1,12}$/.test(t.view)))post('/app/tally',{state:t.state,view:t.view||''});return;}", SendPage.Html);
         // Before the spectator commands: a tally is never taken for one.
         Assert.True(SendPage.Html.IndexOf("got.ttt") < SendPage.Html.IndexOf("post('/app/command',{command:cmd})"));
         using var s = typeof(AppServer).Assembly.GetManifestResourceStream("ui/index.html")!;

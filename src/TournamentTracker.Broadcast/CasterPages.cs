@@ -1,14 +1,12 @@
-namespace TournamentTracker.App
+namespace TournamentTracker.App;
+
+/// <summary>
+/// The caster's OBS pages: the hosts' game video through VDO.Ninja ("/video", the lobby being cast, and
+/// "/multiview", every lobby at once; both read "/feeds"), the simulation's stand-ins and the REPLAY tag.
+/// </summary>
+public static class CasterPages
 {
-    /// <summary>
-    /// The caster's OBS pages for the hosts' game video (sent through VDO.Ninja):
-    /// "/video" is the lobby being cast, full frame, switching the moment another lobby is
-    /// picked (every lobby stays connected in the background so there's no wait), and
-    /// "/multiview" is every lobby at once, RedZone style. Both read "/feeds".
-    /// </summary>
-    public static class CasterPages
-    {
-        private const string Head = @"<!doctype html>
+    private const string Head = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Caster video</title>
 <style>
 :root{--bg:#0b0e13;--fg:#f3f5f7;--muted:#9aa6b2;--line:rgba(255,255,255,.14);--accent:#5eead4;--hot:#ff5a4e}
@@ -18,20 +16,20 @@ iframe{border:0;width:100%;height:100%;display:block;background:#000}
 .wait{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:22px}
 .wait b{display:block;color:var(--fg);font-size:30px;margin-bottom:6px}
 [hidden]{display:none!important}
-</style>";
+.sound{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}";
 
-        /// <summary>
-        /// The lobby being cast, full frame, with its game sound. OBS Browser source 1920×1080
-        /// (tick "Control audio via OBS" to mix it). ?sound=0 for picture only.
-        /// </summary>
-        public const string Video = Head + @"
-<style>
+    /// <summary>
+    /// The lobby being cast, full frame, with its game sound. OBS Browser source 1920×1080
+    /// (tick "Control audio via OBS" to mix it). ?sound=0 for picture only.
+    /// </summary>
+    public const string Video = Head + @"
 .frame{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .15s}
 .frame.on{opacity:1}
-.sound{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
 </style></head><body>
 <div class=""wait"" id=""wait""><div><b>Waiting for the game</b><span id=""wait-line""></span></div></div>
 <script>
+// The game sound of the lobby on air, and only that one.
+const soundOn=new URLSearchParams(location.search).get('sound')!=='0';
 // Every lobby's video stays connected so switching is instant; only the cast one shows.
 const frames={};
 async function tick(){
@@ -56,16 +54,10 @@ async function tick(){
   playSound(d);
   document.getElementById('wait-line').textContent=d.cast?d.cast+"" isn't sending their game yet."":""Pick a lobby in Red Alert."";
 }
-tick();setInterval(tick,700);
-</script>
-<script>
-// The game sound of the lobby on air, and only that one.
-const soundOn=new URLSearchParams(location.search).get('sound')!=='0';
-</script>" + Sound;
+tick();setInterval(tick,700);" + Sound;
 
-        /// <summary>Every lobby at once, silent (?sound=1 plays the lobby on air). OBS Browser source 1920×1080.</summary>
-        public const string Multiview = Head + @"
-<style>
+    /// <summary>Every lobby at once, silent (?sound=1 plays the lobby on air). OBS Browser source 1920×1080.</summary>
+    public const string Multiview = Head + @"
 .grid{display:grid;gap:6px;padding:6px;height:100%}
 .tile{position:relative;border:3px solid var(--line);border-radius:10px;overflow:hidden;background:#000;min-height:0}
 .tile.cast{border-color:var(--accent)}
@@ -75,11 +67,12 @@ const soundOn=new URLSearchParams(location.search).get('sound')!=='0';
 .tile .bar .tag{margin-left:auto;font-size:13px;padding:2px 8px;border-radius:99px;background:var(--hot);color:#fff}
 .tile .bar .tag.cast{background:var(--accent);color:#06201c}
 .tile .none{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted)}
-.sound{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
 </style></head><body>
 <div class=""wait"" id=""wait""><div><b>No lobbies yet</b>Hosts appear here once their game is running.</div></div>
 <div class=""grid"" id=""grid""></div>
 <script>
+// Silent unless ?sound=1: the video page normally carries the sound, and two would double it.
+const soundOn=new URLSearchParams(location.search).get('sound')==='1';
 const PH={Lobby:'Lobby',Tasks:'Playing',Meeting:'Meeting',GameOver:'Game over',Menu:'Offline'};
 const tiles={};
 const esc=s=>String(s).replace(/[&<>""]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;'}[c]));
@@ -109,18 +102,12 @@ async function tick(){
       (l.label===d.cast?'<span class=""tag cast"">On air</span>':l.hot?`<span class=""tag"">${esc(l.hot)}</span>`:'');
   });
   for(const k of Object.keys(tiles))if(!seen.has(k)){tiles[k].remove();delete tiles[k];}
-  if(soundOn)playSound(d);
+  playSound(d);
 }
-tick();setInterval(tick,1000);
-</script>
-<script>
-// Silent unless ?sound=1: the video page normally carries the sound, and two would double it.
-const soundOn=new URLSearchParams(location.search).get('sound')==='1';
-</script>" + Sound;
+tick();setInterval(tick,1000);" + Sound;
 
-        /// <summary>The cast lobby's game sound in a hidden frame (while the page's soundOn says so), for the video and multiview pages.</summary>
-        private const string Sound = @"
-<script>
+    /// <summary>The cast lobby's game sound in a hidden frame (while the page's soundOn says so), for the video and multiview pages.</summary>
+    private const string Sound = @"
 let soundFrame=null;
 function playSound(d){
   const cast=(d.lobbies||[]).find(l=>l.label===d.cast);
@@ -133,12 +120,12 @@ function playSound(d){
   document.body.appendChild(soundFrame);
 }
 </script></body></html>";
-    
-        /// <summary>
-        /// A stand-in for a lobby's voice in simulation mode (?lobby=LJ): soft blips at a pitch of
-        /// its own, so in OBS you can hear the voice follow the picture without real games.
-        /// </summary>
-        public const string SimVoice = @"<!doctype html>
+
+    /// <summary>
+    /// A stand-in for a lobby's voice in simulation mode (?lobby=LJ): soft blips at a pitch of its own, so
+    /// you can hear the voice follow the picture.
+    /// </summary>
+    public const string SimVoice = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Simulated lobby voice</title></head><body style=""margin:0;background:transparent"">
 <script>
 const lobby=new URLSearchParams(location.search).get('lobby')||'?';
@@ -154,11 +141,8 @@ function blip(){
 setInterval(()=>{ if(ctx.state!=='running')ctx.resume(); if(Math.random()<0.6)blip(); },400);
 </script></body></html>";
 
-        /// <summary>
-        /// A stand-in for a lobby's video in simulation mode (?lobby=LJ): big lobby name, a clock
-        /// and moving crewmates, so switching in OBS can be checked without real games.
-        /// </summary>
-        public const string SimFeed = @"<!doctype html>
+    /// <summary>A stand-in for a lobby's video in simulation mode (?lobby=LJ): its name, a clock and moving crewmates.</summary>
+    public const string SimFeed = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Simulated lobby</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#05070b;color:#fff;font:700 16px ""Segoe UI"",system-ui,sans-serif}
@@ -177,12 +161,9 @@ function f(){for(const o of dots){o.x+=o.vx;o.y+=o.vy;if(o.x<0||o.x>1850)o.vx*=-
 document.getElementById('t').textContent='SIMULATED · '+new Date().toLocaleTimeString();requestAnimationFrame(f);}
 f();
 </script></body></html>";
-    
-        /// <summary>
-        /// The REPLAY tag over replays in OBS (TT Replay scene, transparent): a pulsing REPLAY badge
-        /// and what happened. Reads /replaynow.
-        /// </summary>
-        public const string ReplayTag = @"<!doctype html>
+
+    /// <summary>The REPLAY tag over replays in OBS (transparent): a pulsing badge and what happened. Reads /replaynow.</summary>
+    public const string ReplayTag = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Replay tag</title>
 <style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:700 34px/1.2 ""Segoe UI"",system-ui,sans-serif;color:#fff}
@@ -202,7 +183,6 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:700 3
 </style></head><body>
 <div class=""tag"" id=""tag""><div class=""badge"" id=""badge""><span class=""dot""></span><span id=""label"">REPLAY</span></div><div class=""what"" id=""what""></div><div class=""by"" id=""by"" hidden></div></div>
 <script>
-const CREW=['#c51111','#132ed1','#117f2d','#ed54ba','#ef7d0d','#f5f557','#3f474e','#d6e0f0','#6b2fbb','#71491e','#38fedc','#50ef39','#5f1d2e','#ecc0d3','#f0e7a8','#758593','#918877','#d76464'];
 const esc=s=>String(s??'').replace(/[&<>""]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;'}[c]));
 const rich=s=>esc(s).replace(/\[\[(\d+)\|([^\]]*)\]\]/g,(m,c,n)=>`<img class=""sw"" src=""/crew/${+c>=0&&+c<18?+c:15}.png"" alt="""">${n}`);
 // One request at a time, and the tag is only written when the replay changes (rewriting it every
@@ -229,5 +209,4 @@ async function tick(){
 }
 tick();setInterval(tick,400);
 </script></body></html>";
-    }
 }

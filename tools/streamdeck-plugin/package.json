@@ -6,7 +6,7 @@
 	"license": "MIT",
 	"type": "module",
 	"engines": {
-		"node": ">=20.5.1"
+		"node": ">=20.15.0"
 	},
 	"scripts": {
 		"assets": "node scripts/assets.mjs",

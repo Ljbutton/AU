@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using TournamentTracker.App.Broadcast;
 using Xunit;
 
@@ -363,7 +362,7 @@ public class TwitchTests : IDisposable
     public async Task EventSub_subscribes_to_what_it_needs_and_follows_Twitch_to_a_new_connection()
     {
         var api = new FakeTwitchApi();
-        using var es = new TwitchEventSub(api, () => "42");
+        using var es = new TwitchEventSub(api);
         var got = new List<string>();
         es.Event += (t, e) => got.Add(t + ":" + e.GetProperty("id").GetString());
         await es.HandleAsync("{\"metadata\":{\"message_type\":\"session_welcome\"},\"payload\":{\"session\":{\"id\":\"s1\"}}}");

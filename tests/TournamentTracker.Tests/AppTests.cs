@@ -1,7 +1,5 @@
 using System.IO.Compression;
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.Discord;
 using TournamentTracker.Setup;
@@ -418,7 +416,7 @@ public class AppTests : IDisposable
             Assert.Contains($"id=\"{id}\"", page);
         foreach (var kind in new[] { "move", "add", "drop", "swap", "host" })
             Assert.Contains($"data-plan=\"{kind}\"", page);
-        Assert.Contains("api('POST', '/app/admin/command', change)", page);
+        Assert.Contains("tell('/app/admin/command', change)", page);
     }
 
     [Fact]

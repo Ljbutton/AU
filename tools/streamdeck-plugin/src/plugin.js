@@ -5,7 +5,7 @@
 import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 import { ACTIONS } from "./actions.js";
-import { StatePoller, connectionOf, press, probe } from "./client.js";
+import { StatePoller, connectionOf, probe, request } from "./client.js";
 import { Deck, summary } from "./deck.js";
 
 const log = streamDeck.logger.createScope("Red Alert");
@@ -13,7 +13,7 @@ const log = streamDeck.logger.createScope("Red Alert");
 const deck = new Deck({
 	// Presses go where the state loop found Red Alert (the port set, or another of Red Alert's ports).
 	// Only the action's path is logged, never the query (the key lives there).
-	send: (path, query) => press(poller.target, path, query),
+	send: (path, query) => request(poller.target, "POST", path, query),
 	log: (line) => log.info(line),
 });
 
@@ -34,41 +34,14 @@ function visibleChanged() {
 	else idleTimer = setTimeout(() => poller.stop(), 10_000);
 }
 
-function useConnection(settings) {
-	const conn = connectionOf(settings);
-	poller.setConnection(conn);
-	if (!conn.key) deck.setStatus("nokey");
-}
-
-/** What a key needs from the SDK, wrapped so the Deck never has to know which kind of key it is. */
-function handleFor(action) {
-	const isKey = typeof action.isKey === "function" && action.isKey();
-	return {
-		setImage: (url) => (isKey ? action.setImage(url) : undefined),
-		setFeedback: (payload) => (!isKey && typeof action.setFeedback === "function" ? action.setFeedback(payload) : undefined),
-		showOk: () => (isKey ? action.showOk() : undefined),
-		showAlert: () => action.showAlert(),
-	};
-}
+const useConnection = (settings) => poller.setConnection(connectionOf(settings));
 
 /** The Property Inspector's requests: test a connection, use a new one, or list the lobbies. */
 async function fromInspector(payload) {
 	const reply = (message) => streamDeck.ui.current?.sendToPropertyInspector(message).catch(() => {});
-	switch (payload?.event) {
-		case "test": {
-			const result = await probe(connectionOf(payload));
-			await reply({ event: "testResult", ...result });
-			break;
-		}
-		case "connection":
-			useConnection(payload);
-			break;
-		case "hello":
-			await reply({ event: "summary", ...summary(deck.state, deck.status) });
-			break;
-		default:
-			break;
-	}
+	if (payload?.event === "test") await reply({ event: "testResult", ...(await probe(connectionOf(payload))) });
+	if (payload?.event === "connection") useConnection(payload);
+	if (payload?.event === "hello") await reply({ event: "summary", ...summary(deck.state) });
 }
 
 /** One class for every action: what each one does lives in actions.js, keyed by its manifest UUID. */
@@ -79,7 +52,7 @@ class RedAlertAction extends SingletonAction {
 	}
 
 	onWillAppear(ev) {
-		deck.appear(ev.action.id, handleFor(ev.action), this.manifestId, ev.payload.settings, ev.payload.controller === "Encoder");
+		deck.appear(ev.action.id, ev.action, this.manifestId, ev.payload.settings);
 		visibleChanged();
 	}
 
@@ -125,5 +98,5 @@ streamDeck.settings.onDidReceiveGlobalSettings((ev) => useConnection(ev.settings
 streamDeck
 	.connect()
 	.then(() => streamDeck.settings.getGlobalSettings())
-	.then((settings) => useConnection(settings))
+	.then(useConnection)
 	.catch((e) => log.error(`Couldn't start: ${e?.message ?? e}`));

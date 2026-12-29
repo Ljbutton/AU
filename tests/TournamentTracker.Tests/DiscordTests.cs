@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
 using Xunit;
@@ -71,7 +70,7 @@ public class DiscordRestTests
             """[{"user":{"id":"42","username":"bob","global_name":"Bobby"},"nick":null}]"""));
         var found = await _rest.SearchMembersAsync("tok", "g1", "bo b");
         var m = Assert.Single(found);
-        Assert.Equal("42", m.Id);
+        Assert.Equal("42", m.UserId);
         Assert.Equal("Bobby", m.DisplayName);
         Assert.EndsWith("/guilds/g1/members/search?limit=10&query=bo%20b", _http.Requests.Single().Url);
     }

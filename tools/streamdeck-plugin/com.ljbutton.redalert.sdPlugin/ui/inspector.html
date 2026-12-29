@@ -74,13 +74,11 @@ function keepCut(k, saved) {
   return (k === "lobby" || k === "cam") && saved && Object.keys(saved).length > 0 && !("mode" in saved) ? { mode: "cut" } : {};
 }
 function settingsFor(k, saved) {
-  return Object.assign({}, DEFAULTS[k] || {}, keepCut(k, saved), saved || {});
+  return { ...DEFAULTS[k], ...keepCut(k, saved), ...saved };
 }
 
-const COLOURS = ["red", "blue", "green", "pink", "orange", "yellow", "black", "white", "purple", "brown", "cyan", "lime", "maroon", "rose", "banana", "gray", "tan", "coral"];
 const TRANSITION = [["", "Red Alert's usual"], ["cut", "Cut"], ["swoosh", "Swoosh"]];
 const LAYOUTS = [["full", "Full screen"], ["2up", "2-up"], ["quad", "Quad"], ["grid", "Grid"], ["cams", "Player cameras"]];
-const TARGET = [["pgm", "The lobby on stream"], ["pvw", "The lobby in Preview"], ["lobby", "Lobby number…"]];
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
 
 let socket = null;
@@ -94,79 +92,72 @@ let gotSummary = false;
 const $ = (id) => document.getElementById(id);
 
 function send(event, extra) {
-  if (socket && socket.readyState === 1) socket.send(JSON.stringify(Object.assign({ event, context: uuid }, extra || {})));
+  if (socket?.readyState === 1) socket.send(JSON.stringify({ event, context: uuid, ...extra }));
 }
-function toPlugin(payload) {
-  send("sendToPlugin", { action: actionId, payload });
-}
+const toPlugin = (payload) => send("sendToPlugin", { action: actionId, payload });
 
 // ---- The key's own settings -------------------------------------------------------------------
 
-function lobbyLabel(no) {
-  const l = lobbies.find((x) => String(x.no) === String(no));
-  return l ? `${no} · ${l.name}${l.online ? "" : " (offline)"}` : String(no);
-}
+const lobbyCalled = (no) => lobbies.find((l) => String(l.no) === String(no));
 
+/** Lobbies 1 to 12 and any others there are, with their names. */
 function lobbyNumbers() {
-  const seen = new Set(range(1, 12));
-  for (const l of lobbies) seen.add(String(l.no));
-  return [...seen].sort((a, b) => Number(a) - Number(b)).map((n) => [n, lobbyLabel(n)]);
+  const numbers = new Set([...range(1, 12), ...lobbies.map((l) => String(l.no))]);
+  return [...numbers].sort((a, b) => a - b).map((n) => {
+    const l = lobbyCalled(n);
+    return [n, l ? `${n} · ${l.name}${l.online ? "" : " (offline)"}` : n];
+  });
 }
 
 /** The players of the lobby a camera key points at, by slot, to name the slots in the list. */
 function slotNames() {
-  const target = settings.target === "lobby" ? lobbies.find((l) => String(l.no) === String(settings.lobbyNo)) : null;
-  const names = {};
-  for (const p of (target ? target.players : [])) names[p.slot] = `${p.name} (${p.colour}${p.dead ? ", dead" : ""})`;
-  return range(1, 15).map((n) => [n, names[n] ? `Slot ${n}: ${names[n]}` : `Slot ${n}`]);
+  const players = (settings.target === "lobby" && lobbyCalled(settings.lobbyNo)?.players) || [];
+  return range(1, 15).map((n) => {
+    const p = players.find((x) => String(x.slot) === n);
+    return [n, p ? `Slot ${n}: ${p.name} (${p.colour}${p.dead ? ", dead" : ""})` : `Slot ${n}`];
+  });
 }
 
-/** The fields each action shows: [setting, label, options or "text", shown when]. */
-function fieldsFor(k) {
-  const lobbyNo = ["lobbyNo", "Number", lobbyNumbers, (s) => s.target === "lobby"];
-  const target = ["target", "Lobby", TARGET];
-  switch (k) {
-    case "lobby":
-      return [
-        ["lobby", "Lobby", () => lobbyNumbers().concat([["next", "Next lobby"], ["prev", "Previous lobby"], ["action", "Best replay (into Preview)"], ["suggest", "Newest team suggestion (into Preview)"]])],
-        ["mode", "Press", [["preview", "Put it in Preview (Take puts it on)"], ["cut", "Cut it to stream"], ["add", "Add it to Preview (2-up, quad)"]], (s) => s.lobby !== "action" && s.lobby !== "suggest"],
-        ["t", "Transition", TRANSITION, (s) => s.mode === "cut" && s.lobby !== "action" && s.lobby !== "suggest"],
-      ];
-    case "cam":
-      return [
-        target, lobbyNo,
-        ["who", "Player", [["slot", "By slot"], ["colour", "By colour"], ["next", "Next player"], ["prev", "Previous player"], ["auto", "Auto (it picks)"]]],
-        ["slot", "Slot", slotNames, (s) => s.who === "slot"],
-        ["colour", "Colour", COLOURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)]), (s) => s.who === "colour"],
-        ["mode", "Press", [["preview", "Camera into Preview (Take puts it on)"], ["cut", "Cut to the camera"], ["arm", "Arm (set who it follows, no cut)"]]],
-      ];
-    case "take":
-    case "dial.preview":
-      return [["as", "Take as", [["", "The layout in Preview"]].concat(LAYOUTS)], ["t", "Transition", TRANSITION]];
-    case "camcut":
-    case "dial.player":
-      return [target, lobbyNo];
-    case "layout":
-      return [["layout", "Layout", LAYOUTS]];
-    case "replay":
-      return [["op", "Replay", [["best", "Best replay into Preview (Take plays it)"], ["last", "Play the last clip"], ["that", "Replay that (the last seconds on stream)"], ["live", "Back to live"], ["toggle", "Play / pause"], ["back", "Back"], ["forward", "Forward"], ["frameback", "Frame back"], ["frameforward", "Frame forward"], ["restart", "Restart"], ["zoomin", "Zoom in"], ["zoomout", "Zoom out"], ["follow", "Follow the player"], ["angle", "Other angle"], ["slow", "Speed 100 / 50 / 25%"]]]];
-    case "toggle":
-      return [
-        ["which", "Toggle", [["mute", "Mute all lobby voice"], ["cue", "Hear Preview in headphones"], ["hold", "Hold (no automatic switching)"], ["autogrid", "Auto grid"], ["autoswitch", "Auto switch"], ["standings", "Standings on stream"], ["alerts", "Alerts (on or paused)"]]],
-        ["press", "Press", [["toggle", "Switch it"], ["on", "Always on"], ["off", "Always off"]]],
-      ];
-    case "break":
-      return [["kind", "Break", [["brb", "Be right back"], ["soon", "Starting soon"], ["intermission", "Intermission"], ["sponsor", "Sponsor break"], ["off", "End the break"]]]];
-    case "custom":
-      return [
-        ["preset", "Common", [["", "Pick one to fill the path…"], ["gfx/skip", "Skip the graphic on screen"], ["gfx/clear", "Clear the graphics queue"], ["gfx/card", "Top player card"], ["prompt/show", "Show the after-game prompt"], ["prompt/skip", "Skip the after-game prompt"], ["undo", "Undo (the panic, an auto switch, or the last switch)"], ["voice/listen/1", "Listen to lobby 1"], ["voice/listen/off", "Stop listening"], ["spec/lit", "Host view: lights"], ["spec/vision", "Host view: vision"], ["spec/eye", "Host view: eye"], ["replay/best", "Best replay into Preview"], ["suggest/next", "Newest team suggestion into Preview"], ["cam/on", "Player cameras on"], ["cam/off", "Player cameras off"]]],
-        ["path", "Path", "text"],
-        ["label", "Key text", "text"],
-      ];
-    default:
-      return [];
-  }
-}
+const TARGET = [
+  ["target", "Lobby", [["pgm", "The lobby on stream"], ["pvw", "The lobby in Preview"], ["lobby", "Lobby number…"]]],
+  ["lobbyNo", "Number", lobbyNumbers, (s) => s.target === "lobby"],
+];
+const TAKE = [["as", "Take as", [["", "The layout in Preview"], ...LAYOUTS]], ["t", "Transition", TRANSITION]];
+/** A Lobby key's press only matters for a lobby: Best replay and a suggestion always go into Preview. */
+const isLobby = (s) => s.lobby !== "action" && s.lobby !== "suggest";
+const COLOURS = ["red", "blue", "green", "pink", "orange", "yellow", "black", "white", "purple", "brown", "cyan", "lime", "maroon", "rose", "banana", "gray", "tan", "coral"].map((c) => [c, c[0].toUpperCase() + c.slice(1)]);
+
+/** The fields each action shows: [setting, label, options (none: a text box), shown when]. */
+const FIELDS = {
+  "lobby": [
+    ["lobby", "Lobby", () => [...lobbyNumbers(), ["next", "Next lobby"], ["prev", "Previous lobby"], ["action", "Best replay (into Preview)"], ["suggest", "Newest team suggestion (into Preview)"]]],
+    ["mode", "Press", [["preview", "Put it in Preview (Take puts it on)"], ["cut", "Cut it to stream"], ["add", "Add it to Preview (2-up, quad)"]], isLobby],
+    ["t", "Transition", TRANSITION, (s) => s.mode === "cut" && isLobby(s)],
+  ],
+  "cam": [
+    ...TARGET,
+    ["who", "Player", [["slot", "By slot"], ["colour", "By colour"], ["next", "Next player"], ["prev", "Previous player"], ["auto", "Auto (it picks)"]]],
+    ["slot", "Slot", slotNames, (s) => s.who === "slot"],
+    ["colour", "Colour", COLOURS, (s) => s.who === "colour"],
+    ["mode", "Press", [["preview", "Camera into Preview (Take puts it on)"], ["cut", "Cut to the camera"], ["arm", "Arm (set who it follows, no cut)"]]],
+  ],
+  "take": TAKE,
+  "dial.preview": TAKE,
+  "camcut": TARGET,
+  "dial.player": TARGET,
+  "layout": [["layout", "Layout", LAYOUTS]],
+  "replay": [["op", "Replay", [["best", "Best replay into Preview (Take plays it)"], ["last", "Play the last clip"], ["that", "Replay that (the last seconds on stream)"], ["live", "Back to live"], ["toggle", "Play / pause"], ["back", "Back"], ["forward", "Forward"], ["frameback", "Frame back"], ["frameforward", "Frame forward"], ["restart", "Restart"], ["zoomin", "Zoom in"], ["zoomout", "Zoom out"], ["follow", "Follow the player"], ["angle", "Other angle"], ["slow", "Speed 100 / 50 / 25%"]]]],
+  "toggle": [
+    ["which", "Toggle", [["mute", "Mute all lobby voice"], ["cue", "Hear Preview in headphones"], ["hold", "Hold (no automatic switching)"], ["autogrid", "Auto grid"], ["autoswitch", "Auto switch"], ["standings", "Standings on stream"], ["alerts", "Alerts (on or paused)"]]],
+    ["press", "Press", [["toggle", "Switch it"], ["on", "Always on"], ["off", "Always off"]]],
+  ],
+  "break": [["kind", "Break", [["brb", "Be right back"], ["soon", "Starting soon"], ["intermission", "Intermission"], ["sponsor", "Sponsor break"], ["off", "End the break"]]]],
+  "custom": [
+    ["preset", "Common", [["", "Pick one to fill the path…"], ["gfx/skip", "Skip the graphic on screen"], ["gfx/clear", "Clear the graphics queue"], ["gfx/card", "Top player card"], ["prompt/show", "Show the after-game prompt"], ["prompt/skip", "Skip the after-game prompt"], ["undo", "Undo (the panic, an auto switch, or the last switch)"], ["voice/listen/1", "Listen to lobby 1"], ["voice/listen/off", "Stop listening"], ["spec/lit", "Host view: lights"], ["spec/vision", "Host view: vision"], ["spec/eye", "Host view: eye"], ["replay/best", "Best replay into Preview"], ["suggest/next", "Newest team suggestion into Preview"], ["cam/on", "Player cameras on"], ["cam/off", "Player cameras off"]]],
+    ["path", "Path"],
+    ["label", "Key text"],
+  ],
+};
 
 const HINTS = {
   lobby: "Select, then submit: a press puts the lobby in Preview and the Take key puts it on stream. Set Press to Cut to go straight to stream. Best replay puts the best recent replay in Preview (the same pick as the desk's N key); Take plays it. Newest team suggestion puts the newest Show this from the Watch page (Team watch) in Preview; Take puts it on.",
@@ -182,42 +173,36 @@ const HINTS = {
   custom: "Any Red Alert Stream Deck link, by the part after /deck/ (for example gfx/skip). The key and port come from the connection below.",
 };
 
+/** An element with these properties. */
+const el = (tag, props, ...children) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+};
+
 function render() {
-  const box = $("fields");
-  box.textContent = "";
-  for (const [name, label, options, when] of fieldsFor(kind)) {
+  const rows = [];
+  for (const [name, label, options, when] of FIELDS[kind] ?? []) {
     if (when && !when(settings)) continue;
-    const row = document.createElement("div");
-    row.className = "row";
-    const l = document.createElement("label");
-    l.textContent = label;
-    l.htmlFor = "f-" + name;
-    row.appendChild(l);
     let input;
-    if (options === "text") {
-      input = document.createElement("input");
-      input.type = "text";
-      input.spellcheck = false;
-      input.value = settings[name] ?? "";
+    if (!options) {
+      input = el("input", { type: "text", spellcheck: false, value: settings[name] ?? "" });
       input.addEventListener("change", () => update(name, input.value.trim()));
     } else {
-      input = document.createElement("select");
-      for (const [value, text] of (typeof options === "function" ? options() : options)) input.appendChild(new Option(text, value));
-      const current = name === "preset" ? "" : String(settings[name] ?? "");
-      if (![...input.options].some((o) => o.value === current)) input.appendChild(new Option(current, current));
+      const choices = (typeof options === "function" ? options() : options).map(([value, text]) => new Option(text, value));
+      const current = String(settings[name] ?? "");
+      if (!choices.some((o) => o.value === current)) choices.push(new Option(current, current));
+      input = el("select", {}, ...choices);
       input.value = current;
-      input.addEventListener("change", () => (name === "preset" ? (input.value && update("path", input.value)) : update(name, input.value)));
+      // The Common list only fills the path in.
+      input.addEventListener("change", () => (name !== "preset" ? update(name, input.value) : input.value && update("path", input.value)));
     }
     input.id = "f-" + name;
-    row.appendChild(input);
-    box.appendChild(row);
+    rows.push(el("div", { className: "row" }, el("label", { textContent: label, htmlFor: input.id }), input));
   }
-  if (HINTS[kind]) {
-    const p = document.createElement("p");
-    p.className = "hint";
-    p.textContent = HINTS[kind];
-    box.appendChild(p);
-  }
+  if (HINTS[kind]) rows.push(el("p", { className: "hint", textContent: HINTS[kind] }));
+  $("fields").textContent = "";
+  $("fields").append(...rows);
 }
 
 function update(name, value) {
@@ -235,42 +220,37 @@ function connection() {
 function saveConnection() {
   const c = connection();
   send("setGlobalSettings", { payload: c });
-  toPlugin(Object.assign({ event: "connection" }, c));
+  toPlugin({ event: "connection", ...c });
 }
 
-function showResult(ok, message) {
-  const r = $("result");
-  r.className = "result " + (ok ? "ok" : "bad");
-  r.textContent = message;
-}
+/** The Test button's answer: `look` is "ok", "bad" or nothing yet. */
+const showResult = (look, message) => Object.assign($("result"), { className: "result " + look, textContent: message });
 
 for (const id of ["host", "port", "key"]) $(id).addEventListener("change", saveConnection);
 $("show").addEventListener("change", () => ($("key").type = $("show").checked ? "text" : "password"));
 $("test").addEventListener("click", () => {
   saveConnection();
-  showResult(true, "Testing…");
-  $("result").className = "result";
-  toPlugin(Object.assign({ event: "test" }, connection()));
+  showResult("", "Testing…");
+  toPlugin({ event: "test", ...connection() });
 });
 
 // ---- Stream Deck ----------------------------------------------------------------------------------
 
-function onMessage(msg) {
-  if (msg.event === "didReceiveGlobalSettings") {
-    const g = (msg.payload && msg.payload.settings) || {};
-    $("host").value = g.host || "127.0.0.1";
-    $("port").value = g.port || "8768";
-    $("key").value = g.key || "";
-    if (!g.key) $("connection").open = true;
-  } else if (msg.event === "didReceiveSettings") {
-    settings = settingsFor(kind, msg.payload && msg.payload.settings);
+function onMessage({ event, payload }) {
+  if (event === "didReceiveGlobalSettings") {
+    const { host, port, key } = payload?.settings ?? {};
+    $("host").value = host || "127.0.0.1";
+    $("port").value = port || "8768";
+    $("key").value = key || "";
+    if (!key) $("connection").open = true;
+  } else if (event === "didReceiveSettings") {
+    settings = settingsFor(kind, payload?.settings);
     render();
-  } else if (msg.event === "sendToPropertyInspector") {
-    const p = msg.payload || {};
-    if (p.event === "testResult") showResult(Boolean(p.ok), String(p.message || ""));
-    if (p.event === "summary") {
+  } else if (event === "sendToPropertyInspector") {
+    if (payload?.event === "testResult") showResult(payload.ok ? "ok" : "bad", payload.message);
+    if (payload?.event === "summary") {
       gotSummary = true;
-      lobbies = Array.isArray(p.lobbies) ? p.lobbies : [];
+      lobbies = payload.lobbies;
       render();
     }
   }
@@ -280,10 +260,10 @@ function onMessage(msg) {
 window.connectElgatoStreamDeckSocket = function (port, inUUID, registerEvent, info, actionInfo) {
   uuid = inUUID;
   let action = {};
-  try { action = JSON.parse(actionInfo || "{}"); } catch (e) { action = {}; }
+  try { action = JSON.parse(actionInfo); } catch (e) { /* none given: an empty panel */ }
   actionId = action.action || "";
   kind = actionId.replace(/^com\.ljbutton\.redalert\./, "");
-  settings = settingsFor(kind, action.payload && action.payload.settings);
+  settings = settingsFor(kind, action.payload?.settings);
   render();
   socket = new WebSocket("ws://127.0.0.1:" + port);
   socket.onopen = () => {

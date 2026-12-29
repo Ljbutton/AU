@@ -1,6 +1,4 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.App.Voice;
 using TournamentTracker.Control;
@@ -213,7 +211,7 @@ public class ButtonSendPageTests : IDisposable
         using var anon = new HttpClient { BaseAddress = new Uri(app.Url) };
         string page = await anon.GetStringAsync("/");
         Assert.Contains("id=\"t-hostauth\"", page);
-        Assert.Contains("onOff($('t-hostauth'), !!ha.on, 'hostauth')", page);
+        Assert.Contains("onOff('t-hostauth', ha?.on, 'hostauth', 'On', 'Off')", page);
         Assert.Contains("Restart hosting from the main menu so host authority takes effect", page);
         Assert.Contains("With host authority on, players without the mod see the referee as a dead (crossed-out) card in meetings and never on the map; only modded games hide the card completely.", page);
         // One reason box for every Void on the Referee tab (the results channel's own, for other lobbies, aside).

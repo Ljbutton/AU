@@ -1,7 +1,5 @@
 using System.Net;
 using System.Net.WebSockets;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
 using TournamentTracker.Voice;
@@ -47,10 +45,7 @@ public class VoicePresenceTests
     public async Task Gateway_identifies_heartbeats_and_reads_voice_states()
     {
         // A tiny local stand-in for Discord's gateway.
-        int port = Random.Shared.Next(20000, 40000);
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        using var listener = Wait.Listen(out int port);
         JsonElement identify = default;
         bool heartbeat = false;
 
@@ -88,11 +83,11 @@ public class VoicePresenceTests
 
         using var gateway = new VoiceGateway("tok", "g1", NullLog.Instance, $"ws://127.0.0.1:{port}/");
         gateway.Start();
-        await Wait.Until(() => gateway.Connected && gateway.Members.Count == 1 && heartbeat, 5000);
+        await Wait.Until(() => gateway.State.Connected && gateway.State.Members.Count == 1 && heartbeat, 5000);
 
         Assert.Equal("tok", identify.GetProperty("d").GetProperty("token").GetString());
         Assert.Equal(129, identify.GetProperty("d").GetProperty("intents").GetInt32());   // GUILDS | GUILD_VOICE_STATES
-        Assert.Equal("alice", gateway.Members[0].Username);
+        Assert.Equal("alice", gateway.State.Members[0].Username);
         await server;
     }
 }
@@ -102,10 +97,7 @@ public class GatewayProblemTests
     [Fact]
     public async Task A_refused_bot_token_is_reported_for_the_app()
     {
-        int port = Random.Shared.Next(20000, 40000);
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        using var listener = Wait.Listen(out int port);
         var server = Task.Run(async () =>
         {
             var ws = (await (await listener.GetContextAsync()).AcceptWebSocketAsync(null)).WebSocket;
@@ -118,7 +110,7 @@ public class GatewayProblemTests
         gateway.Start();
         await Wait.Until(() => gateway.State.Problem != null, 5000);
         Assert.StartsWith("Discord turned down the bot's token", gateway.State.Problem);
-        Assert.False(gateway.Connected);
+        Assert.False(gateway.State.Connected);
         await server;
     }
 }

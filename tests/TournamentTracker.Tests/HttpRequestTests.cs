@@ -1,4 +1,3 @@
-using System.Text;
 using TournamentTracker.Control;
 using Xunit;
 

@@ -29,18 +29,11 @@ export function connectionOf(settings) {
 	};
 }
 
-/** The path and query of a /deck/... request (the part after the host). */
+/** The path and query of a /deck/... request (the part after the host): the key as set, never the impostor flag. */
 export function deckPath(path, query, key) {
-	const clean = String(path).replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
-	const params = new URLSearchParams();
-	params.set("key", key ?? "");
-	for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== null && v !== "" && k !== "key" && k !== "imp") params.set(k, String(v));
-	return `/deck/${clean}?${params.toString()}`;
-}
-
-/** A request's path for the log: the key (and everything else in the query) left out. */
-export function forLog(path) {
-	return String(path).split("?")[0];
+	const params = new URLSearchParams({ key });
+	for (const [k, v] of Object.entries(query)) if ((v ?? "") !== "" && k !== "key" && k !== "imp") params.set(k, v);
+	return `/deck/${path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}?${params}`;
 }
 
 /**
@@ -51,8 +44,7 @@ export function forLog(path) {
  */
 export function succeeded(status, body) {
 	if (status < 200 || status >= 300) return false;
-	if (body?.ok !== false) return true;
-	return typeof body.message === "string" && /^ignored repeat/i.test(body.message.trim());
+	return body?.ok !== false || /^\s*ignored repeat/i.test(body.message);
 }
 
 /**
@@ -62,18 +54,16 @@ export function succeeded(status, body) {
 export function request(conn, method, path, query = {}, o = {}) {
 	return new Promise((resolve) => {
 		const timeoutMs = o.timeout ?? PRESS_TIMEOUT;
-		let settled = false;
+		// Only the first of these counts: a promise resolves once.
 		const done = (result) => {
-			if (settled) return;
-			settled = true;
 			clearTimeout(timer);
 			resolve(result);
 		};
 		const fail = (message, more) => done({ status: 0, ok: false, body: null, message, ...more });
 		let req;
 		const timer = setTimeout(() => {
-			req?.destroy(new Error("timeout"));
 			fail(`Red Alert didn't answer within ${Math.round(timeoutMs / 1000)} s.`, { timedOut: true });
+			req?.destroy();
 		}, timeoutMs);
 		try {
 			req = http.request(
@@ -100,9 +90,9 @@ export function request(conn, method, path, query = {}, o = {}) {
 						try {
 							body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 						} catch {
-							body = null;
+							// Not JSON: judged by its status alone.
 						}
-						const status = res.statusCode ?? 0;
+						const status = res.statusCode;
 						const message = typeof body?.message === "string" ? body.message : `Red Alert answered ${status}.`;
 						done({ status, ok: succeeded(status, body), body, message });
 					});
@@ -119,19 +109,15 @@ export function request(conn, method, path, query = {}, o = {}) {
 	});
 }
 
-/** A press: POST /deck/<path>. */
-export function press(conn, path, query = {}, o = {}) {
-	return request(conn, "POST", path, query, o);
-}
-
 /**
  * What the Property Inspector's Test button says about a connection: one immediate /deck/state read,
  * worded for whoever is setting up the Stream Deck.
  */
 export async function probe(conn, o = {}) {
-	if (!conn.key) return { ok: false, message: "Paste the key from Red Alert (Settings → Stream Deck) first." };
+	const no = (message) => ({ ok: false, message });
+	if (!conn.key) return no("Paste the key from Red Alert (Settings → Stream Deck) first.");
 	const ask = o.request ?? request;
-	const timeout = o.timeout ?? 8000;
+	const timeout = 8000;
 	let res = await ask(conn, "GET", "state", {}, { timeout });
 	let at = conn;
 	// Nothing (or not Red Alert) on that port: Red Alert may be on another of its ports, as the keys find it.
@@ -142,25 +128,24 @@ export async function probe(conn, o = {}) {
 			res = await ask(at, "GET", "state", {}, { timeout });
 		}
 	}
-	if (res.status === 200 && res.body && typeof res.body.rev === "number") {
+	if (isState(res)) {
 		const lobbies = Array.isArray(res.body.lobbies) ? res.body.lobbies.length : 0;
 		const obs = res.body.obs?.connected ? "OBS connected" : "OBS not connected";
 		const where = at.port !== conn.port ? ` on port ${at.port} (${conn.port} was taken: the keys find it there by themselves)` : "";
 		return { ok: true, message: `Connected to Red Alert${where}: ${lobbies} ${lobbies === 1 ? "lobby" : "lobbies"}, ${obs}.` };
 	}
-	if (res.status === 401) return { ok: false, message: "Red Alert answered, but the key is wrong: copy it again from Red Alert (Settings → Stream Deck)." };
-	if (res.status === 403) return { ok: false, message: "Red Alert only answers this PC: use the host 127.0.0.1." };
-	if (res.status === 423) return { ok: false, message: "Red Alert is locked: open it and type the administration code." };
-	// Red Alert from before the plugin answers /deck/state as an unknown action (404, or 200 with no rev).
-	if (isOldRedAlert(res)) return { ok: false, message: "Red Alert answered but has no Stream Deck state yet: update Red Alert to the newest release." };
-	if (res.status === 0) return { ok: false, message: res.timedOut ? res.message : `Nothing answered on ${conn.host}:${conn.port}. Is Red Alert open? Check the port in Red Alert (Settings → Stream Deck).` };
-	return { ok: false, message: `Red Alert answered ${res.status}: ${res.message}` };
+	if (res.status === 401) return no("Red Alert answered, but the key is wrong: copy it again from Red Alert (Settings → Stream Deck).");
+	if (res.status === 403) return no("Red Alert only answers this PC: use the host 127.0.0.1.");
+	if (res.status === 423) return no("Red Alert is locked: open it and type the administration code.");
+	if (isOldRedAlert(res)) return no("Red Alert answered but has no Stream Deck state yet: update Red Alert to the newest release.");
+	if (res.status === 0) return no(res.timedOut ? res.message : `Nothing answered on ${conn.host}:${conn.port}. Is Red Alert open? Check the port in Red Alert (Settings → Stream Deck).`);
+	return no(`Red Alert answered ${res.status}: ${res.message}`);
 }
 
-/** A /deck/state answer from a Red Alert too old to have it: 404, or a 200 that isn't a state. */
-function isOldRedAlert(res) {
-	return res.status === 404 || (res.status === 200 && typeof res.body?.rev !== "number");
-}
+const isState = (res) => res.status === 200 && typeof res.body?.rev === "number";
+
+/** From before the plugin: /deck/state is an unknown action there (404, or a 200 that isn't a state). */
+const isOldRedAlert = (res) => res.status === 404 || (res.status === 200 && !isState(res));
 
 /** Nothing answered on that port (not a long poll that ran out), or something that isn't this Red Alert. */
 function notThere(res) {
@@ -168,16 +153,14 @@ function notThere(res) {
 }
 
 /** An answer to /deck/hello from Red Alert itself ("Red Alert 0.1.0 on port 8769."). */
-function isRedAlert(res) {
-	return res.status === 200 && res.body?.ok === true && typeof res.body.message === "string" && /^Red Alert\b/.test(res.body.message);
-}
+const isRedAlert = (res) => res.status === 200 && res.body?.ok === true && /^Red Alert\b/.test(res.body.message);
 
 /**
  * Red Alert on another of its ports: when 8768 is taken it listens on 8769–8771 (and on 8768 again
  * after a restart). Each port is asked who it is with /deck/hello without the key, so the key only
  * ever goes to a port that answered as Red Alert. Only for a connection set to one of those ports.
  * Resolves with the port (the set one first), or null when none answered.
- * @param {{ skip?: number, request?: typeof request, signal?: AbortSignal, timeout?: number }} o
+ * @param {{ skip?: number, request?: typeof request, signal?: AbortSignal }} o
  */
 export async function findRedAlert(conn, o = {}) {
 	if (!RED_ALERT_PORTS.includes(conn.port)) return null;
@@ -185,16 +168,14 @@ export async function findRedAlert(conn, o = {}) {
 	for (const port of [conn.port, ...RED_ALERT_PORTS.filter((p) => p !== conn.port)]) {
 		if (port === o.skip) continue;
 		if (o.signal?.aborted) return null;
-		const res = await ask({ host: conn.host, port, key: "" }, "GET", "hello", {}, { timeout: o.timeout ?? 1500, signal: o.signal });
+		const res = await ask({ host: conn.host, port, key: "" }, "GET", "hello", {}, { timeout: 1500, signal: o.signal });
 		if (isRedAlert(res)) return port;
 	}
 	return null;
 }
 
 /** How long to wait before trying again after a failure, growing to 5 s. */
-export function backoff(failures) {
-	return Math.min(5000, 500 * 2 ** Math.max(0, failures - 1));
-}
+export const backoff = (failures) => Math.min(5000, 500 * 2 ** (failures - 1));
 
 /**
  * The one loop that reads /deck/state for every key: it asks for anything newer than the revision it
@@ -206,12 +187,7 @@ export class StatePoller {
 	 * @param {{ onState?: (state: object, at: number) => void, onStatus?: (status: string, message: string) => void, onPort?: (port: number) => void, request?: typeof request, now?: () => number, wait?: (ms: number, signal: AbortSignal) => Promise<void> }} o
 	 */
 	constructor(o = {}) {
-		this.onState = o.onState ?? (() => {});
-		this.onStatus = o.onStatus ?? (() => {});
-		this.onPort = o.onPort ?? (() => {});
-		this.request = o.request ?? request;
-		this.now = o.now ?? Date.now;
-		this.wait = o.wait ?? sleep;
+		Object.assign(this, { onState() {}, onStatus() {}, onPort() {}, request, now: Date.now, wait: sleep }, o);
 		this.conn = connectionOf({});
 		/** The port Red Alert was found on: the set one, or another of its ports (see findRedAlert). */
 		this.port = this.conn.port;
@@ -242,46 +218,45 @@ export class StatePoller {
 		this.restart();
 	}
 
+	/** A new generation ends the loop that's running (its request in flight dropped). */
 	stop() {
 		this.running = false;
 		this.generation++;
 		this.controller?.abort();
-		this.controller = null;
 	}
 
 	restart() {
 		this.generation++;
 		this.controller?.abort();
 		this.rev = null;
-		const generation = this.generation;
-		this.loop(generation).catch(() => {});
+		this.loop(this.generation).catch(() => {});
 	}
 
 	setStatus(status, message) {
 		if (status === this.status) return;
 		this.status = status;
-		this.onStatus(status, message ?? "");
+		this.onStatus(status, message);
 	}
 
 	async loop(generation) {
 		let failures = 0;
 		// Just moved to a port it was found on: if that fails too, wait as usual before looking again.
 		let moved = false;
-		while (this.running && generation === this.generation) {
+		while (generation === this.generation) {
 			if (!this.conn.key) {
 				this.setStatus("nokey", "No key yet.");
 				return;
 			}
-			const controller = new AbortController();
-			this.controller = controller;
+			this.controller = new AbortController();
+			const { signal } = this.controller;
 			const query = this.rev === null ? {} : { since: this.rev };
 			const asked = this.now();
-			const res = await this.request(this.target, "GET", "state", query, { timeout: STATE_TIMEOUT, signal: controller.signal });
-			if (!this.running || generation !== this.generation) return;
+			const res = await this.request(this.target, "GET", "state", query, { timeout: STATE_TIMEOUT, signal });
+			if (generation !== this.generation) return;
 			// Nothing (or not Red Alert) there: Red Alert may be on another of its ports. Found, ask it at once.
 			if (notThere(res) && !moved) {
-				const port = await findRedAlert(this.conn, { skip: this.port, request: this.request, signal: controller.signal });
-				if (!this.running || generation !== this.generation) return;
+				const port = await findRedAlert(this.conn, { skip: this.port, request: this.request, signal });
+				if (generation !== this.generation) return;
 				if (port !== null) {
 					this.port = port;
 					this.rev = null;
@@ -292,7 +267,7 @@ export class StatePoller {
 			}
 			moved = false;
 			let pause = 0;
-			if (res.status === 200 && typeof res.body?.rev === "number") {
+			if (isState(res)) {
 				const fresh = res.body.rev !== this.rev;
 				failures = 0;
 				this.rev = res.body.rev;
@@ -318,7 +293,7 @@ export class StatePoller {
 				this.setStatus("offline", res.message);
 				pause = backoff(failures);
 			}
-			if (pause > 0) await this.wait(pause, controller.signal);
+			if (pause > 0) await this.wait(pause, signal);
 		}
 	}
 }
@@ -326,7 +301,7 @@ export class StatePoller {
 function sleep(ms, signal) {
 	return new Promise((resolve) => {
 		const timer = setTimeout(resolve, ms);
-		signal?.addEventListener?.("abort", () => {
+		signal.addEventListener("abort", () => {
 			clearTimeout(timer);
 			resolve();
 		}, { once: true });

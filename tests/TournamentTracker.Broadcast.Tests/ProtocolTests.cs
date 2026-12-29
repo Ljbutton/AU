@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TournamentTracker.App.Broadcast;
 using TournamentTracker.Broadcast;
 using TournamentTracker.Discord;
@@ -33,6 +32,9 @@ public class ProtocolTests : IDisposable
         Camera = new FeedCamera { X = 0, Y = 0, HalfWidth = 5.33f, HalfHeight = 3 },
     };
 
+    /// <summary>The event kinds this app knows (docs/broadcast-protocol.md).</summary>
+    private static readonly string[] Kinds = { "gameStart", "kill", "meeting", "eject", "tasks", "gameEnd", "vent", "sabotage", "killReady", "danger" };
+
     /// <summary>What the host's page sends: the mod's messages since last time, as JSON text over the data channel.</summary>
     private List<string> Wire()
     {
@@ -59,11 +61,11 @@ public class ProtocolTests : IDisposable
             var m = JsonDocument.Parse(json).RootElement;
             // Every message: the version, its type, the lobby and the time; the mod's are numbered.
             Assert.Equal(FeedProtocol.Version, FeedProtocol.VersionOf(m));
-            Assert.Equal("LJ", m.GetProperty(FeedProtocol.Lobby).GetString());
-            Assert.True(FeedProtocol.FromMod(m.GetProperty(FeedProtocol.Type).GetString()));
-            Assert.True(m.TryGetProperty(FeedProtocol.Src, out _) && m.TryGetProperty(FeedProtocol.Seq, out _) && m.TryGetProperty(FeedProtocol.T, out _));
-            if (m.GetProperty(FeedProtocol.Type).GetString() == FeedProtocol.Types.Event)
-                Assert.Contains(m.GetProperty(FeedProtocol.Kind).GetString(), FeedProtocol.Kinds.All);
+            Assert.Equal("LJ", m.GetProperty("lobby").GetString());
+            Assert.True(FeedProtocol.FromMod(m.GetProperty("type").GetString()));
+            Assert.True(m.TryGetProperty("src", out _) && m.TryGetProperty("seq", out _) && m.TryGetProperty("t", out _));
+            if (m.GetProperty("type").GetString() == FeedProtocol.Types.Event)
+                Assert.Contains(m.GetProperty("kind").GetString(), Kinds);
             _desk.Apply(json);
         }
 

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TournamentTracker.Discord;
 using Xunit;
 
@@ -30,10 +29,7 @@ public class SafeModeTests : IDisposable
     [InlineData("2026.9.29.1", 2026, 9, 29)]          // with a revision
     [InlineData("2026.9.29-patch1", 2026, 9, 29)]     // a prerelease game-libs package
     [InlineData("2026_8_17_1125", 2026, 8, 17)]
-    public void Version_texts_read_as_dates(string text, int year, int month, int day)
-    {
-        Assert.Equal(D(year, month, day), GameDate.Parse(text));
-    }
+    public void Version_texts_read_as_dates(string text, int year, int month, int day) => Assert.Equal(D(year, month, day), GameDate.Parse(text));
 
     [Theory]
     [InlineData(null)]
@@ -44,10 +40,7 @@ public class SafeModeTests : IDisposable
     [InlineData("2026.0.5")]
     [InlineData("2026.9.32")]
     [InlineData("12026.9.29")]
-    public void Texts_without_a_real_date_are_unknown(string? text)
-    {
-        Assert.Null(GameDate.Parse(text));
-    }
+    public void Texts_without_a_real_date_are_unknown(string? text) => Assert.Null(GameDate.Parse(text));
 
     [Fact]
     public void The_network_version_number_reads_as_its_date_whatever_the_revision()
@@ -117,10 +110,7 @@ public class SafeModeTests : IDisposable
     }
 
     [Fact]
-    public void A_newer_game_by_one_day_counts()
-    {
-        Assert.True(SafeModeRules.Decide(D(2026, 9, 30), D(2026, 9, 29), null, false).On);
-    }
+    public void A_newer_game_by_one_day_counts() => Assert.True(SafeModeRules.Decide(D(2026, 9, 30), D(2026, 9, 29), null, false).On);
 
     [Theory]
     [InlineData(2026, 9, 29)]        // what it was built for
@@ -225,17 +215,16 @@ public class SafeModeTests : IDisposable
     }
 
     [Fact]
-    public void The_status_has_the_versions_and_the_choice()
+    public void It_has_the_versions_and_the_choice()
     {
         var safe = new SafeMode(_dir.Path, NullLog.Instance, "2026.10.20", "2026.9.29-pre");
-        var status = safe.Status();
-        Assert.True(status.On);
-        Assert.Equal("2026.10.20", status.GameVersion);
-        Assert.Equal("2026.9.29", status.BuiltFor);
-        Assert.False(status.Overridden);
-        Assert.Contains("newer", status.Reason);
+        Assert.True(safe.On);
+        Assert.Equal("2026.10.20", safe.GameVersion);
+        Assert.Equal("2026.9.29", safe.BuiltFor);
+        Assert.False(safe.Overridden);
+        Assert.Contains("newer", safe.Reason);
 
-        var unknown = new SafeMode(_dir.Path, NullLog.Instance, null, null).Status();
+        var unknown = new SafeMode(_dir.Path, NullLog.Instance, null, null);
         Assert.False(unknown.On);
         Assert.Null(unknown.GameVersion);
         Assert.Null(unknown.BuiltFor);

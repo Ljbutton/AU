@@ -1,7 +1,5 @@
-using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
 using TournamentTracker.Control;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
@@ -49,7 +47,7 @@ public static class Players
 
 public sealed class FakeClock
 {
-    public DateTime Now { get; set; } = new DateTime(2026, 9, 1, 18, 0, 0, DateTimeKind.Utc);
+    public DateTime Now { get; set; } = new(2026, 9, 1, 18, 0, 0, DateTimeKind.Utc);
     public void Advance(double seconds) => Now = Now.AddSeconds(seconds);
 }
 
@@ -85,12 +83,20 @@ public sealed class FakeVoiceApi : IVoiceApi
     public Func<string, VoiceState, DiscordResult>? Respond { get; set; }
     public TimeSpan Latency { get; set; } = TimeSpan.Zero;
 
-    public async Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, VoiceState state, CancellationToken ct)
+    public async Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, Func<VoiceState> wanted, CancellationToken ct)
     {
+        var state = wanted();
         if (Latency > TimeSpan.Zero) await Task.Delay(Latency, ct);
         Calls.Enqueue((botToken, userId, state));
         return Respond?.Invoke(userId, state) ?? new DiscordResult { Ok = true, Status = 204 };
     }
+}
+
+public static class RestTestExtensions
+{
+    /// <summary>A mute whose state is known from the start.</summary>
+    public static Task<DiscordResult> SetVoiceStateAsync(this DiscordRest rest, string botToken, string guildId, string userId, bool mute, bool deaf) =>
+        rest.SetVoiceStateAsync(botToken, guildId, userId, () => (mute, deaf), "Among Us automute");
 }
 
 /// <summary>A log that keeps every line, for tests that check what was logged.</summary>
@@ -116,6 +122,19 @@ public sealed class TempDir : IDisposable
 
 public static class Wait
 {
+    /// <summary>A web server on a free port of this PC (another test may have taken the one tried first).</summary>
+    public static HttpListener Listen(out int port)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            var listener = new HttpListener();
+            port = Random.Shared.Next(20000, 40000);
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try { listener.Start(); return listener; }
+            catch (HttpListenerException) when (tries < 20) { }
+        }
+    }
+
     public static async Task Until(Func<Task<bool>> condition, int timeoutMs = 3000)
     {
         var until = DateTime.UtcNow.AddMilliseconds(timeoutMs);

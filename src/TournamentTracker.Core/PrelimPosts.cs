@@ -1,55 +1,46 @@
-using System;
-using System.IO;
-using System.Linq;
-using System.Text.Json;
-using System.Threading.Tasks;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
 
-namespace TournamentTracker
+namespace TournamentTracker;
+
+/// <summary>
+/// Preliminaries post to two places: the organiser's private reports channel (every report
+/// with its data file, and this lobby's count of impostor against crew points, kept at the
+/// bottom) and, when the host set one in The Button, their own server's public channel
+/// (the report and this lobby's standings, no data file and no count).
+/// </summary>
+public sealed partial class TournamentSession
 {
-    /// <summary>
-    /// Preliminaries post to two places: the organiser's private reports channel (every report
-    /// with its data file, and this lobby's count of impostor against crew points, kept at the
-    /// bottom) and, when the host set one in The Button, their own server's public channel
-    /// (the report and this lobby's standings, no data file and no count).
-    /// </summary>
-    public sealed partial class TournamentSession
+    private string PrelimCountPath => Path.Combine(_gamesDir, "prelim-count.json");
+
+    private sealed class CountMessage
     {
-        private string PrelimCountPath => Path.Combine(_gamesDir, "prelim-count.json");
+        public string Id { get; set; } = "";
+        public string Webhook { get; set; } = "";
+    }
 
-        private sealed class CountMessage
+    /// <summary>Replaces this lobby's count in the private channel with a fresh one at the bottom.</summary>
+    private void UpdatePrelimCount()
+    {
+        string url = _settings.StatsWebhookUrl;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        Chain(async () =>
         {
-            public string Id { get; set; } = "";
-            public string Webhook { get; set; } = "";
-        }
+            var games = LocalGames().Where(g => g.Mode == nameof(TrackerMode.Preliminary)).ToList();
+            string lobby = games.MaxBy(g => g.StartedUtc) is { } newest ? PrelimCount.LobbyOf(newest)
+                : (_settings.ServerName.Length > 0 ? _settings.ServerName + " · " : "") + LobbyLabel();
+            var message = PrelimCount.LobbyMessage(_settings.TournamentName, PrelimCount.Count(games, lobby));
 
-        /// <summary>The public channel gets the game's results and timeline, and nothing else (no standings, no data).</summary>
-        private void PostPublic(WebhookMessage message) => Post(_settings.PublicWebhookUrl, message);
+            CountMessage? old = null;
+            try { if (File.Exists(PrelimCountPath)) old = JsonSerializer.Deserialize<CountMessage>(File.ReadAllText(PrelimCountPath)); }
+            catch (Exception) { }
+            if (old != null && old.Id.Length > 0 && old.Webhook == url)
+                await _rest.DeleteWebhookMessageAsync(url, old.Id).ConfigureAwait(false);
 
-        /// <summary>Replaces this lobby's count in the private channel with a fresh one at the bottom.</summary>
-        private void UpdatePrelimCount()
-        {
-            string url = _settings.StatsWebhookUrl;
-            if (_settings.Mode != TrackerMode.Preliminary || string.IsNullOrWhiteSpace(url)) return;
-            Chain(async () =>
-            {
-                var games = LocalGames().Where(g => g.Mode == nameof(TrackerMode.Preliminary)).ToList();
-                string lobby = games.Count > 0 ? PrelimCount.LobbyOf(games.OrderByDescending(g => g.StartedUtc).First())
-                    : (_settings.ServerName.Length > 0 ? _settings.ServerName + " · " : "") + LobbyLabel();
-                var message = PrelimCount.LobbyMessage(_settings.TournamentName, PrelimCount.Count(games, lobby));
-
-                CountMessage? old = null;
-                try { if (File.Exists(PrelimCountPath)) old = JsonSerializer.Deserialize<CountMessage>(File.ReadAllText(PrelimCountPath)); }
-                catch (Exception) { }
-                if (old != null && old.Id.Length > 0 && old.Webhook == url)
-                    await _rest.DeleteWebhookMessageAsync(url, old.Id).ConfigureAwait(false);
-
-                var result = await _rest.ExecuteWebhookAsync(url, message).ConfigureAwait(false);
-                if (!result.Ok) { _log.Error("Couldn't post the lobby's count: " + result); return; }
-                string id = DiscordRest.MessageIdOf(result) ?? "";
-                TrySave(() => SafeFile.WriteAllText(PrelimCountPath, JsonSerializer.Serialize(new CountMessage { Id = id, Webhook = url })), "count message");
-            });
-        }
+            var result = await _rest.ExecuteWebhookAsync(url, message).ConfigureAwait(false);
+            if (!result.Ok) { _log.Error("Couldn't post the lobby's count: " + result); return; }
+            string id = DiscordRest.MessageIdOf(result) ?? "";
+            TrySave(() => SafeFile.WriteAllText(PrelimCountPath, JsonSerializer.Serialize(new CountMessage { Id = id, Webhook = url })), "count message");
+        });
     }
 }

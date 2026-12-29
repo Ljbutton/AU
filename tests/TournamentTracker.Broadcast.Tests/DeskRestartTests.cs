@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Net;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.App.Broadcast;
 using TournamentTracker.Setup;
@@ -114,7 +113,9 @@ public class DeskRestartTests : IDisposable
         using var desk = new CasterDesk(null, () => clock.Now, new PriorityConfig());
         old.Desk.ApplyTo(desk, clock.Now);
         Assert.True(desk.AutoGrid);
-        Assert.False(DeskAutomation.From(desk).AutoIntermission);         // written as off from now on
+        old.Desk = DeskAutomation.From(desk);
+        old.Save(SettingsFile);
+        Assert.DoesNotContain("AutoIntermission", File.ReadAllText(SettingsFile));   // gone from the file from now on
         // Every lobby quiet for minutes: the offer only, nothing switches.
         desk.Apply(JsonSerializer.Serialize(new { type = "snap", lobby = "LJ", phase = "lobby", t = new DateTimeOffset(clock.Now).ToUnixTimeMilliseconds() }));
         desk.Show("LJ");
@@ -159,9 +160,10 @@ public class DeskRestartTests : IDisposable
     {
         var clock = new FakeClock();
         using var desk = new CasterDesk(null, () => clock.Now, new PriorityConfig());
-        new DeskAutomation { NextRoundAt = clock.Now.AddMinutes(-1), HoldUntil = clock.Now.AddMinutes(-1), HoldWhy = "Held for 5 minutes", WinScope = "nonsense" }.ApplyTo(desk, clock.Now);
+        new DeskAutomation { NextRoundAt = clock.Now.AddMinutes(-1), HoldUntil = clock.Now.AddMinutes(-1), HoldWhy = "Held for 5 minutes", StandingsScope = "nonsense" }.ApplyTo(desk, clock.Now);
         Assert.Null(desk.NextRoundAt);
         Assert.False(desk.Held);
+        Assert.Equal("lobby", desk.StandingsScope);                       // a scope that isn't one: left as it is
 
         new DeskAutomation { NextRoundAt = clock.Now.AddMinutes(10), HoldUntil = clock.Now.AddMinutes(3), HoldWhy = "Held for 5 minutes" }.ApplyTo(desk, clock.Now);
         Assert.Equal(clock.Now.AddMinutes(10), desk.NextRoundAt);

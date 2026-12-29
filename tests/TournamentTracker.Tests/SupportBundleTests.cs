@@ -1,6 +1,4 @@
 using System.IO.Compression;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.Setup;
 using Xunit;
@@ -218,7 +216,7 @@ public class SupportBundleTests : IDisposable
     public void Saving_names_the_zip_by_date_and_never_overwrites_one()
     {
         var at = new DateTime(2026, 10, 12, 19, 30, 0);
-        Assert.Equal("TournamentTracker-support-2026-10-12-1930.zip", SupportBundle.FileName(at));
+        Assert.Equal(Path.Combine(_dir.Path, "RedAlert-support-2026-10-12-1930.zip"), SupportBundle.FreePath(_dir.Path, "RedAlert", at));
         var b = new SupportBundle("Test");
         b.AddText("a.txt", "hello", "A");
         string first = b.Save(_dir.Path, at), second = b.Save(_dir.Path, at);
