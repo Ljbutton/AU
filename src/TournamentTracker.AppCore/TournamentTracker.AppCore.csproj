@@ -10,7 +10,7 @@
     <RootNamespace>TournamentTracker.App</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="ui\*.html" LogicalName="ui/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="ui\*.html;SendPage.html" LogicalName="ui/%(Filename)%(Extension)" />
     <!-- The look and page script both apps share (Red Alert builds in the same files). -->
     <EmbeddedResource Include="ui\base.css;ui\base.js" LogicalName="ui/%(Filename)%(Extension)" />
     <!-- Fonts, both SIL Open Font License (ui/fonts/OFL-*.txt): Amatic SC for titles, Varela Round for text. -->
