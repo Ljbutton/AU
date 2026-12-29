@@ -510,6 +510,14 @@ These ideas from earlier audits are in the code now, so they are not on the list
 
 ---
 
+## Done in 0.1.69
+
+Done in The Button and the mod 0.1.69 and Red Alert 0.3.21.
+
+- **The code made smaller, with nothing taken out:** 12% fewer lines of code than 0.1.68 in the mod, both apps and the Stream Deck plugin (about 44,500 to 39,100, not counting blank lines, comments and tests). Copies of the same logic became one shared helper, long chains became tables, and state kept twice is kept once. Every test still passes, none was taken out, and each area was also run old against new on the same input (scoring and standings, Discord messages, mutes, setup codes, the desk's simulated shows, OBS commands, ffmpeg commands, the pages' buttons) and then reviewed separately.
+- **Shared now:** `Core/Shared.cs` (comparing names, plurals, JSON settings and reading, finding a player by name), `Broadcast/Files.cs` (saving JSON; watched files that keep the last good copy), `ui/base.js` and `ui/base.css` (the desk, the Watch page and The Button), and one support-bundle writer for both apps. The send page is a file of its own (`AppCore/SendPage.html`).
+- **Small things that got better on the way:** a click isn't lost when The Button's page refreshes at that moment; the archive's opened clip lists and the keyboard focus survive a refresh; the stats ticker shows a new game at once instead of up to 10 s later; the send page tries the player camera again by itself when VDO.Ninja's code didn't load the first time; a damaged setup code gives a message instead of an error.
+
 ## Done in 0.1.68
 
 Done in The Button and the mod 0.1.68 and Red Alert 0.3.20.
