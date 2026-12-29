@@ -88,7 +88,7 @@ public class CasterServerTests : IDisposable
         await Wait.Until(async () => { await org.PollLiveAsync(); var s = JsonSerializer.Serialize(org.State()); return s.Contains("\"Tasks\""); }, 10000);
 
         var caster = Caster(org);
-        caster.Cast("LJ");
+        caster.Pin("LJ");
         using var http = new HttpClient();
         string url = caster.Url!;
         var safe = JsonDocument.Parse(await http.GetStringAsync(url + "state")).RootElement;
@@ -100,7 +100,7 @@ public class CasterServerTests : IDisposable
         Assert.True(full.GetProperty("players")[2].GetProperty("dead").GetBoolean());
         Assert.Contains("overlay", await http.GetStringAsync(url));                            // the same overlay page OBS uses
 
-        caster.Cast("MAL");
+        caster.Pin("MAL");
         Assert.Equal("MAL", JsonDocument.Parse(await http.GetStringAsync(url + "state")).RootElement.GetProperty("lobby").GetString());
     }
 
@@ -121,7 +121,7 @@ public class CasterServerTests : IDisposable
         var org = Organiser();
         var caster = Caster(org);
         await org.PollLiveAsync();
-        caster.Cast("LJ");
+        caster.Pin("LJ");
         var feeds = JsonDocument.Parse(caster.FeedsJson()).RootElement;
         Assert.Equal("LJ", feeds.GetProperty("cast").GetString());
         var ljFeed = feeds.GetProperty("lobbies")[0];
