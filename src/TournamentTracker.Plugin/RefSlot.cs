@@ -239,10 +239,7 @@ internal static class RefSlot
 
     private static bool _roomHidden;
 
-    /// <summary>
-    /// The referee's own screen: the chat stays there (the game hides it for a player whose role
-    /// isn't a ghost role, which the referee's isn't), and no room name ("Storage") at the top.
-    /// </summary>
+    /// <summary>The referee's own screen: no room name ("Storage") at the top, and the task bar their way.</summary>
     private static void KeepHud(bool meeting)
     {
         bool referee = LocalIsRefereeGhost();

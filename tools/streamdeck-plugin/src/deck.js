@@ -126,8 +126,7 @@ export class Deck {
 			this.timers.clearTimeout(waiting);
 			key.commitTimer = null;
 			if (key.def.flushFirst) {
-				// Push takes Preview: a lobby still waiting to be staged goes in first. (The player dial's
-				// push carries its choice itself.)
+				// Push takes Preview: a lobby still waiting to be staged goes in first.
 				if (waiting) this.stage(key);
 				// Take waits for the stage on its way (sent just now, or when the dial rested): Red Alert answers
 				// each request on its own, so Take sent beside it could go first. If the stage was refused,

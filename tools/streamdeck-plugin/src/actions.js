@@ -92,9 +92,8 @@ const withTransition = ({ t }, query = {}) => (t === "cut" || t === "swoosh" ? {
 const keepCut = (saved) => (saved && typeof saved === "object" && Object.keys(saved).length > 0 && !("mode" in saved) ? { mode: "cut" } : {});
 
 /**
- * Best replay (the Lobby key's "Best replay", the Replay key's "Best replay"): Red Alert picks the best
- * recent clip (the same choice as the desk's N key) and puts it in Preview; Take plays it. The key shows
- * what it would pick (by its lobby and kind of play: no names) and is lit while a replay is in Preview.
+ * Best replay (on a Lobby or Replay key): Red Alert puts the best recent clip (the desk's N key's choice) in
+ * Preview; Take plays it. Shows what it would pick (its lobby and kind of play: no names), lit while one is staged.
  */
 function bestView(state) {
 	const best = state?.replay?.best;
@@ -103,9 +102,8 @@ function bestView(state) {
 }
 
 /**
- * The newest team suggestion (the Lobby key set to "suggest"): Red Alert puts the newest one from the Watch
- * page that isn't in Preview yet into Preview (suggest/next); Take puts it on. The key shows how many are
- * waiting and the next one by its lobby and reason (never the team's own words), lit while there are any.
+ * The newest team suggestion from the Watch page that isn't in Preview yet goes into Preview; Take puts it on.
+ * Shows how many are waiting and the next one by its lobby and reason (never the team's own words).
  */
 function suggestView(state) {
 	const count = state?.suggestions?.count ?? 0;
@@ -138,10 +136,7 @@ function camView(state, lobby, player) {
 	};
 }
 
-/**
- * Cutting to a lobby's camera keeps who it follows: "cam/cut" for the lobby on Program, and for any
- * other lobby the camera's own pick again (or "auto" when it picks by itself), without arming.
- */
+/** Cutting to a lobby's camera keeps who it follows: for a lobby not on Program, its own pick again (or "auto" when it picks by itself). */
 export function camCutRequest(settings, state) {
 	const seg = targetSegment(settings);
 	if (seg === null) return refuse("Set the lobby number.");
@@ -184,7 +179,7 @@ const nextLobby = (state, which, staging) => stepLobby(state, ((staging && previ
 
 const lobbyAction = {
 	uuid: id("lobby"),
-	// Select, then submit: a press puts the lobby in Preview, Take puts it on stream. "cut" goes straight on.
+	// Select, then submit: a press puts it in Preview, Take puts it on stream. "cut" goes straight on.
 	defaults: { lobby: "1", mode: "preview", t: "" },
 	legacy: keepCut,
 	request(s, state) {
@@ -237,7 +232,6 @@ function camWho(s) {
 
 const camAction = {
 	uuid: id("cam"),
-	// Select, then submit: the camera (following that player) into Preview, Take puts it on. "cut" and "arm" as before.
 	defaults: { target: "pgm", lobbyNo: "1", who: "slot", slot: "1", colour: "red", mode: "preview" },
 	legacy: keepCut,
 	request(s) {
@@ -370,10 +364,8 @@ const breakAction = {
 };
 
 /**
- * Panic: fade to Be right back, mute every lobby voice, hold. While that panic is on in full (Red Alert's
- * state says so), the key shows it and a press undoes it, as the desk's Panic button does. It asks for
- * the panic's own undo (panic/undo), never a plain Undo: a key whose state is a moment behind can't take
- * back the last switch by mistake.
+ * Panic: fade to Be right back, mute every lobby voice, hold; while that's on, a press undoes it. It asks for the
+ * panic's own undo, never a plain Undo: a key whose state is a moment behind can't take back the last switch by mistake.
  */
 const panicAction = {
 	uuid: id("panic"),
@@ -386,10 +378,7 @@ const panicAction = {
 	}),
 };
 
-/**
- * Undo / Back: takes back the panic while there is one, else an automatic switch away from a lobby that
- * dropped, else the last switch made by hand. Lit while a panic is on.
- */
+/** Takes back the panic while there is one, else an automatic switch away from a lobby that dropped, else the last switch made by hand. */
 const undoAction = {
 	uuid: id("undo"),
 	defaults: {},

@@ -113,8 +113,7 @@ internal static class KillOnReferee
     }
 }
 
-// Referee ghost slot: the host turns down any kill on the referee (an impostor whose game still
-// shows them can try).
+// An impostor whose game still shows the referee can try to kill them.
 [Risky]
 [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CheckMurder))]
 internal static class RefereeNoKillPatch

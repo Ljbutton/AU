@@ -22,8 +22,7 @@ internal static class RoleChoice
     {
         Chosen.Clear();
         var session = TournamentPlugin.Session;
-        // Safe mode is held from here (the game's first move) until the lobby: the referee slot
-        // can't switch on or off half way through a game.
+        // Held from here until the lobby: the referee slot can't switch on or off half way through a game.
         Safety.HoldForGame();
         bool wanted = session.RotationOn || session.RefSlotKey != null;
         // Safe mode: the game's own role messages go out untouched (holding them back and sending

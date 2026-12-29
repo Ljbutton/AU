@@ -63,7 +63,6 @@ internal static class Drawing
         if (go.activeSelf != on) go.SetActive(on);
     }
 
-    /// <summary>On the layer the players are drawn on.</summary>
     public static void OnPlayersLayer(GameObject go)
     {
         var local = PlayerControl.LocalPlayer;
@@ -116,10 +115,7 @@ internal static class Drawing
     /// <summary>No rich-text tricks from players' names and messages.</summary>
     public static string Plain(string s) => s.Replace("<", "‹").Replace(">", "›");
 
-    /// <summary>
-    /// Just beside the player's name, from their body: right of it (<paramref name="side"/> 1) or left (-1).
-    /// Measuring the name lays its text out, so not every frame; left as it was if there's no name.
-    /// </summary>
+    /// <summary>Beside the player's name, from their body: right of it (<paramref name="side"/> 1) or left (-1). Measuring a name lays it out: not for every frame.</summary>
     public static void BesideName(Frame.Player p, Vector2 body, int side, float gap, ref float x, ref float y)
     {
         try
