@@ -2,11 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace TournamentTracker.App;
 
-public sealed class GameInstall
-{
-    public string Path { get; set; } = "";
-    public string Store { get; set; } = "";
-}
+public sealed record GameInstall(string Path, string Store);
 
 /// <summary>Finds Among Us: every Steam library, Epic's install manifests, then the usual folders.</summary>
 public static class GameLocator
@@ -15,22 +11,17 @@ public static class GameLocator
 
     public static bool IsGameFolder(string? path)
     {
-        try { return !string.IsNullOrWhiteSpace(path) && File.Exists(System.IO.Path.Combine(path, Exe)); }
+        try { return !string.IsNullOrWhiteSpace(path) && File.Exists(Path.Combine(path, Exe)); }
         catch (Exception) { return false; }
     }
 
     public static List<GameInstall> Find(string? steamRoot, string epicManifests, IEnumerable<string> fallbacks)
     {
-        var found = new List<GameInstall>();
-        foreach (var library in SteamLibraries(steamRoot))
-            found.Add(new GameInstall { Store = "Steam", Path = System.IO.Path.Combine(library, "steamapps", "common", "Among Us") });
-        foreach (var path in EpicInstalls(epicManifests))
-            found.Add(new GameInstall { Store = "Epic Games", Path = path });
-        foreach (var path in fallbacks)
-            found.Add(new GameInstall { Store = path.Contains("Epic", StringComparison.OrdinalIgnoreCase) ? "Epic Games" : "Steam", Path = path });
-        return found.Where(g => IsGameFolder(g.Path))
-            .GroupBy(g => System.IO.Path.GetFullPath(g.Path).TrimEnd('\\', '/').ToLowerInvariant())
-            .Select(g => g.First())
+        return SteamLibraries(steamRoot).Select(library => new GameInstall(Path.Combine(library, "steamapps", "common", "Among Us"), "Steam"))
+            .Concat(EpicInstalls(epicManifests).Select(path => new GameInstall(path, "Epic Games")))
+            .Concat(fallbacks.Select(path => new GameInstall(path, path.Contains("Epic", StringComparison.OrdinalIgnoreCase) ? "Epic Games" : "Steam")))
+            .Where(g => IsGameFolder(g.Path))
+            .DistinctBy(g => Path.GetFullPath(g.Path).TrimEnd('\\', '/').ToLowerInvariant())
             .ToList();
     }
 
@@ -40,7 +31,7 @@ public static class GameLocator
         var libraries = new List<string>();
         if (string.IsNullOrWhiteSpace(steamRoot)) return libraries;
         libraries.Add(steamRoot);
-        string vdf = System.IO.Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf");
+        string vdf = Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf");
         try
         {
             if (File.Exists(vdf))
@@ -63,8 +54,7 @@ public static class GameLocator
                 try
                 {
                     var item = JsonDocument.Parse(File.ReadAllText(file)).RootElement;
-                    if (item.TryGetProperty("DisplayName", out var name) && (name.GetString() ?? "").StartsWith("Among Us", StringComparison.OrdinalIgnoreCase)
-                        && item.TryGetProperty("InstallLocation", out var location) && location.GetString() is string path)
+                    if (item.Str("DisplayName")?.StartsWith("Among Us", StringComparison.OrdinalIgnoreCase) == true && item.Str("InstallLocation") is { } path)
                         found.Add(path);
                 }
                 catch (Exception) { /* not a manifest we can read */ }

@@ -36,14 +36,12 @@ public static class ButtonSupport
     public static SupportBundle Build(Inputs i)
     {
         var b = new SupportBundle("The Button " + i.AppVersion);
-        JsonElement? status = Parse(i.StatusJson);
+        var status = JsonRead.Parse(i.StatusJson);
         b.AddText("summary.txt", Summary(i, status), "What The Button saw when the bundle was made: the mod, safe mode, the last disconnect, host authority, the connection check");
         b.AddText("versions.txt", Versions(i, status), "Versions: The Button, the mod, Among Us, Windows");
 
         string? appFolder = string.IsNullOrEmpty(i.SettingsFile) ? null : Path.GetDirectoryName(i.SettingsFile);
         b.AddFile("the-button/the-button.log", appFolder == null ? null : Path.Combine(appFolder, "the-button.log"), "The Button's log");
-        string? older = appFolder == null ? null : Path.Combine(appFolder, "the-button.log.1");
-        if (older != null && File.Exists(older)) b.AddFile("the-button/the-button.log.1", older, "The Button's log before that");
         b.AddFile("the-button/settings.json", i.SettingsFile, "The Button's settings (codes, bot tokens and webhooks removed)");
 
         if (i.GamePath != null && GameLocator.IsGameFolder(i.GamePath))
@@ -82,9 +80,8 @@ public static class ButtonSupport
             TournamentTracker.Setup.SetupCode.FileName, TournamentTracker.Setup.HostDiscord.FileName,
             TournamentTracker.Control.ControlServer.FileName, TournamentTracker.Discord.ButtonBridge.FileName, "links.json",
         };
-        List<FileInfo> files;
-        try { files = new DirectoryInfo(data).EnumerateFiles().ToList(); }
-        catch (Exception) { files = new List<FileInfo>(); }
+        var files = Array.Empty<FileInfo>();
+        try { files = new DirectoryInfo(data).GetFiles(); } catch (Exception) { }
         foreach (var f in files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
         {
             if (never.Contains(f.Name)) continue;
@@ -108,23 +105,13 @@ public static class ButtonSupport
         : name.StartsWith("stats") ? "The tournament's stats (small enough to include)"
         : "The mod's settings";
 
-    private static JsonElement? Parse(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try { using var d = JsonDocument.Parse(json); return d.RootElement.Clone(); }
-        catch (JsonException) { return null; }
-    }
-
-    private static string? Str(JsonElement? e, string name) =>
-        e is JsonElement s && s.ValueKind == JsonValueKind.Object && s.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
     public static string Versions(Inputs i, JsonElement? status)
     {
         var safe = ModHealth.SafeMode(status);
         var v = new StringBuilder();
         v.AppendLine("The Button: " + (i.AppVersion.Length > 0 ? i.AppVersion : "unknown"));
         v.AppendLine("Mod installed: " + (i.Mod?.Installed == true ? i.Mod.InstalledVersion ?? "yes (version unknown)" : "no"));
-        v.AppendLine("Mod running: " + (Str(status, "version") ?? "not connected (Among Us isn't running with the mod)"));
+        v.AppendLine("Mod running: " + (status?.Str("version") ?? "not connected (Among Us isn't running with the mod)"));
         v.AppendLine("Among Us: " + (safe?.GameVersion ?? "unknown (the mod reports it while Among Us runs)") + (i.Mod?.GameArch != null ? $", {i.Mod.GameArch}" : ""));
         if (safe?.BuiltFor != null) v.AppendLine("Mod built for Among Us: " + safe.BuiltFor);
         v.AppendLine("Mod loader (BepInEx winhttp.dll): " + (i.Mod?.LoaderArch ?? "not found"));
@@ -141,7 +128,7 @@ public static class ButtonSupport
         var s = new StringBuilder();
         s.AppendLine("Tournament Tracker: what The Button saw");
         s.AppendLine();
-        s.AppendLine(status == null ? "Mod: not connected (Among Us isn't running with the mod, or didn't answer)." : $"Mod: connected, version {Str(status, "version") ?? "?"}, {Str(status, "phase") ?? "?"}, lobby {Str(status, "lobby") ?? "?"}.");
+        s.AppendLine(status == null ? "Mod: not connected (Among Us isn't running with the mod, or didn't answer)." : $"Mod: connected, version {status?.Str("version") ?? "?"}, {status?.Str("phase") ?? "?"}, lobby {status?.Str("lobby") ?? "?"}.");
 
         var safe = ModHealth.SafeMode(status);
         s.AppendLine("Safe mode: " + (safe == null ? "not reported (a mod from before safe mode, or not connected)"
@@ -150,11 +137,11 @@ public static class ButtonSupport
         var d = ModHealth.LastDisconnect(status, i.UtcNow);
         s.AppendLine("Last disconnect: " + (d == null ? "none reported" : $"{d.At:yyyy-MM-dd HH:mm:ss} UTC ({d.MinutesAgo} min ago), {d.Reason}{(d.Detail != null ? " (" + d.Detail + ")" : "")}{(d.InGame ? ", during a game" : "")}. {d.Title}. {d.Explain}"));
 
-        if (status is JsonElement st && st.ValueKind == JsonValueKind.Object && st.TryGetProperty("hostAuthority", out var ha) && ha.ValueKind == JsonValueKind.Object)
+        if (status?.Obj("hostAuthority") is { } ha)
         {
-            string on = ha.TryGetProperty("on", out var o) && o.ValueKind == JsonValueKind.True ? "on" : "off";
-            string active = ha.TryGetProperty("active", out var a) ? a.ValueKind == JsonValueKind.True ? "active in this lobby" : a.ValueKind == JsonValueKind.False ? "NOT active in this lobby (host again from the main menu)" : "not hosting" : "unknown";
-            s.AppendLine($"Host authority: {on}, {active}.");
+            string active = !ha.TryGetProperty("active", out var a) ? "unknown"
+                : a.ValueKind switch { JsonValueKind.True => "active in this lobby", JsonValueKind.False => "NOT active in this lobby (host again from the main menu)", _ => "not hosting" };
+            s.AppendLine($"Host authority: {(ha.Flag("on") ? "on" : "off")}, {active}.");
         }
         else s.AppendLine("Host authority: not reported.");
 
@@ -162,7 +149,7 @@ public static class ButtonSupport
 
         s.AppendLine();
         s.AppendLine("The mod's status (secrets removed):");
-        s.AppendLine(status is JsonElement js ? SupportBundle.RedactJson(js.GetRawText()) : "(none)");
+        s.AppendLine(status is { } js ? SupportBundle.RedactJson(js.GetRawText()) : "(none)");
         return s.ToString();
     }
 }

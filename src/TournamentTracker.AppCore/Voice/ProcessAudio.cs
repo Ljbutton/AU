@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace TournamentTracker.App.Voice;
 
@@ -19,7 +20,6 @@ public sealed class ProcessAudio : IDisposable
 
     /// <summary>"capturing", "not running" (the program isn't open), "unsupported" or an error.</summary>
     public string State { get; private set; } = "starting";
-    public int? ProcessId { get; private set; }
 
     /// <param name="names">Process names (without .exe) to follow; the earliest started one is captured, with its children.</param>
     /// <param name="frames">Gets interleaved stereo samples and the number of frames, on the capture thread.</param>
@@ -29,7 +29,7 @@ public sealed class ProcessAudio : IDisposable
         _frames = frames;
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatformGuard("windows10.0.19041")]
+    [SupportedOSPlatformGuard("windows10.0.19041")]
     public static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
 
     public void Start()
@@ -48,7 +48,6 @@ public sealed class ProcessAudio : IDisposable
     /// </summary>
     private int? FindProcess()
     {
-        var names = new HashSet<string>(_names, StringComparer.OrdinalIgnoreCase);
         int? best = null;
         DateTime bestStart = DateTime.MaxValue;
         var all = Process.GetProcesses();
@@ -58,7 +57,7 @@ public sealed class ProcessAudio : IDisposable
             {
                 try
                 {
-                    if (!names.Contains(p.ProcessName)) continue;
+                    if (!_names.Contains(p.ProcessName, StringComparer.OrdinalIgnoreCase)) continue;
                     var start = p.StartTime;
                     if (start < bestStart) { best = p.Id; bestStart = start; }
                 }
@@ -72,13 +71,12 @@ public sealed class ProcessAudio : IDisposable
         return best;
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
+    [SupportedOSPlatform("windows10.0.19041")]
     private void Run()
     {
         while (!_stop)
         {
             int? pid = FindProcess();
-            ProcessId = pid;
             if (pid == null) { State = "not running"; Sleep(3000); continue; }
             try { Capture(pid.Value); }
             catch (Exception e) { State = "error: " + e.Message; Sleep(3000); }
@@ -102,7 +100,7 @@ public sealed class ProcessAudio : IDisposable
 
     // ---- Application loopback --------------------------------------------------------------
 
-    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
+    [SupportedOSPlatform("windows10.0.19041")]
     private void Capture(int pid)
     {
         var client = Activate(pid);
@@ -167,7 +165,7 @@ public sealed class ProcessAudio : IDisposable
     private const string ProcessLoopbackDevice = "VAD\\Process_Loopback";
 
     /// <summary>An audio client for one process tree, through ActivateAudioInterfaceAsync.</summary>
-    [System.Runtime.Versioning.SupportedOSPlatform("windows10.0.19041")]
+    [SupportedOSPlatform("windows10.0.19041")]
     private static IAudioClient Activate(int pid)
     {
         // AUDIOCLIENT_ACTIVATION_PARAMS: type = process loopback, the process, include its tree.

@@ -13,7 +13,6 @@ internal static class Program
         if (single == null) return;
 
         ApplicationConfiguration.Initialize();
-        string? exe = Environment.ProcessPath;       // before any update renames the running copy
         string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TheButton");
         var env = new AppEnvironment
         {
@@ -24,11 +23,11 @@ internal static class Program
             Desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             UnityLogs = UnityLogFolder(),
             Open = AppStart.Open,
-            Version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "",
-            ExePath = exe,
-            Restart = () => AppStart.Restart(exe),
+            Version = AppStart.Version,
+            ExePath = AppStart.Exe,
+            Restart = AppStart.Restart,
         };
-        AppUpdater.CleanUp(exe);
+        AppUpdater.CleanUp(AppStart.Exe);
         using var server = new AppServer(env, new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
         // The page crashing or hanging (and the window bringing it back) is written to the-button.log.
         Application.Run(new MainForm(server.Url, Path.Combine(appData, "WebView2")) { Log = m => server.Log.Warn(m) });

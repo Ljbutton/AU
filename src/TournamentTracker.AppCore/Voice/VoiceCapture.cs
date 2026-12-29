@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace TournamentTracker.App.Voice;
 
 /// <summary>
@@ -19,16 +21,22 @@ public sealed class VoiceCapture : IDisposable
     /// </summary>
     private const int StallFrames = ProcessAudio.SampleRate / 12;
     private readonly object _lock = new();
-    private readonly Source _voice = new(), _game = new();
-    private ProcessAudio? _voiceCapture, _gameCapture;
+    private readonly Source _voice = new(DiscordNames), _game = new(GameNames);
+    private Source[] Sources => new[] { _voice, _game };
     private readonly Func<DateTime> _clock;
     private DateTime _lastRead, _lastAsked;
 
-    private sealed class Source
+    private sealed class Source(string[] programs)
     {
+        public readonly string[] Programs = programs;
         public readonly SampleRing Samples = new(MaxBacklog * ProcessAudio.Channels);
+        public ProcessAudio? Capture;
         public int Peak;
         public DateTime PeakAt;
+
+        public string State => Capture?.State ?? "off";
+        /// <summary>Its program is making sound (or some is still waiting to go).</summary>
+        public bool Sending => State == "capturing" || Samples.Count > 0;
     }
 
     /// <summary>0–1.5; the lobby voice and the game's own sound.</summary>
@@ -37,29 +45,35 @@ public sealed class VoiceCapture : IDisposable
 
     public VoiceCapture(Func<DateTime>? clock = null) => _clock = clock ?? (() => DateTime.UtcNow);
 
-    public bool Running { get { lock (_lock) return _voiceCapture != null; } }
+    public bool Running { get { lock (_lock) return _voice.Capture != null; } }
 
     /// <summary>Starts capturing (on Windows 10 2004 or later; elsewhere it says it can't).</summary>
     public void Start()
     {
-        ProcessAudio v, g;
         lock (_lock)
         {
-            if (_voiceCapture != null) return;
+            if (Running) return;
             _lastAsked = _clock();          // started for a page that's about to read: not idle yet
-            v = _voiceCapture = new ProcessAudio(DiscordNames, (b, n) => Add(_voice, b, n));
-            g = _gameCapture = new ProcessAudio(GameNames, (b, n) => Add(_game, b, n));
+            foreach (var s in Sources)
+            {
+                s.Capture = new ProcessAudio(s.Programs, (b, n) => Add(s, b, n));
+                s.Capture.Start();
+            }
         }
-        v.Start();
-        g.Start();
     }
 
     public void Stop()
     {
-        ProcessAudio? v, g;
-        lock (_lock) { v = _voiceCapture; g = _gameCapture; _voiceCapture = _gameCapture = null; _voice.Samples.Clear(); _game.Samples.Clear(); }
-        v?.Dispose();
-        g?.Dispose();
+        var stopping = new List<ProcessAudio?>();
+        lock (_lock)
+            foreach (var s in Sources)
+            {
+                stopping.Add(s.Capture);
+                s.Capture = null;
+                s.Samples.Clear();
+            }
+        // Outside the lock: this waits for the capture threads, which may be waiting for the lock.
+        foreach (var capture in stopping) capture?.Dispose();
     }
 
     /// <summary>The send page asked something (it's open), even if it isn't reading the sound yet.</summary>
@@ -75,7 +89,7 @@ public sealed class VoiceCapture : IDisposable
         lock (_lock)
         {
             var last = _lastRead > _lastAsked ? _lastRead : _lastAsked;
-            if (_voiceCapture == null || _clock() - last < idle) return false;
+            if (!Running || _clock() - last < idle) return false;
         }
         Stop();
         return true;
@@ -96,9 +110,9 @@ public sealed class VoiceCapture : IDisposable
         lock (_lock)
         {
             // Nobody's reading (the send page is closed): don't pile up.
-            if ((_clock() - _lastRead).TotalSeconds > 2) { s.Samples.Clear(); }
-            s.Samples.Write(buffer, count);                 // keeps the newest half second
             var now = _clock();
+            if ((now - _lastRead).TotalSeconds > 2) s.Samples.Clear();
+            s.Samples.Write(buffer, count);                 // keeps the newest half second
             if (peak >= s.Peak || (now - s.PeakAt).TotalMilliseconds > 300) { s.Peak = peak; s.PeakAt = now; }
         }
     }
@@ -116,12 +130,10 @@ public sealed class VoiceCapture : IDisposable
         lock (_lock)
         {
             _lastRead = _clock();
-            bool v = _voiceCapture?.State == "capturing" || _voice.Samples.Count > 0;
-            bool g = _gameCapture?.State == "capturing" || _game.Samples.Count > 0;
-            n = v && g ? Math.Min(_voice.Samples.Count, _game.Samples.Count) : Math.Max(_voice.Samples.Count, _game.Samples.Count);
+            int most = Math.Max(_voice.Samples.Count, _game.Samples.Count);
+            n = _voice.Sending && _game.Sending ? Math.Min(_voice.Samples.Count, _game.Samples.Count) : most;
             // A program that stopped sending sound (e.g. Discord with nobody talking still sends silence; a closed one doesn't) mustn't hold the mix up.
-            if (v && g && n == 0 && Math.Max(_voice.Samples.Count, _game.Samples.Count) > StallFrames * ProcessAudio.Channels)
-                n = Math.Max(_voice.Samples.Count, _game.Samples.Count);
+            if (n == 0 && most > StallFrames * ProcessAudio.Channels) n = most;
             n -= n % ProcessAudio.Channels;
             voice = new short[n];
             game = new short[n];
@@ -131,32 +143,22 @@ public sealed class VoiceCapture : IDisposable
         var bytes = new byte[n * 2];
         for (int i = 0; i < n; i++)
         {
-            double mixed = voice[i] * voiceLevel + game[i] * gameLevel;
-            short s = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, Math.Round(mixed)));
-            bytes[i * 2] = (byte)(s & 0xff);
-            bytes[i * 2 + 1] = (byte)((s >> 8) & 0xff);
+            double mixed = Math.Round(voice[i] * voiceLevel + game[i] * gameLevel);
+            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(i * 2), (short)Math.Clamp(mixed, short.MinValue, short.MaxValue));
         }
         return bytes;
     }
 
-    /// <summary>Level in dBFS over the last moment (−60 when quiet).</summary>
-    private double Db(Source s)
+    /// <summary>What the source's program is doing, and its level in dBFS over the last moment (−60 when quiet).</summary>
+    private object View(Source s)
     {
-        if ((_clock() - s.PeakAt).TotalSeconds > 1 || s.Peak <= 0) return -60;
-        return Math.Max(-60, Math.Round(20 * Math.Log10(s.Peak / 32768.0), 1));
+        bool quiet = s.Peak <= 0 || (_clock() - s.PeakAt).TotalSeconds > 1;
+        return new { s.State, Level = quiet ? -60 : Math.Max(-60, Math.Round(20 * Math.Log10(s.Peak / 32768.0), 1)) };
     }
 
     public object State()
     {
-        lock (_lock)
-            return new
-            {
-                Supported = ProcessAudio.Supported,
-                Running = _voiceCapture != null,
-                Voice = new { State = _voiceCapture?.State ?? "off", Level = Db(_voice) },
-                Game = new { State = _gameCapture?.State ?? "off", Level = Db(_game) },
-                VoiceLevel, GameLevel,
-            };
+        lock (_lock) return new { ProcessAudio.Supported, Voice = View(_voice), Game = View(_game), VoiceLevel, GameLevel };
     }
 
     public void Dispose() => Stop();
@@ -171,44 +173,36 @@ public sealed class SampleRing
     private readonly short[] _buffer;
     private int _start, _count;
 
-    public SampleRing(int capacity) => _buffer = new short[Math.Max(1, capacity)];
+    public SampleRing(int capacity) => _buffer = new short[capacity];
 
     public int Count => _count;
-    public int Capacity => _buffer.Length;
 
-    public void Clear() { _start = 0; _count = 0; }
+    public void Clear() => _start = _count = 0;
 
     /// <summary>Adds the first <paramref name="count"/> samples of <paramref name="source"/>, dropping the oldest when full.</summary>
     public void Write(short[] source, int count)
     {
-        count = Math.Max(0, Math.Min(count, source.Length));
-        int from = 0;
-        if (count >= _buffer.Length)
-        {
-            // More than fits at once: only the newest samples are kept.
-            from = count - _buffer.Length;
-            Clear();
-        }
-        int n = count - from;
+        // More than fits at once: only the newest samples are kept.
+        int n = Math.Min(count, _buffer.Length), from = count - n;
         int drop = Math.Max(0, _count + n - _buffer.Length);
-        if (drop > 0) { _start = (_start + drop) % _buffer.Length; _count -= drop; }
+        _start = (_start + drop) % _buffer.Length;
+        _count -= drop;
         int end = (_start + _count) % _buffer.Length;
         int first = Math.Min(n, _buffer.Length - end);
         Array.Copy(source, from, _buffer, end, first);
-        if (n > first) Array.Copy(source, from + first, _buffer, 0, n - first);
+        Array.Copy(source, from + first, _buffer, 0, n - first);
         _count += n;
     }
 
     /// <summary>Moves up to <paramref name="count"/> of the oldest samples into <paramref name="target"/>; returns how many.</summary>
     public int Read(short[] target, int count)
     {
-        int n = Math.Max(0, Math.Min(Math.Min(count, _count), target.Length));
+        int n = Math.Min(count, _count);
         int first = Math.Min(n, _buffer.Length - _start);
         Array.Copy(_buffer, _start, target, 0, first);
-        if (n > first) Array.Copy(_buffer, 0, target, first, n - first);
+        Array.Copy(_buffer, 0, target, first, n - first);
         _start = (_start + n) % _buffer.Length;
         _count -= n;
-        if (_count == 0) _start = 0;
         return n;
     }
 }

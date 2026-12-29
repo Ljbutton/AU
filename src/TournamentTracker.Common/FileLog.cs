@@ -9,7 +9,6 @@ namespace TournamentTracker.App;
 public sealed class FileLog : ILog
 {
     public const long MaxBytes = 1_000_000;
-    private readonly string? _path;
     private readonly bool _keepPrevious;
     private readonly object _lock = new();
 
@@ -18,11 +17,11 @@ public sealed class FileLog : ILog
     {
         _keepPrevious = keepPrevious;
         if (string.IsNullOrEmpty(folder)) return;
-        try { Directory.CreateDirectory(folder); _path = Path.Combine(folder, fileName); }
-        catch (Exception) { _path = null; }
+        try { Directory.CreateDirectory(folder); FilePath = Path.Combine(folder, fileName); }
+        catch (Exception) { }
     }
 
-    public string? FilePath => _path;
+    public string? FilePath { get; }
 
     public void Info(string message) => Write("INFO", message);
     public void Warn(string message) => Write("WARN", message);
@@ -30,18 +29,18 @@ public sealed class FileLog : ILog
 
     private void Write(string level, string message)
     {
-        if (_path == null) return;
+        if (FilePath == null) return;
         lock (_lock)
         {
             try
             {
-                var file = new FileInfo(_path);
+                var file = new FileInfo(FilePath);
                 if (file.Exists && file.Length > MaxBytes)
                 {
-                    if (_keepPrevious) File.Move(_path, _path + ".1", overwrite: true);
+                    if (_keepPrevious) File.Move(FilePath, FilePath + ".1", overwrite: true);
                     else file.Delete();
                 }
-                File.AppendAllText(_path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {level} {message}{Environment.NewLine}");
+                File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {level} {message}{Environment.NewLine}");
             }
             catch (Exception) { }
         }

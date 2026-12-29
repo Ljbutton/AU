@@ -106,19 +106,18 @@ public static class ConnectionCheck
     /// </summary>
     public static async Task<ConnectionResult> RunAsync(HttpClient http, Options o, Action<string, double>? progress, CancellationToken ct)
     {
-        var result = new ConnectionResult { At = DateTime.UtcNow };
+        var at = DateTime.UtcNow;
         progress?.Invoke("Checking Discord…", 0.02);
-        result.Discord = await PingAsync(http, "Discord", o.DiscordUrl, HttpMethod.Get, o.Pings, o.PingTimeout, ct).ConfigureAwait(false);
+        var discord = await PingAsync(http, "Discord", o.DiscordUrl, HttpMethod.Get, o.Pings, o.PingTimeout, ct).ConfigureAwait(false);
         progress?.Invoke("Checking VDO.Ninja…", 0.12);
-        result.Vdo = await PingAsync(http, "VDO.Ninja", o.VdoUrl, HttpMethod.Head, o.Pings, o.PingTimeout, ct).ConfigureAwait(false);
+        var vdo = await PingAsync(http, "VDO.Ninja", o.VdoUrl, HttpMethod.Head, o.Pings, o.PingTimeout, ct).ConfigureAwait(false);
         progress?.Invoke("Measuring your upload…", 0.22);
         var up = await UploadAsync(http, o, done => progress?.Invoke("Measuring your upload…", 0.22 + 0.78 * done), ct).ConfigureAwait(false);
-        result.UploadMbps = up.Mbps;
-        result.BytesSent = up.Sent;
-        result.LoadedMs = up.LoadedMs;
-        result.Problem = up.Problem;
-        result.Score = Score(result.UploadMbps, result.Discord, result.Vdo, result.LoadedMs, result.Problem);
-        return result;
+        return new ConnectionResult
+        {
+            At = at, Discord = discord, Vdo = vdo, UploadMbps = up.Mbps, BytesSent = up.Sent, LoadedMs = up.LoadedMs, Problem = up.Problem,
+            Score = Score(up.Mbps, discord, vdo, up.LoadedMs, up.Problem),
+        };
     }
 
     /// <summary>
@@ -165,7 +164,7 @@ public static class ConnectionCheck
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var sw = Stopwatch.StartNew();
         var block = new byte[64 * 1024];
-        for (int i = 0; i < block.Length; i++) block[i] = (byte)'0';    // what Cloudflare's own test sends
+        Array.Fill(block, (byte)'0');    // what Cloudflare's own test sends
         long reserved = 0, sent = 0, lastWriteTicks = 0;
         string? problem = null;
         // Hands the budget out as each request body is written, and counts what went.
@@ -187,7 +186,7 @@ public static class ConnectionCheck
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Post, o.UploadUrl + (o.UploadUrl.Contains('?') ? "&" : "?") + "bytes=" + size)
                     {
-                        Content = new UploadContent(size, block, Take, Sent),
+                        Content = new UploadContent(size, block, Take, Sent) { Headers = { ContentType = new("text/plain") } },
                     };
                     request.Headers.UserAgent.ParseAdd("TournamentTracker-App");
                     using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop.Token).ConfigureAwait(false);
@@ -212,9 +211,12 @@ public static class ConnectionCheck
         {
             while (!stop.IsCancellationRequested)
             {
-                try { await Task.Delay(o.LoadedPingEvery, stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
                 double? ms;
-                try { ms = await AskAsync(http, o.DiscordUrl, HttpMethod.Get, TimeSpan.FromSeconds(3), stop.Token).ConfigureAwait(false); }
+                try
+                {
+                    await Task.Delay(o.LoadedPingEvery, stop.Token).ConfigureAwait(false);
+                    ms = await AskAsync(http, o.DiscordUrl, HttpMethod.Get, TimeSpan.FromSeconds(3), stop.Token).ConfigureAwait(false);
+                }
                 catch (OperationCanceledException) { return; }
                 if (ms is double m && sw.Elapsed >= o.Warmup && !stop.IsCancellationRequested) lock (loaded) loaded.Add(m);
             }
@@ -248,9 +250,8 @@ public static class ConnectionCheck
         if (total > 0) samples.Add((end, total));
         double? mbps = total > 0 ? Speed(samples, o.Warmup.TotalSeconds) : null;
         double? loadedMs;
-        lock (loaded) loadedMs = loaded.Count > 0 ? PingResult.From("", loaded, 0).Ms : null;
-        if (mbps == null && problem == null) problem = "nothing could be sent to the speed test server";
-        return new Upload(mbps, total, loadedMs, mbps == null ? problem : null);
+        lock (loaded) loadedMs = PingResult.From("", loaded, 0).Ms;
+        return new Upload(mbps, total, loadedMs, mbps == null ? problem ?? "nothing could be sent to the speed test server" : null);
     }
 
     /// <summary>
@@ -278,8 +279,7 @@ public static class ConnectionCheck
         var score = new ConnectionScore();
         int level = 0;                                       // 0 good, 1 ok, 2 warn, 3 bad
         void Worse(int l) => level = Math.Max(level, l);
-        var advice = new List<string>();
-        void Say(string a) { if (!advice.Contains(a)) advice.Add(a); }
+        void Say(string a) { if (!score.Advice.Contains(a)) score.Advice.Add(a); }
         const string Wired = "Use a wired (Ethernet) connection instead of Wi-Fi if you can.";
         const string Quiet = "Pause big uploads and cloud backups (OneDrive, Google Drive, Dropbox, game clips), and ask others on your network not to stream or video-call during the event.";
         const string Lower = "Turn on Lower quality (Settings → Your connection, or the send page): 720p at 30 fps, about 2.5 Mbps instead of up to 6.";
@@ -303,10 +303,9 @@ public static class ConnectionCheck
             Say("The upload test uses speed.cloudflare.com: a firewall, VPN or school/work network may block it. Try again, or check your upload on any speed test website (10 Mbps recommended).");
         }
 
-        foreach (var p in new[] { discord, vdo })
+        foreach (var p in new[] { discord, vdo }.OfType<PingResult>())
         {
-            if (p == null) continue;
-            if (!p.Reached)
+            if (p.Ms is not double ms)
             {
                 Worse(3);
                 score.Facts.Add($"{p.Name}: didn't answer");
@@ -315,7 +314,7 @@ public static class ConnectionCheck
                     : $"{p.Name} didn't answer: sending your game needs it. Check your firewall, VPN or school/work network filtering.");
                 continue;
             }
-            double ms = p.Ms!.Value, jitter = p.JitterMs ?? 0;
+            double jitter = p.JitterMs ?? 0;
             score.Facts.Add($"{p.Name}: {ms:0} ms (jitter {jitter:0} ms){(p.Failed > 0 ? $", {p.Failed} of {p.Tries} didn't answer" : "")}");
             bool shaky = ms >= SlowMs || jitter >= JitterWarnMs || p.Failed > 0;
             if (ms >= VerySlowMs || jitter >= JitterBadMs) Worse(3);
@@ -338,7 +337,7 @@ public static class ConnectionCheck
             }
         }
 
-        score.Level = level switch { 0 => "good", 1 => "ok", 2 => "warn", _ => "bad" };
+        score.Level = new[] { "good", "ok", "warn", "bad" }[level];
         score.Headline = level switch
         {
             0 => "Your connection is ready to send your game.",
@@ -348,7 +347,6 @@ public static class ConnectionCheck
                 ? "The check found a problem: see below."
                 : "Your connection is too weak to send your game reliably.",
         };
-        score.Advice = advice;
         return score;
     }
 
@@ -363,38 +361,23 @@ public static class ConnectionCheck
     /// A request body of <c>size</c> bytes written 64 KB at a time, each piece only once the budget allows
     /// it (<c>take</c>; else the request is dropped), so a run never sends more than its budget.
     /// </summary>
-    private sealed class UploadContent : HttpContent
+    private sealed class UploadContent(long size, byte[] block, Func<int, bool> take, Action<int> sent) : HttpContent
     {
-        private readonly long _size;
-        private readonly byte[] _block;
-        private readonly Func<int, bool> _take;
-        private readonly Action<int> _sent;
-
-        public UploadContent(long size, byte[] block, Func<int, bool> take, Action<int> sent)
-        {
-            _size = size;
-            _block = block;
-            _take = take;
-            _sent = sent;
-            Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
-        }
-
         protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
         {
-            long left = _size;
-            while (left > 0)
+            for (long left = size; left > 0;)
             {
-                int n = (int)Math.Min(_block.Length, left);
-                if (!_take(n)) throw new OperationCanceledException("The upload check stopped.");
-                await stream.WriteAsync(_block, 0, n).ConfigureAwait(false);
-                _sent(n);
+                int n = (int)Math.Min(block.Length, left);
+                if (!take(n)) throw new OperationCanceledException("The upload check stopped.");
+                await stream.WriteAsync(block, 0, n).ConfigureAwait(false);
+                sent(n);
                 left -= n;
             }
         }
 
         protected override bool TryComputeLength(out long length)
         {
-            length = _size;
+            length = size;
             return true;
         }
     }

@@ -22,15 +22,13 @@ public sealed class ReleaseAsset
     /// <summary>One entry of a release's "assets"; null when it has no name or download link.</summary>
     public static ReleaseAsset? From(JsonElement asset)
     {
-        if (asset.ValueKind != JsonValueKind.Object
-            || !asset.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String
-            || !asset.TryGetProperty("browser_download_url", out var url) || url.ValueKind != JsonValueKind.String) return null;
+        if (asset.Str("name") is not { } name || asset.Str("browser_download_url") is not { } url) return null;
         return new ReleaseAsset
         {
-            Name = name.GetString()!,
-            Url = url.GetString()!,
-            Size = asset.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var bytes) && bytes >= 0 ? bytes : null,
-            Sha256 = asset.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? Sha256Of(d.GetString()!) : null,
+            Name = name,
+            Url = url,
+            Size = asset.Get("size", JsonValueKind.Number) is { } size && size.TryGetInt64(out var bytes) && bytes >= 0 ? bytes : null,
+            Sha256 = Sha256Of(asset.Str("digest") ?? ""),
         };
     }
 
@@ -44,11 +42,10 @@ public sealed class ReleaseAsset
     }
 
     /// <summary>
-    /// Downloads the file to <paramref name="path"/>, working out its SHA-256 as it arrives, and
-    /// keeps it only when its size and SHA-256 are the ones the release lists. Returns "" when the
-    /// file is in place. Otherwise the file is deleted and the reason returned:
-    /// <paramref name="refused"/>'s message for GitHub's status code, or <see cref="Mismatch"/>.
-    /// A release that lists no SHA-256 (older ones) is still downloaded, and the log says so.
+    /// Downloads the file to <paramref name="path"/> and keeps it only when its size and SHA-256 are the
+    /// ones the release lists. Returns "" when it's in place, else why not: <paramref name="refused"/>'s
+    /// message for GitHub's status code, or <see cref="Mismatch"/>. A release that lists no SHA-256
+    /// (older ones) is still downloaded, and the log says so.
     /// </summary>
     public async Task<string> DownloadAsync(HttpClient http, string path, ILog log, Func<int, string> refused)
     {
@@ -98,6 +95,6 @@ public sealed class ReleaseAsset
 
     private static void Delete(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
+        try { File.Delete(path); } catch (Exception) { }
     }
 }

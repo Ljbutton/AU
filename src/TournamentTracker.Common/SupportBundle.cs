@@ -16,8 +16,6 @@ namespace TournamentTracker.App;
 /// so the zip can be posted in a Discord channel. A file that isn't text is left out (it can't be
 /// checked for secrets), and a file over 5 MB keeps only its last 5 MB (the newest part of a log).
 /// </para>
-/// Use: <c>var b = new SupportBundle("The Button 0.1.63"); b.AddFile("the-button.log", path, "The Button's log");
-/// b.AddText("summary.txt", text, "What The Button saw"); string zip = b.Save(SupportBundle.Folder(desktop, downloads), DateTime.Now);</c>
 /// </summary>
 public sealed class SupportBundle
 {
@@ -31,14 +29,11 @@ public sealed class SupportBundle
     public const string TooSlow = "[This text couldn't be checked for secrets in time, so it was left out.]";
 
     private readonly string _from;
-    private readonly List<(string Name, byte[] Bytes)> _entries = new List<(string, byte[])>();
+    private readonly List<(string Name, byte[] Bytes)> _entries = new();
     private readonly List<string> _index = new();
 
     /// <param name="from">The app (and version) making the bundle, for the README: "The Button 0.1.63".</param>
     public SupportBundle(string from) => _from = from;
-
-    /// <summary>The names of the files in the bundle so far (README.txt comes first when it's written).</summary>
-    public IReadOnlyList<string> Names => _entries.Select(e => e.Name).ToList();
 
     /// <summary>
     /// A file from the PC, under <paramref name="name"/> in the zip: redacted, and only its last 5 MB.
@@ -56,7 +51,8 @@ public sealed class SupportBundle
         }
         try
         {
-            byte[] bytes = ReadTail(path!, MaxFileBytes, out long size, out bool cut);
+            byte[] bytes = ReadTail(path, MaxFileBytes, out long size);
+            bool cut = size > MaxFileBytes;
             if (LooksBinary(bytes))
             {
                 _index.Add($"(left out: not text) {name}: {about}");
@@ -101,11 +97,11 @@ public sealed class SupportBundle
         var text = new StringBuilder();
         try
         {
-            var files = new DirectoryInfo(folder!).EnumerateFiles("*", SearchOption.AllDirectories)
+            var files = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories)
                 .OrderByDescending(f => f.LastWriteTimeUtc).ToList();
             text.AppendLine($"{files.Count} file(s), {Size(files.Sum(f => f.Length))} in all. The newest {Math.Min(newest, files.Count)}:");
             foreach (var f in files.Take(newest))
-                text.AppendLine($"{f.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}  {Size(f.Length),10}  {Path.GetRelativePath(folder!, f.FullName)}");
+                text.AppendLine($"{f.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}  {Size(f.Length),10}  {Path.GetRelativePath(folder, f.FullName)}");
         }
         catch (Exception e)
         {
@@ -127,8 +123,7 @@ public sealed class SupportBundle
     /// <summary>A path inside the zip: forward slashes, no leading slash or "..".</summary>
     private static string EntryName(string name)
     {
-        var parts = name.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != "." && p != "..");
-        string clean = string.Join("/", parts);
+        string clean = string.Join("/", name.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries).Where(p => p is not ("." or "..")));
         return clean.Length > 0 ? clean : "file.txt";
     }
 
@@ -149,41 +144,39 @@ public sealed class SupportBundle
     }
 
     /// <summary>The bundle as a zip: README.txt first, then every file in the order it was added.</summary>
-    public byte[] ToZip(DateTime localNow)
+    public byte[] ToZip(DateTime localNow) => Zip(_entries.Prepend(("README.txt", Encoding.UTF8.GetBytes(Readme(localNow)))), localNow);
+
+    /// <summary>These files as a zip, in this order.</summary>
+    public static byte[] Zip(IEnumerable<(string Name, byte[] Bytes)> files, DateTime localNow)
     {
         using var memory = new MemoryStream();
         using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            void Put(string name, byte[] bytes)
+            foreach (var (name, bytes) in files)
             {
                 var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
                 entry.LastWriteTime = localNow;
                 using var s = entry.Open();
                 s.Write(bytes, 0, bytes.Length);
             }
-            Put("README.txt", Encoding.UTF8.GetBytes(Readme(localNow)));
-            foreach (var (name, bytes) in _entries) Put(name, bytes);
-        }
         return memory.ToArray();
     }
 
-    /// <summary>
-    /// Writes the zip into <paramref name="folder"/> as TournamentTracker-support-&lt;date&gt;.zip (with a
-    /// number added if that name is taken) and gives back its full path.
-    /// </summary>
+    /// <summary>Writes the zip into <paramref name="folder"/> (see <see cref="FreePath"/>) and gives back its full path.</summary>
     public string Save(string folder, DateTime localNow)
     {
-        Directory.CreateDirectory(folder);
-        string path = Path.Combine(folder, FileName(localNow));
-        for (int i = 2; File.Exists(path); i++)
-            path = Path.Combine(folder, Path.GetFileNameWithoutExtension(FileName(localNow)) + $"-{i}.zip");
+        string path = FreePath(folder, "TournamentTracker", localNow);
         SafeFile.WriteAllBytes(path, ToZip(localNow));
         return path;
     }
 
-    /// <summary>"TournamentTracker-support-2026-10-12-1930.zip".</summary>
-    public static string FileName(DateTime localNow) =>
-        "TournamentTracker-support-" + localNow.ToString("yyyy-MM-dd-HHmm", CultureInfo.InvariantCulture) + ".zip";
+    /// <summary>"TournamentTracker-support-2026-10-12-1930.zip" (for <paramref name="app"/> TournamentTracker) in <paramref name="folder"/>, or -2, -3… when that's taken.</summary>
+    public static string FreePath(string folder, string app, DateTime localNow)
+    {
+        string stem = $"{app}-support-{localNow.ToString("yyyy-MM-dd-HHmm", CultureInfo.InvariantCulture)}";
+        string path = Path.Combine(folder, stem + ".zip");
+        for (int i = 2; File.Exists(path); i++) path = Path.Combine(folder, $"{stem}-{i}.zip");
+        return path;
+    }
 
     /// <summary>Where a bundle is saved: the Desktop, else Downloads, else the temp folder (whichever exists first).</summary>
     public static string Folder(string? desktop, string? downloads)
@@ -203,31 +196,18 @@ public sealed class SupportBundle
     /// The last <paramref name="max"/> bytes of a file (all of it when smaller), read while the app that
     /// writes it (Among Us, The Button) still has it open.
     /// </summary>
-    public static byte[] ReadTail(string path, long max, out long size, out bool cut)
+    public static byte[] ReadTail(string path, long max, out long size)
     {
         using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         size = f.Length;
-        cut = size > max;
-        long take = Math.Min(size, max);
-        if (cut) f.Seek(size - take, SeekOrigin.Begin);
-        var bytes = new byte[take];
-        int got = 0;
-        while (got < take)
-        {
-            int n = f.Read(bytes, got, (int)(take - got));
-            if (n <= 0) break;
-            got += n;
-        }
-        return got == take ? bytes : bytes.Take(got).ToArray();
+        var bytes = new byte[Math.Min(size, max)];
+        f.Seek(size - bytes.Length, SeekOrigin.Begin);
+        int got = f.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        return got == bytes.Length ? bytes : bytes[..got];
     }
 
     /// <summary>A NUL byte in the first part means it isn't a text file.</summary>
-    private static bool LooksBinary(byte[] bytes)
-    {
-        int n = Math.Min(bytes.Length, 8192);
-        for (int i = 0; i < n; i++) if (bytes[i] == 0) return true;
-        return false;
-    }
+    private static bool LooksBinary(byte[] bytes) => bytes.AsSpan(0, Math.Min(bytes.Length, 8192)).Contains((byte)0);
 
     // ---- Redacting ------------------------------------------------------------------------------
 
@@ -242,36 +222,37 @@ public sealed class SupportBundle
     public static bool IsSecretName(string name) =>
         name.Equals("bots", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(name, "^" + SecretName + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static readonly RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
-
     /// <summary>
     /// The longest one rule may take on one text. Never reached on real logs; a pathological file (a huge
     /// blob with no spaces) is left out instead of being sent unchecked.
     /// </summary>
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(3);
 
+    private static (Regex Pattern, string With) Rule(string pattern, string with, RegexOptions options = RegexOptions.IgnoreCase) =>
+        (new Regex(pattern, options | RegexOptions.CultureInvariant | RegexOptions.Compiled, Limit), with);
+
     private static readonly (Regex Pattern, string With)[] Rules =
     {
         // Setup and administration codes ("TT1-" and any later version) carry bot tokens and webhooks inside.
-        (new Regex(@"\bTT[0-9A-Z]-[A-Za-z0-9_\-]{16,}", RegexOptions.CultureInvariant | RegexOptions.Compiled, Limit), "[removed code]"),
+        Rule(@"\bTT[0-9A-Z]-[A-Za-z0-9_\-]{16,}", "[removed code]", RegexOptions.None),
         // Discord bot tokens (user id in base64, a timestamp, an HMAC).
-        (new Regex(@"[A-Za-z0-9_\-]{23,28}\.[A-Za-z0-9_\-]{6,7}\.[A-Za-z0-9_\-]{27,}", RegexOptions.CultureInvariant | RegexOptions.Compiled, Limit), "[removed token]"),
+        Rule(@"[A-Za-z0-9_\-]{23,28}\.[A-Za-z0-9_\-]{6,7}\.[A-Za-z0-9_\-]{27,}", "[removed token]", RegexOptions.None),
         // Authorization headers and "Bot …" / "Bearer …" / "OAuth …" values.
-        (new Regex(@"\b(Authorization\s*[:=]\s*)(?!(?:(?:Bot|Bearer|OAuth|Basic)\s+)?\[removed)(?:(?:Bot|Bearer|OAuth|Basic)\s+)?[^\s""',;]+", Opt, Limit), "$1" + Removed),
-        (new Regex(@"\b(Bot|Bearer|OAuth)\s+[A-Za-z0-9._~+/=\-]{20,}", RegexOptions.CultureInvariant | RegexOptions.Compiled, Limit), "$1 " + Removed),
+        Rule(@"\b(Authorization\s*[:=]\s*)(?!(?:(?:Bot|Bearer|OAuth|Basic)\s+)?\[removed)(?:(?:Bot|Bearer|OAuth|Basic)\s+)?[^\s""',;]+", "$1" + Removed),
+        Rule(@"\b(Bot|Bearer|OAuth)\s+[A-Za-z0-9._~+/=\-]{20,}", "$1 " + Removed, RegexOptions.None),
         // Twitch: chat tokens, stream keys, and the key at the end of an RTMP link.
-        (new Regex(@"\boauth:[A-Za-z0-9]{10,}", Opt, Limit), "oauth:" + Removed),
-        (new Regex(@"\blive_\d+_[A-Za-z0-9]{10,}", RegexOptions.CultureInvariant | RegexOptions.Compiled, Limit), "[removed stream key]"),
-        (new Regex(@"(rtmps?://[^\s/""']+/[^\s/""']+/)[^\s""'<>]+", Opt, Limit), "$1[removed stream key]"),
+        Rule(@"\boauth:[A-Za-z0-9]{10,}", "oauth:" + Removed),
+        Rule(@"\blive_\d+_[A-Za-z0-9]{10,}", "[removed stream key]", RegexOptions.None),
+        Rule(@"(rtmps?://[^\s/""']+/[^\s/""']+/)[^\s""'<>]+", "$1[removed stream key]"),
         // In links and "name=value" text: VDO.Ninja's password, Stream Deck and The Button's keys and tokens.
-        (new Regex(@"(?<![A-Za-z0-9_])(password|passwd|pwd|pw|pass|token|access_token|refresh_token|id_token|client_secret|secret|key|apikey|api_key|streamkey|stream_key|device_code|sig|signature)=(?!\[removed)[^&\s""'<>#]+", Opt, Limit), "$1=" + Removed),
-        (new Regex(@"(?<![A-Za-z0-9_])(code)=[A-Za-z0-9_\-.~%]{12,}", Opt, Limit), "$1=" + Removed),
+        Rule(@"(?<![A-Za-z0-9_])(password|passwd|pwd|pw|pass|token|access_token|refresh_token|id_token|client_secret|secret|key|apikey|api_key|streamkey|stream_key|device_code|sig|signature)=(?!\[removed)[^&\s""'<>#]+", "$1=" + Removed),
+        Rule(@"(?<![A-Za-z0-9_])(code)=[A-Za-z0-9_\-.~%]{12,}", "$1=" + Removed),
         // "name": value pairs (JSON inside a log line, or a JSON file that couldn't be read as JSON).
-        (new Regex(@"(""(?:" + SecretName + @"|bots)"")(\s*:\s*)(?!""\[removed)(?:""(?:[^""\\]|\\.)+""|-?\d[\d.eE+\-]*|\[(?:[^\[\]""]|""(?:[^""\\]|\\.)*"")+\]|\{[^{}]*\})", Opt, Limit), "$1$2\"" + Removed + "\""),
+        Rule(@"(""(?:" + SecretName + @"|bots)"")(\s*:\s*)(?!""\[removed)(?:""(?:[^""\\]|\\.)+""|-?\d[\d.eE+\-]*|\[(?:[^\[\]""]|""(?:[^""\\]|\\.)*"")+\]|\{[^{}]*\})", "$1$2\"" + Removed + "\""),
         // Settings-file lines "Name = value" (the mod's BepInEx config: BotTokens, StatsWebhookUrl…).
-        (new Regex(@"^([ \t]*" + SecretName + @"[ \t]*=[ \t]*)(?=\S)(?!\[removed)[^\r\n]+", Opt | RegexOptions.Multiline, Limit), "$1" + Removed),
+        Rule(@"^([ \t]*" + SecretName + @"[ \t]*=[ \t]*)(?=\S)(?!\[removed)[^\r\n]+", "$1" + Removed, RegexOptions.IgnoreCase | RegexOptions.Multiline),
         // "name: value" in log text ("OBS password: hunter2", "X-App-Token: …").
-        (new Regex(@"(?<![A-Za-z0-9_\-])([A-Za-z0-9_\-]{0,40}?(?:token|secret|passw(?:or)?d|webhook)[A-Za-z0-9_\-]{0,40})(\s*:[ \t]*)(?!""?\[removed)(?:""[^""\r\n]*""|[^\s,;""]+)", Opt, Limit), "$1$2" + Removed),
+        Rule(@"(?<![A-Za-z0-9_\-])([A-Za-z0-9_\-]{0,40}?(?:token|secret|passw(?:or)?d|webhook)[A-Za-z0-9_\-]{0,40})(\s*:[ \t]*)(?!""?\[removed)(?:""[^""\r\n]*""|[^\s,;""]+)", "$1$2" + Removed),
     };
 
     /// <summary>
@@ -293,7 +274,7 @@ public sealed class SupportBundle
         return t;
     }
 
-    private static readonly Regex WebhookPath = new(@"\G/api/(?:v\d+/)?webhooks/", Opt);
+    private static readonly Regex WebhookPath = new(@"\G/api/(?:v\d+/)?webhooks/", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>
     /// Discord webhooks: the whole link, as whoever has it can post as the tournament. Any host's (discord.com,
@@ -339,56 +320,47 @@ public sealed class SupportBundle
         try { root = JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }); }
         catch (JsonException) { return Redact(json); }
         if (root == null) return Redact(json);
-        if (root is JsonValue v && v.TryGetValue(out string? s)) return JsonValue.Create(RedactString(s ?? ""))!.ToJsonString();
-        RedactIn(root);
+        root = Cleaned(root) ?? root;
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
-    /// <summary>Redacts an object or a list where it is (no copies: a stats file can be megabytes).</summary>
-    private static void RedactIn(JsonNode node)
+    /// <summary>
+    /// What a string with secrets in it is replaced with (null: nothing to replace). An object or a list is
+    /// redacted where it is (no copies: a stats file can be megabytes).
+    /// </summary>
+    private static JsonNode? Cleaned(JsonNode? node)
     {
-        if (node is JsonObject obj)
+        switch (node)
         {
-            foreach (var name in obj.Select(p => p.Key).ToList())
-            {
-                var value = obj[name];
-                if (IsSecretName(name) && HasValue(value)) obj[name] = Removed;
-                else if (value != null) Visit(value, clean => obj[name] = clean);
-            }
+            case JsonValue v when v.TryGetValue(out string? s):
+                string clean = RedactString(s!);
+                return clean == s ? null : clean;
+            case JsonObject obj:
+                foreach (var (name, value) in obj.ToList())
+                {
+                    if (IsSecretName(name) && HasValue(value)) obj[name] = Removed;
+                    else if (Cleaned(value) is { } text) obj[name] = text;
+                }
+                break;
+            case JsonArray arr:
+                for (int i = 0; i < arr.Count; i++)
+                    if (Cleaned(arr[i]) is { } text) arr[i] = text;
+                break;
         }
-        else if (node is JsonArray arr)
-        {
-            for (int i = 0; i < arr.Count; i++)
-            {
-                int at = i;
-                if (arr[i] != null) Visit(arr[i]!, clean => arr[at] = clean);
-            }
-        }
-    }
-
-    /// <summary>A string is replaced (through <paramref name="replace"/>) only when redacting changed it; the rest is visited where it is.</summary>
-    private static void Visit(JsonNode value, Action<JsonNode> replace)
-    {
-        if (value is JsonValue v && v.TryGetValue(out string? s))
-        {
-            string clean = RedactString(s ?? "");
-            if (clean != s) replace(JsonValue.Create(clean)!);
-        }
-        else RedactIn(value);
+        return null;
     }
 
     /// <summary>A string inside JSON: itself JSON (a status kept as text), or text.</summary>
     private static string RedactString(string s)
     {
         string trimmed = s.TrimStart();
-        if (trimmed.StartsWith("{") || trimmed.StartsWith("["))
+        if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
         {
             try
             {
-                var inner = JsonNode.Parse(s);
-                if (inner != null)
+                if (JsonNode.Parse(s) is { } inner)
                 {
-                    RedactIn(inner);
+                    Cleaned(inner);
                     return inner.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
                 }
             }

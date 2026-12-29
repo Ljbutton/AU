@@ -56,7 +56,7 @@ public sealed partial class Organizer
         // Only a copy of what the channel says: one that can't be read is just not used.
         try { file = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(_cacheFile), JsonAs.Camel); }
         catch (Exception) { return; }
-        if (file == null || file.Channel != _code.ResultsChannelId) return;
+        if (file == null || file.Channel != _channel) return;
         var now = _clock();
         int n = 0;
         lock (_lock)
@@ -98,7 +98,7 @@ public sealed partial class Organizer
         var now = _clock();
         string key = CacheKey();
         if (key == _cacheKey && now - _cacheSaved < CacheRefresh) return;
-        var data = new CacheData { Channel = _code.ResultsChannelId ?? "", Saved = now };
+        var data = new CacheData { Channel = _channel, Saved = now };
         lock (_lock)
             foreach (var kv in _lobbies)
                 data.Lobbies.Add(new CachedLobby
@@ -137,13 +137,10 @@ public sealed partial class Organizer
             if (file == null || !File.Exists(file)) return links;
             var data = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(file), JsonAs.Camel);
             foreach (var l in data?.Lobbies ?? new List<CachedLobby>())
-            {
-                if (l.Data.ValueKind != JsonValueKind.Object) continue;
                 if (VideoUrl(l.Data) is { } url) links.Add(url);
                 // One that isn't a well-formed link still has its password after the colon.
-                else if (l.Data.TryGetProperty("vdo", out var v) && v.ValueKind == JsonValueKind.String && (v.GetString() ?? "").Split(':') is { Length: 2 } parts)
+                else if (l.Data.Str("vdo")?.Split(':') is { Length: 2 } parts)
                     links.Add("https://vdo.ninja/?view=x&password=" + Uri.EscapeDataString(parts[1]));
-            }
         }
         catch (Exception) { }
         return links;

@@ -22,10 +22,8 @@ public static class FileLocks
         try
         {
             if (RmRegisterResources(session, 1, new[] { path }, 0, null, 0, null) != 0) return names;
-            uint needed = 0, count = 0;
-            uint reasons = 0;
-            int result = RmGetList(session, out needed, ref count, null, ref reasons);
-            if (result == ErrorMoreData && needed > 0)
+            uint count = 0, reasons = 0;
+            if (RmGetList(session, out uint needed, ref count, null, ref reasons) == ErrorMoreData && needed > 0)
             {
                 var info = new RM_PROCESS_INFO[needed];
                 count = needed;

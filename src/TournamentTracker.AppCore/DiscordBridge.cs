@@ -30,8 +30,8 @@ public sealed class DiscordBridge : IDisposable
     private readonly Func<string?> _modDir;
     private readonly Func<BotConfig, IBotGateway> _connect;
     private readonly object _lock = new();
-    private readonly List<(long Seq, string Type, JsonElement Data)> _events = new List<(long, string, JsonElement)>();
-    private TaskCompletionSource<bool> _news = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly List<(long Seq, string Type, JsonElement Data)> _events = new();
+    private TaskCompletionSource _news = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IBotGateway? _gateway;
     private BotConfig? _config;
     private string _epoch = "";
@@ -48,9 +48,9 @@ public sealed class DiscordBridge : IDisposable
     /// Who The Button has server-muted or deafened (and with which bot token; "" when not known,
     /// from an earlier run), to put right when the game can't any more.
     /// </summary>
-    private readonly Dictionary<(string Guild, string User), string> _muted = new Dictionary<(string, string), string>();
+    private readonly Dictionary<(string Guild, string User), string> _muted = new();
     /// <summary>Members The Button unmutes itself (the game is gone), with when to try next.</summary>
-    private readonly Dictionary<(string Guild, string User), Owed> _owed = new Dictionary<(string, string), Owed>();
+    private readonly Dictionary<(string Guild, string User), Owed> _owed = new();
     /// <summary>
     /// Members a run of The Button that didn't close properly (a crash, a power cut) had muted.
     /// Null once it's known what to do with them: a game still running from before takes them
@@ -133,14 +133,13 @@ public sealed class DiscordBridge : IDisposable
                 Name = _botName,
                 Problem = state?.Problem,
                 Warning = state?.Warning,
-                Game = ModConnected,
+                Game = ModAsking,
             };
         }
     }
 
-    /// <summary>The mod in Among Us is asking for news.</summary>
-    public bool ModConnected { get { lock (_lock) return ModAsking; } }
-    private bool ModAsking => DateTime.UtcNow - _modSeen < ModGone;          // with _lock held
+    /// <summary>The mod in Among Us is asking for news (with <see cref="_lock"/> held).</summary>
+    private bool ModAsking => DateTime.UtcNow - _modSeen < ModGone;
 
     // The voice channel to be in (with _lock held): out of voice once the mod stops asking (Among Us closed, or no longer hosting).
     private string? VoiceWanted => ModAsking ? _voiceWanted : null;
@@ -197,9 +196,7 @@ public sealed class DiscordBridge : IDisposable
         lock (_lock)
         {
             if (epoch != _epoch) return;
-            if (type == "READY" && data.TryGetProperty("user", out var u))
-                _botName = u.TryGetProperty("global_name", out var g) && g.ValueKind == JsonValueKind.String ? g.GetString()
-                    : u.TryGetProperty("username", out var n) ? n.GetString() : null;
+            if (type == "READY" && data.Obj("user") is { } user) _botName = user.Str("global_name") ?? user.Str("username");
             _events.Add((++_seq, type, data));
             if (_events.Count > Kept) _events.RemoveRange(0, _events.Count - Kept);
             Wake();
@@ -209,8 +206,8 @@ public sealed class DiscordBridge : IDisposable
     private void Wake()
     {
         var news = _news;
-        _news = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        news.TrySetResult(true);
+        _news = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        news.TrySetResult();
     }
 
     /// <summary>Tells the mod where The Button is (a file in its folder), once Among Us has the mod.</summary>
@@ -219,8 +216,7 @@ public sealed class DiscordBridge : IDisposable
         string? dir = _modDir();
         if (_wroteTo != null && _wroteTo != dir) { ButtonBridge.Remove(_wroteTo, Token); _wroteTo = null; }
         if (dir == null || !Directory.Exists(Path.GetDirectoryName(dir))) return;
-        if (ButtonBridge.Read(dir) is { } link && link.Port == Port && link.Token == Token) { _wroteTo = dir; return; }
-        ButtonBridge.Write(dir, Port, Token);
+        if (!(ButtonBridge.Read(dir) is { } link && link.Port == Port && link.Token == Token)) ButtonBridge.Write(dir, Port, Token);
         _wroteTo = dir;
     }
 
@@ -247,18 +243,19 @@ public sealed class DiscordBridge : IDisposable
         public string Type { get; set; } = "application/json";
         public byte[] Body { get; set; } = Array.Empty<byte>();
         public List<(string, string)> Headers { get; } = new();
-        public static Answer Json(int status, object value) => new Answer { Status = status, Body = JsonSerializer.SerializeToUtf8Bytes(value) };
+        public static Answer Json(int status, object value) => new() { Status = status, Body = JsonSerializer.SerializeToUtf8Bytes(value) };
+        public static Answer Error(int status, string message) => Json(status, new { message });
     }
 
     internal async Task<Answer> RouteAsync(string method, string path, Dictionary<string, string> headers, byte[] body)
     {
         // Only the mod: it has the token from the file in its folder.
-        if (!headers.TryGetValue(ButtonBridge.TokenHeader.ToLowerInvariant(), out var token) || token != Token)
-            return Answer.Json(403, new { message = "Forbidden" });
+        if (headers.GetValueOrDefault(ButtonBridge.TokenHeader.ToLowerInvariant()) != Token)
+            return Answer.Error(403, "Forbidden");
         string route = path.Split('?')[0];
         if (route == "/gateway" && method == "POST") return await GatewayAsync(body).ConfigureAwait(false);
         if (route == "/discord") return await RelayAsync(method, headers, body).ConfigureAwait(false);
-        return Answer.Json(404, new { message = "Not found" });
+        return Answer.Error(404, "Not found");
     }
 
     /// <summary>The mod asks what the bot heard since last time (waiting up to <see cref="Wait"/> for news).</summary>
@@ -272,25 +269,24 @@ public sealed class DiscordBridge : IDisposable
         {
             var j = JsonDocument.Parse(body).RootElement;
             string t = j.GetProperty("token").GetString() ?? "", g = j.GetProperty("guild").GetString() ?? "";
-            if (t.Length > 0 && g.Length > 0) wants = new BotConfig(t, g, j.TryGetProperty("listen", out var l) && l.ValueKind == JsonValueKind.True);
-            since = j.TryGetProperty("since", out var s) && s.TryGetInt64(out var n) ? n : 0;
-            epoch = j.TryGetProperty("epoch", out var e) ? e.GetString() ?? "" : "";
-            voice = j.TryGetProperty("voice", out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } vc ? vc : null;
+            if (t.Length > 0 && g.Length > 0) wants = new BotConfig(t, g, j.Flag("listen"));
+            since = j.Get("since", JsonValueKind.Number) is { } s && s.TryGetInt64(out var n) ? n : 0;
+            epoch = j.Str("epoch") ?? "";
+            voice = j.Str("voice") is { Length: > 0 } v ? v : null;
         }
-        catch (Exception) { return Answer.Json(400, new { message = "Bad request" }); }
+        catch (Exception) { return Answer.Error(400, "Bad request"); }
         bool decided;
         lock (_lock)
         {
             _modWants = wants;
             _modSeen = DateTime.UtcNow;
             _voiceWanted = voice;
-            decided = _orphans != null;
-            if (decided) DecideOrphans(survivor: epoch.Length > 0 && epoch != _epoch);
+            decided = DecideOrphans(survivor: epoch.Length > 0 && epoch != _epoch);
         }
         if (decided)
         {
             SaveMuted();
-            _ = ReleaseAsync(all: false, CancellationToken.None);
+            _ = ReleaseAsync();
         }
         Reconcile();
 
@@ -328,7 +324,7 @@ public sealed class DiscordBridge : IDisposable
             {
                 batched = true;
                 try { await Task.Delay(Batch, _cts.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return Answer.Json(503, new { message = "Closing" }); }
+                catch (OperationCanceledException) { return Answer.Error(503, "Closing"); }
                 continue;
             }
             var left = until - DateTime.UtcNow;
@@ -340,7 +336,7 @@ public sealed class DiscordBridge : IDisposable
                 stop.Cancel();
             }
             waited = true;
-            if (_cts.IsCancellationRequested) return Answer.Json(503, new { message = "Closing" });
+            if (_cts.IsCancellationRequested) return Answer.Error(503, "Closing");
         }
     }
 
@@ -371,12 +367,12 @@ public sealed class DiscordBridge : IDisposable
     /// <summary>Sends one of the mod's requests on to Discord, and Discord's answer back.</summary>
     private async Task<Answer> RelayAsync(string method, Dictionary<string, string> headers, byte[] body)
     {
-        if (!headers.TryGetValue(ButtonBridge.TargetHeader.ToLowerInvariant(), out var target) || !Uri.TryCreate(target, UriKind.Absolute, out var url) || !ButtonBridge.IsDiscord(url))
-            return Answer.Json(400, new { message = "Only Discord addresses" });
+        if (!Uri.TryCreate(headers.GetValueOrDefault(ButtonBridge.TargetHeader.ToLowerInvariant()), UriKind.Absolute, out var url) || !ButtonBridge.IsDiscord(url))
+            return Answer.Error(400, "Only Discord addresses");
         using var request = new HttpRequestMessage(new HttpMethod(method), url);
         foreach (var name in Copied)
             if (headers.TryGetValue(name.ToLowerInvariant(), out var v)) request.Headers.TryAddWithoutValidation(name, v);
-        request.Headers.TryAddWithoutValidation("User-Agent", headers.TryGetValue("user-agent", out var ua) ? ua : "DiscordBot (https://github.com/Ljbutton/AU, 1.0)");
+        request.Headers.TryAddWithoutValidation("User-Agent", headers.GetValueOrDefault("user-agent", "DiscordBot (https://github.com/Ljbutton/AU, 1.0)"));
         if (body.Length > 0 || method is "POST" or "PUT" or "PATCH")
         {
             request.Content = new ByteArrayContent(body);
@@ -400,14 +396,14 @@ public sealed class DiscordBridge : IDisposable
         catch (Exception e) when (!_cts.IsCancellationRequested && e is HttpRequestException && e.InnerException is SocketException)
         {
             // No connection to Discord at all: nothing was sent, so the mod may safely send it again.
-            answer = Answer.Json(503, new { message = "Couldn't reach Discord: " + e.Message });
+            answer = Answer.Error(503, "Couldn't reach Discord: " + e.Message);
             answer.Headers.Add((DiscordRest.NotSentHeader, "1"));
         }
         catch (Exception e) when (!_cts.IsCancellationRequested)
         {
             // Sent, but no answer (a timeout): it may have gone through, which the mod has to know
             // before it posts a report again.
-            answer = Answer.Json(504, new { message = "Discord didn't answer: " + e.Message });
+            answer = Answer.Error(504, "Discord didn't answer: " + e.Message);
         }
         answer.Headers.Add((ButtonBridge.RelayedHeader, "1"));
         return answer;
@@ -421,11 +417,10 @@ public sealed class DiscordBridge : IDisposable
         try
         {
             var j = JsonDocument.Parse(body).RootElement;
-            bool on = j.TryGetProperty("mute", out var mu) && mu.ValueKind == JsonValueKind.True
-                || j.TryGetProperty("deaf", out var de) && de.ValueKind == JsonValueKind.True;
+            bool on = j.Flag("mute") || j.Flag("deaf");
             var key = (m.Groups[1].Value, m.Groups[2].Value);
             string token = auth.First();
-            if (token.StartsWith("Bot ", StringComparison.Ordinal)) token = token.Substring(4);
+            if (token.StartsWith("Bot ", StringComparison.Ordinal)) token = token[4..];
             lock (_lock)
             {
                 // The game decides about this member again: anything owed from before is dropped.
@@ -443,17 +438,18 @@ public sealed class DiscordBridge : IDisposable
     /// The first word from the mod since The Button started decides about members an earlier run
     /// left muted: a game that was running before (it carries the old run's epoch) sends
     /// everyone's state again itself, so they're kept as muted; a game that started afresh
-    /// doesn't know them, so they're unmuted. Called with <see cref="_lock"/> held.
+    /// doesn't know them, so they're unmuted. True when there were any. Called with <see cref="_lock"/> held.
     /// </summary>
-    private void DecideOrphans(bool survivor)
+    private bool DecideOrphans(bool survivor)
     {
-        if (_orphans == null) return;
+        if (_orphans == null) return false;
         foreach (var key in _orphans)
         {
             if (survivor) _muted.TryAdd(key, "");
             else Owe(key, "");
         }
         _orphans = null;
+        return true;
     }
 
     /// <summary>This member is to be unmuted by The Button (with <see cref="_lock"/> held).</summary>
@@ -464,48 +460,46 @@ public sealed class DiscordBridge : IDisposable
         owed.NextTry = DateTime.MinValue;
     }
 
+    /// <summary>Everyone still muted is to be unmuted (with <see cref="_lock"/> held).</summary>
+    private void OweAllMuted()
+    {
+        foreach (var (key, token) in _muted) Owe(key, token);
+        _muted.Clear();
+    }
+
     /// <summary>
     /// Every few seconds: the game has gone quiet (Among Us closed or crashed while The Button
     /// stays open), or no game came back after a crash. Whoever it left muted is unmuted.
     /// </summary>
     internal void CheckReleases()
     {
-        bool changed = false;
+        bool changed;
         lock (_lock)
         {
             var now = DateTime.UtcNow;
-            if (_orphans != null && now - _started >= ReleaseAfter)
-            {
-                DecideOrphans(survivor: false);
-                changed = true;
-            }
+            changed = now - _started >= ReleaseAfter && DecideOrphans(survivor: false);
             var heard = _modSeen > _relaySeen ? _modSeen : _relaySeen;
             if (_muted.Count > 0 && now - heard >= ReleaseAfter)
             {
-                foreach (var kv in _muted) Owe(kv.Key, kv.Value);
-                _muted.Clear();
+                OweAllMuted();
                 changed = true;
             }
             if (_owed.Count == 0 && !changed) return;
         }
         if (changed) SaveMuted();
-        _ = ReleaseAsync(all: false, CancellationToken.None);
+        _ = ReleaseAsync();
     }
 
     /// <summary>Someone owed an unmute came back to voice: try now (Discord can only unmute people in voice).</summary>
     private void BackInVoice(JsonElement data)
     {
-        if (data.ValueKind != JsonValueKind.Object
-            || !data.TryGetProperty("user_id", out var u) || u.ValueKind != JsonValueKind.String
-            || !data.TryGetProperty("channel_id", out var c) || c.ValueKind != JsonValueKind.String) return;
-        string user = u.GetString() ?? "";
-        string guild = data.TryGetProperty("guild_id", out var g) && g.ValueKind == JsonValueKind.String ? g.GetString() ?? "" : "";
+        if (data.Str("user_id") is not { } user || data.Str("channel_id") == null) return;
         lock (_lock)
         {
-            if (!_owed.TryGetValue((guild, user), out var owed)) return;
+            if (!_owed.TryGetValue((data.Str("guild_id") ?? "", user), out var owed)) return;
             owed.NextTry = DateTime.MinValue;
         }
-        _ = ReleaseAsync(all: false, CancellationToken.None);
+        _ = ReleaseAsync();
     }
 
     /// <summary>A bot token that can unmute in this server: the one that muted, else the mod's or the setup code's bot.</summary>
@@ -514,12 +508,12 @@ public sealed class DiscordBridge : IDisposable
         if (known.Length > 0) return known;
         lock (_lock)
         {
-            if (_modWants != null && _modWants.GuildId == guild) return _modWants.Token;
-            if (_config != null && _config.GuildId == guild) return _config.Token;
+            if (_modWants?.GuildId == guild) return _modWants.Token;
+            if (_config?.GuildId == guild) return _config.Token;
         }
         BotConfig? setup = null;
         try { setup = _fromSetup(); } catch (Exception) { }
-        return setup != null && setup.GuildId == guild ? setup.Token : null;
+        return setup?.GuildId == guild ? setup.Token : null;
     }
 
     /// <summary>
@@ -527,10 +521,10 @@ public sealed class DiscordBridge : IDisposable
     /// time, through Discord's rate limit. Whoever isn't done stays in the file in the mod's
     /// folder: tried again later, when they're back in voice, or at the next start.
     /// </summary>
-    private async Task ReleaseAsync(bool all, CancellationToken ct)
+    private async Task ReleaseAsync(bool all = false, CancellationToken ct = default)
     {
-        if (!all && !_releasing.Wait(0)) return;              // a round is already going
-        if (all && !await _releasing.WaitAsync(Timeout.Infinite, ct).ConfigureAwait(false)) return;
+        if (all) await _releasing.WaitAsync(ct).ConfigureAwait(false);
+        else if (!_releasing.Wait(0)) return;              // a round is already going
         try
         {
             List<((string Guild, string User) Key, Owed Owed)> due;
@@ -542,13 +536,8 @@ public sealed class DiscordBridge : IDisposable
                 foreach (var (_, owed) in due) owed.NextTry = now + TimeSpan.FromSeconds(15);
             }
             if (due.Count == 0) return;
-            using var lanes = new SemaphoreSlim(MuteLanes, MuteLanes);
-            await Task.WhenAll(due.Select(async item =>
-            {
-                await lanes.WaitAsync(ct).ConfigureAwait(false);
-                try { await ReleaseOneAsync(item.Key, item.Owed, ct).ConfigureAwait(false); }
-                finally { lanes.Release(); }
-            })).ConfigureAwait(false);
+            await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = MuteLanes, CancellationToken = ct },
+                async (item, stop) => await ReleaseOneAsync(item.Key, item.Owed, stop).ConfigureAwait(false)).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         finally
@@ -593,8 +582,7 @@ public sealed class DiscordBridge : IDisposable
         {
             // Not heard from a game since the start: whoever an earlier run left muted is let go too.
             DecideOrphans(survivor: false);
-            foreach (var kv in _muted) Owe(kv.Key, kv.Value);
-            _muted.Clear();
+            OweAllMuted();
             if (_owed.Count == 0) return;
         }
         SaveMuted();
@@ -620,12 +608,10 @@ public sealed class DiscordBridge : IDisposable
             if (file == null || !File.Exists(file)) return null;
             var set = new HashSet<(string, string)>();
             using var doc = JsonDocument.Parse(File.ReadAllText(file));
-            if (doc.RootElement.TryGetProperty("muted", out var list) && list.ValueKind == JsonValueKind.Array)
+            if (doc.RootElement.Get("muted", JsonValueKind.Array) is { } list)
                 foreach (var e in list.EnumerateArray())
-                    if (e.TryGetProperty("guild", out var g) && e.TryGetProperty("user", out var u)
-                        && g.GetString() is { Length: > 0 } guild && u.GetString() is { Length: > 0 } user)
+                    if (e.Str("guild") is { Length: > 0 } guild && e.Str("user") is { Length: > 0 } user)
                         set.Add((guild, user));
-            _savedMuted = null;
             return set.Count > 0 ? set : null;
         }
         catch (Exception) { return null; }
@@ -639,10 +625,8 @@ public sealed class DiscordBridge : IDisposable
     {
         List<(string Guild, string User)> keys;
         lock (_lock)
-        {
-            keys = _muted.Keys.Concat(_owed.Keys).Concat(_orphans ?? Enumerable.Empty<(string, string)>())
-                .Distinct().OrderBy(k => k.Item1, StringComparer.Ordinal).ThenBy(k => k.Item2, StringComparer.Ordinal).ToList();
-        }
+            keys = _muted.Keys.Concat(_owed.Keys).Concat(_orphans ?? new())
+                .Distinct().OrderBy(k => k.Guild, StringComparer.Ordinal).ThenBy(k => k.User, StringComparer.Ordinal).ToList();
         string json = JsonSerializer.Serialize(new { muted = keys.Select(k => new { guild = k.Guild, user = k.User }) });
         lock (_fileLock)
         {
@@ -651,14 +635,8 @@ public sealed class DiscordBridge : IDisposable
             {
                 string? file = MutedFile();
                 if (file == null || !Directory.Exists(Path.GetDirectoryName(Path.GetDirectoryName(file)))) return;
-                if (keys.Count == 0)
-                {
-                    if (File.Exists(file)) File.Delete(file);
-                }
-                else
-                {
-                    SafeFile.WriteAllText(file, json);
-                }
+                if (keys.Count > 0) SafeFile.WriteAllText(file, json);
+                else if (File.Exists(file)) File.Delete(file);
                 _savedMuted = json;
             }
             catch (Exception) { }

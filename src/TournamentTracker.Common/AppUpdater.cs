@@ -46,7 +46,7 @@ public static class AppUpdater
                     return $"The download wasn't a complete copy of {appName}. It'll try again later.";
 
             string old = OldPath(exePath);
-            if (File.Exists(old)) File.Delete(old);
+            File.Delete(old);
             File.Move(exePath, old);
             try { File.Move(incoming, exePath); }
             catch (Exception) { File.Move(old, exePath); throw; }
@@ -58,7 +58,7 @@ public static class AppUpdater
         }
         finally
         {
-            try { if (File.Exists(incoming)) File.Delete(incoming); } catch (Exception) { }
+            try { File.Delete(incoming); } catch (Exception) { }
         }
     }
 
@@ -66,6 +66,6 @@ public static class AppUpdater
     public static void CleanUp(string? exePath)
     {
         if (exePath == null) return;
-        try { var old = OldPath(exePath); if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
+        try { File.Delete(OldPath(exePath)); } catch (Exception) { }
     }
 }

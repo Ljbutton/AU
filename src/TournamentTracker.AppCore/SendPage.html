@@ -1,0 +1,462 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sending to the caster</title>
+<style>
+:root{--bg:#0b0e13;--fg:#f3f5f7;--muted:#9aa6b2;--good:#46c28b;--bad:#ff6b6b;--line:#252c36}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.4 "Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header,footer{padding:10px 16px}
+header b{color:#fff}
+iframe{border:0;width:100%;flex:1 1 0;min-height:0;background:#000}
+footer{color:var(--muted);font-size:13px;display:flex;gap:14px}
+.ok{color:var(--good)}.bad{color:var(--bad)}
+#voice{padding:10px 16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;font-size:13.5px}
+#voice .src{display:flex;align-items:center;gap:8px}
+#voice .meter{width:90px;height:8px;border-radius:4px;background:#1b222b;overflow:hidden}
+#voice .meter i{display:block;height:100%;width:0;background:var(--good);transition:width .15s}
+#voice input[type=range]{width:110px}
+#voice .st{font-weight:600}
+#drop,#nopic{display:none;padding:9px 16px;background:#5a1f24;color:#fff;font-weight:600}
+#gone,#retired{display:none;padding:16px;background:#8a1520;color:#fff;font-weight:700;font-size:18px;text-align:center}
+#retired{background:#1d2633}
+#drop.on,#nopic.on,#gone.on,#retired.on{display:block}
+header{display:flex;flex-direction:column;gap:6px}
+.share{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13.5px;color:var(--muted)}
+.share label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.share label.on{color:var(--fg)}
+.share button{font:inherit;color:var(--fg);background:#1b222b;border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer}
+.share button:hover{background:#252c36}
+</style></head><body>
+<div id="retired">This tab isn't sending any more: The Button opened a newer one (Open again), or sending was turned off. You can close this tab.</div>
+<div id="gone">Live game data isn't reaching The Button. If The Button restarted (an update), click <u>Open again</u> in The Button (Home → Send my game to the caster), then close this tab. The video still goes out.</div>
+<div id="drop">Disconnected from caster, reconnecting… Keep playing: nothing is lost, it's all sent when the link is back.</div>
+<div id="nopic">No picture is going out to the caster. Restarted Among Us? Press <b>Pick again</b> below and choose the new <b>Among Us</b> window.</div>
+<header><div id="howto">Sending your game to the caster. Below, press the share button, open the <b>Window</b> tab and pick <b>Among Us</b>. Then leave this tab open while you play.</div>
+<div class="share" id="share">Share:
+  <label><input type="radio" name="sm" value="window"> The Among Us window (recommended)</label>
+  <label><input type="radio" name="sm" value="screen"> Entire screen</label>
+  <label title="720p at 30 fps, at most 2.5 Mbps: for a slow upload (Check my connection in The Button tells you)"><input type="checkbox" id="low"> Lower quality (slow upload)</label>
+  <button type="button" id="again" title="Shared the wrong thing? Choose again (the caster's picture restarts)">Pick again</button>
+</div></header>
+<iframe id="v" allow="camera;microphone;display-capture;autoplay;fullscreen;clipboard-write"></iframe>
+<div id="voice">
+  <span class="st" id="vstate">Lobby voice: starting…</span>
+  <span class="src">Discord <span class="meter"><i id="mv"></i></span><input type="range" id="lv" min="0" max="150" title="Lobby voice level"></span>
+  <span class="src">Among Us <span class="meter"><i id="mg"></i></span><input type="range" id="lg" min="0" max="150" title="Game sound level"></span>
+  <label class="src"><input type="checkbox" id="mic"> Include my microphone</label>
+  <label class="src"><input type="checkbox" id="von"> Send lobby voice</label>
+</div>
+<footer><span id="link">Connecting to Among Us…</span><span id="data"></span><span id="cam"></span><span id="up" class="bad"></span></footer>
+<!-- VDO.Ninja's SDK for the lobby voice and the player camera, at a fixed version (the one this page was used
+     with), so a new release can't change the page under a host in the middle of an event. -->
+<script src="https://unpkg.com/@vdoninja/sdk@1.6.2/vdoninja-sdk.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const params=new URLSearchParams(location.search),token=params.get('token')||'';
+// This tab's id, from the link The Button opened. When The Button opens a newer tab (Open again) or sending is
+// turned off, it answers this one with 409: the tab stops sending, so two tabs never share the lobby sound.
+const page=params.get('page')||'';
+const PROTOCOL=1;   // the broadcast feed's version (FeedProtocol.Version, docs/broadcast-protocol.md)
+const q=p=>p+(p.includes('?')?'&':'?')+'token='+encodeURIComponent(token)+(page?'&page='+encodeURIComponent(page):'');
+const post=(path,body)=>fetch(q(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  .then(r=>{if(r.status===409)retire();}).catch(()=>{});
+const v=$('v');
+let pushUrl=null,since=null,sent=0,lastOk=0,lobby=null,twitch=null;
+// What VDO.Ninja is told to share (the push link with The Button's share options), and the host's choice:
+// the Among Us window (recommended) or the entire screen, and lower quality for a slow upload.
+let shareUrl=null,share={mode:'window',low:false};
+// Reaching The Button: a 401 means it restarted with a new link (an old version), anything else that it's
+// closed or busy. Never silent: the footer says so after 5 s, and the caster is told (health: data 'lost').
+let feedFailSince=0,buttonGone=false,retired=false;
+async function getJson(path){
+  const r=await fetch(q(path),{cache:'no-store'});
+  if(r.status===409){retire();throw new Error('This tab was replaced');}
+  if(r.status===401||r.status===403){buttonGone=true;throw new Error('The Button restarted');}
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return r.json();
+}
+function feedOk(){feedFailSince=0;buttonGone=false;}
+function feedFailed(){if(!feedFailSince)feedFailSince=Date.now();}
+const feedLost=()=>buttonGone||(feedFailSince&&Date.now()-feedFailSince>5000);
+// ---- What to share ------------------------------------------------------------------------------
+// VDO.Ninja's page below does the sharing, so this page can't see what was picked: it opens the browser's
+// picker on the right tab (the Window tab for Among Us), and Pick again asks once more.
+const shareModes=document.querySelectorAll('input[name=sm]');
+function syncShare(){
+  shareModes.forEach(e=>{e.checked=e.value===share.mode;e.parentElement.classList.toggle('on',e.checked);});
+  $('low').checked=!!share.low;
+  howto();
+}
+function howto(){
+  const supported=VS?.state.supported,voice=VS?.on&&supported;
+  let pick;
+  if(share.mode==='screen')pick='pick <b>Entire screen</b> and '
+    +(voice?'leave <b>Share system audio</b> unticked: The Button sends the game sound and the lobby voice itself. Everything on that screen is sent, so <b>The Among Us window</b> is the private choice.'
+      :'tick <b>Share system audio</b> (so the caster gets the game sound).');
+  else pick='open the <b>Window</b> tab and pick <b>Among Us</b>. '
+    +(voice?'The Button sends the game sound and the lobby voice itself.'
+      :VS&&!supported?'A window share has no sound, and the lobby voice needs Windows 10 2004 or later: for the game sound choose <b>Entire screen</b> above and tick <b>Share system audio</b>.'
+      :'A window share has no sound: tick <b>Send lobby voice</b> below for the game sound (or choose <b>Entire screen</b> above and tick <b>Share system audio</b>).');
+  $('howto').innerHTML=`Sending your game to the caster. Below, press the share button, ${pick} Then leave this tab open while you play.`;
+}
+const setShare=body=>post('/app/share',body).then(info);
+shareModes.forEach(e=>e.onchange=()=>{share.mode=e.value;syncShare();setShare({mode:e.value});});
+$('low').onchange=e=>{share.low=e.target.checked;setShare({low:String(e.target.checked)});};
+$('again').onclick=()=>{if(retired||!shareUrl)return;load('about:blank');setTimeout(()=>{if(!retired)load(shareUrl);},300);};
+// Runs fn every ms, and right away; never again while the last one is still waiting for an answer (two pumps
+// at once would send the same messages twice), and not at all once this tab is retired.
+function every(fn,ms){let busy=false;const run=async()=>{if(busy||retired)return;busy=true;try{await fn();}catch(e){}finally{busy=false;}};run();setInterval(run,ms);}
+async function info(){
+  try{
+    const r=await getJson('/app/sendinfo');
+    if(retired)return;
+    feedOk();
+    twitch=r.twitch||null;
+    if(r.share){share=r.share;syncShare();}
+    // A new link, or the share choice changed: VDO.Ninja's page opens again and asks what to share.
+    const want=r.shareUrl||r.pushUrl;
+    if(want&&want!==shareUrl){shareUrl=want;load(want);}
+    if(r.pushUrl&&r.pushUrl!==pushUrl){pushUrl=r.pushUrl;publishVoice();}
+    const wantCam=!!(r.cam&&pushUrl);
+    if(camOn&&!wantCam)stopCam();
+    camOn=wantCam;
+    if(camOn)publishCam();
+    const ce=$('cam');ce.textContent=!camOn?'':camProblem||(camVdo?`Player camera: sending (${camFrames} pictures)`:'Player camera: starting…');ce.className=camProblem?'bad':camVdo?'ok':'';
+    $('link').textContent=pushUrl?'Video link ready.':'Waiting for Among Us with "Send my game to the caster" on.';
+  }catch(e){if(!retired)feedFailed();}
+}
+function send(items){ if(v.contentWindow&&!retired) v.contentWindow.postMessage({sendData:{tt:items},type:'pcs'},'*'); }
+// Part 22: every message from Among Us is kept until the caster says it arrived, and sent again (with its
+// own time, marked as sent again) while it hasn't, less often the longer the link is down. Old snapshots and
+// positions are no use late, so only a tiny stand-in for each is kept; the events all are.
+let queue=[],everAcked=false,resendAt=0,resendWait=1000;
+function trim(){
+  const now=Date.now();
+  for(const m of queue){
+    const {type,lobby,src,seq,t}=m.it;
+    if((type==='snap'||type==='track')&&now-m.first>15000)m.it={v:PROTOCOL,type:'skip',lobby,src,seq,t};
+  }
+  queue=queue.slice(-3000);
+}
+function resend(){
+  const now=Date.now();
+  if(!queue.length){resendWait=1000;return;}
+  if(now<resendAt)return;
+  trim();
+  const old=queue.filter(m=>now-m.sent>1500);
+  for(let i=0;i<old.length;i+=40)send(old.slice(i,i+40).map(m=>({...m.it,re:1})));
+  old.forEach(m=>m.sent=now);
+  resendAt=now+resendWait;resendWait=Math.min(30000,resendWait*2);
+}
+async function pump(){
+  try{
+    // The first ask only learns where the feed is up to (older messages aren't sent), so it asks for nothing older.
+    const d=await getJson('/app/sendfeed?since='+(since??Number.MAX_SAFE_INTEGER)+'&video='+video);
+    feedOk();
+    if(d.last<0)return;
+    if(since===null||d.last<since){since=d.last;return;}   // start from now (and again if Among Us restarted)
+    since=d.last;
+    if(d.items&&d.items.length&&v.contentWindow){
+      // VDO.Ninja's iframe API: sends to everyone viewing this stream (only the caster has the password).
+      const now=Date.now();
+      for(const it of d.items){ if(it.lobby) lobby=it.lobby; if(it.src&&it.seq) queue.push({it,first:now,sent:now}); }
+      send(d.items);
+      sent+=d.items.length;lastOk=now;
+    }
+  }catch(e){if(retired)return;feedFailed();}
+  resend();
+  const lost=feedLost();
+  $('gone').classList.toggle('on',!!lost);
+  // The banner: only after the caster has been connected, when something has waited over 5 seconds.
+  const down=everAcked&&queue.length>0&&Date.now()-queue[0].first>5000;
+  $('drop').classList.toggle('on',down);
+  const el=$('data');
+  el.textContent=lost?'Live data: not reaching The Button':!lastOk?'':down?`Live data: ${queue.length} waiting to send`:`Live data: ${sent} sent`+(everAcked?'':' · waiting for the caster to connect');
+  el.className=lost||down?'bad':lastOk&&Date.now()-lastOk<5000?'ok':'';
+}
+function ack(a){
+  // {run of the mod: last message the caster has}
+  if(typeof a!=='object')return;
+  const before=queue.length;
+  queue=queue.filter(m=>!(m.it.src in a)||m.it.seq>a[m.it.src]);
+  everAcked=true;
+  if(queue.length<before){resendWait=1000;resendAt=0;}
+}
+// Is the screen share sending pictures? Asked of VDO.Ninja every 2 s; told to the caster with the rest.
+let frames=-1,stillFor=0,video='unknown',slowFor=0;
+// VDO.Ninja's page starts over (a new link, the share changed, Pick again) and waits for the host to pick:
+// nothing is going out yet, so the picture is 'unknown' (never a stale 'ok' or 'lost') until it says otherwise.
+function load(src){video='unknown';frames=-1;stillFor=0;noPicture();v.src=src;}
+// The picture has stalled for 10 s (the Among Us window it shared closed, say): tell the host how to pick again.
+function noPicture(){$('nopic').classList.toggle('on',!retired&&video==='lost'&&stillFor>=5);}
+function gotStats(st){
+  const out=Object.values(st.outbound||{}).filter(Boolean);
+  if(!out.length){video='unknown';frames=-1;stillFor=0;noPicture();return;}
+  const f=Math.max(...out.map(o=>o._framesEncoded||0)),kbps=Math.max(...out.map(o=>o.video_bitrate_kbps||0));
+  // The browser lowers the picture when the upload can't keep up: said here after 6 s of it.
+  slowFor=out.some(o=>o.quality_limitation_reason==='bandwidth')?slowFor+1:0;
+  $('up').textContent=slowFor>=3?'Your upload can\'t keep up, so the picture is lowered: try Lower quality above, a wired connection, or closing other uploads.':'';
+  if(f>frames||kbps>0){stillFor=0;video='ok';}else if(++stillFor>=2)video='lost';
+  frames=f;
+  noPicture();
+}
+function health(){ if(lobby) send([{v:PROTOCOL,type:'health',lobby,t:Date.now(),video,data:feedLost()?'lost':'ok',queued:queue.length},{v:PROTOCOL,type:'host',lobby,t:Date.now(),twitch}]); }
+setInterval(()=>{if(retired)return;v.contentWindow?.postMessage({getStats:true},'*');health();},2000);
+// The caster switches this lobby's spectator view (lit map, vision, "!", eye): only "spec …" commands are taken.
+addEventListener('message',e=>{
+  if(retired||e.source!==v.contentWindow)return;
+  if(e.data&&e.data.stats){gotStats(e.data.stats);return;}
+  const got=e.data&&e.data.dataReceived;const cmd=got&&got.ttc;
+  if(got&&got.ttack){ack(got.ttack);return;}
+  // Roster names for this lobby's players, for the referee's nameplates.
+  if(got&&got.ttn&&typeof got.ttn==='object'){post('/app/names',{names:got.ttn});return;}
+  // Red Alert's tally for this lobby (on stream, in Preview, or neither), for The Button's Home. Only its state and view.
+  if(got&&got.ttt&&typeof got.ttt==='object'){const t=got.ttt;if(/^(pgm|pvw|none)$/.test(t.state)&&(t.view==null||/^[a-z0-9]{1,12}$/.test(t.view)))post('/app/tally',{state:t.state,view:t.view||''});return;}
+  if(typeof cmd!=='string'||!/^spec [a-z]+( [a-z0-9.]+)?$/.test(cmd))return;
+  post('/app/command',{command:cmd});
+});
+// ---- Streams next to the screen share --------------------------------------------------------------
+// The lobby voice and the player camera each go out as a stream of their own (VDO.Ninja's SDK), named after the
+// push link's with a letter added.
+async function letGo(sdk){ try{await sdk?.disconnect();}catch(e){} }
+// Where the push link sends to: the stream's name and password (null: no link yet).
+function pushTo(){
+  const u=pushUrl&&new URL(pushUrl).searchParams,id=u&&u.get('push'),password=u&&u.get('password');
+  return id&&password?{id,password}:null;
+}
+async function sendStream(stream,{id,password},letter,label){
+  if(!window.VDONinjaSDK) throw new Error('the VDO.Ninja SDK did not load');
+  const sdk=new VDONinjaSDK({password});
+  try{ await sdk.connect(); await sdk.publish(stream,{streamID:id+letter,label}); return sdk; }
+  catch(e){ letGo(sdk); throw e; }           // a half-made connection is let go, not left trying in the background
+}
+// The SDK reconnects by itself after a drop (and says it will): it's only let go, and a new one started, when it
+// won't or gave up, so two never send the same stream at once. say gets the problem to show ('': none).
+function watchSdk(sdk,current,label,say,gone){
+  if(!sdk.addEventListener)return;
+  const dropped=()=>say(label+' dropped: reconnecting…'),giveUp=()=>{letGo(sdk);gone();dropped();};
+  sdk.addEventListener('disconnected',e=>{const d=(e&&e.detail)||{};if(d.intentional||current()!==sdk)return;if(d.willReconnect)dropped();else giveUp();});
+  sdk.addEventListener('reconnected',()=>{if(current()===sdk)say('');});
+  sdk.addEventListener('reconnectFailed',()=>{if(current()===sdk)giveUp();});
+}
+// Replaced by a newer tab, or sending turned off in The Button: stop sharing the screen, the lobby voice and the
+// player camera, and say so.
+function retire(){
+  if(retired)return;
+  retired=true;
+  noPicture();
+  v.src='about:blank';
+  letGo(vdo);vdo=null;
+  stopCam();
+  pullWorker?.postMessage({on:false});
+  micStream?.getTracks().forEach(t=>t.stop());
+  ctx?.close().catch(()=>{});
+  $('retired').classList.add('on');
+  $('gone').classList.remove('on');
+  $('drop').classList.remove('on');
+  $('link').textContent='Not sending.';
+  $('data').textContent='';
+  $('vstate').textContent='Lobby voice: not sending';
+}
+
+// ---- Lobby voice (Part 11) -------------------------------------------------------------------
+// The Button captures Discord's sound (the lobby as you hear it, never your own voice) and Among Us's
+// sound separately; this page mixes them (plus your microphone if you want) and sends the mix to the
+// caster as its own stream next to your screen. Nothing is played back here or to the players.
+let an=null,anBuf=null,ctx=null,node=null,dest=null,micNode=null,micStream=null,vdo=null,publishing=false,voiceProblem='',VS=null,noticeSent=false,retryAt=0,retryWait=5000,pullWorker=null;
+const WORKLET=`class TTMix extends AudioWorkletProcessor{constructor(){super();this.q=[];this.off=0;this.buffered=0;this.started=false;
+  this.port.onmessage=e=>{e.data.port.onmessage=m=>this.add(m.data);};}
+  add(d){this.q.push(d);this.buffered+=d.length/2;while(this.buffered>48000*0.6&&this.q.length>1){const x=this.q.shift();this.buffered-=(x.length-this.off)/2;this.off=0;}}
+  process(_,outs){const L=outs[0][0],R=outs[0][1]||outs[0][0];
+    if(!this.started){if(this.buffered<48000*0.12){L.fill(0);R.fill(0);return true;}this.started=true;}
+    for(let i=0;i<L.length;i++){
+      if(!this.q.length){L[i]=R[i]=0;this.started=false;continue;}
+      const d=this.q[0];L[i]=d[this.off]/32768;R[i]=d[this.off+1]/32768;this.off+=2;this.buffered--;
+      if(this.off>=d.length){this.q.shift();this.off=0;}}
+    return true;}}
+registerProcessor('tt-mix',TTMix);`;
+// The sound and the camera's pictures are each fetched by a worker: this page's own timers run at most once a
+// second while the tab is in the background (behind Among Us), and The Button keeps only half a second of sound.
+// "step" is one turn of its loop: ask() asks The Button's url (sent to the worker, as its own has no address).
+const workerCode=step=>`let on=false,running=false,url='',port=null,after=0;
+onmessage=e=>{const d=e.data;if(d.url)url=d.url;if(d.port)port=d.port;if('on' in d){on=d.on;if(on&&!running)loop();}};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function ask(more=''){const r=await fetch(url+more,{cache:'no-store'});if(r.status===409){on=false;postMessage({retired:true});}return r;}
+async function loop(){running=true;while(on){${step}}running=false;}`;
+const codeUrl=code=>URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+// Handed straight to the worklet.
+const PULL_WORKER=workerCode(`
+  try{
+    const r=await ask();
+    if(r.ok){const b=await r.arrayBuffer();if(b.byteLength>=4&&port){const a=new Int16Array(b);port.postMessage(a,[a.buffer]);}}
+  }catch(err){}
+  await wait(40);`);
+async function audio(){
+  if(ctx)return;
+  ctx=new AudioContext({sampleRate:48000});
+  await ctx.audioWorklet.addModule(codeUrl(WORKLET));
+  node=new AudioWorkletNode(ctx,'tt-mix',{numberOfInputs:0,outputChannelCount:[2]});
+  dest=ctx.createMediaStreamDestination();
+  node.connect(dest);                       // only to the stream: never to the speakers
+  // What actually leaves this page (for Red Alert: sound sent but silent in OBS means OBS's side).
+  an=ctx.createAnalyser();an.fftSize=2048;anBuf=new Float32Array(an.fftSize);node.connect(an);
+  const ch=new MessageChannel();
+  node.port.postMessage({port:ch.port1},[ch.port1]);
+  pullWorker=new Worker(codeUrl(PULL_WORKER));
+  pullWorker.onmessage=()=>retire();
+  pullWorker.postMessage({url:location.origin+q('/app/voice/pcm'),port:ch.port2,on:VS.on},[ch.port2]);
+}
+async function mic(on){
+  if(on&&!micNode){
+    try{ micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}); micNode=ctx.createMediaStreamSource(micStream); micNode.connect(dest); }
+    catch(e){ voiceProblem='Microphone blocked: '+e.message; $('mic').checked=false; }
+  } else if(!on&&micNode){ micNode.disconnect(); micStream.getTracks().forEach(t=>t.stop()); micNode=null; micStream=null; }
+}
+async function publishVoice(){
+  const to=pushTo();
+  if(retired||!to||!VS?.on||publishing||Date.now()<retryAt)return;
+  publishing=true;
+  try{
+    await audio();
+    if(ctx.state!=='running') await ctx.resume().catch(()=>{});
+    await letGo(vdo);vdo=null;
+    const sdk=await sendStream(dest.stream,to,'v','Lobby voice');
+    if(retired){ letGo(sdk); return; }
+    vdo=sdk;voiceProblem='';retryWait=5000;
+    // Dropped later: VDO.Ninja tries again itself; if it gives up, a new one is started (5 s, 10 s … 1 min apart).
+    watchSdk(sdk,()=>vdo,'Lobby voice',problem=>voiceProblem=problem,()=>vdo=null);
+    if(!noticeSent){ noticeSent=true; post('/app/command',{command:'voicenotice'}); }
+  }catch(e){
+    voiceProblem='Lobby voice not sent: '+e.message+' (trying again)'; retryAt=Date.now()+retryWait; retryWait=Math.min(60000,retryWait*2);
+  }
+  finally{ publishing=false; }
+}
+const pct=db=>Math.max(0,Math.min(100,(db+60)/60*100));
+const STATE={capturing:'on','not running':'not open',unsupported:'needs Windows 10 2004 or later',off:'off'};
+let ticking=false;
+async function voiceTick(){
+  // One at a time (a slider or a tick box asks for one too): two at once could open the microphone twice.
+  if(ticking||retired)return;
+  ticking=true;
+  try{
+    const r=await getJson('/app/voice');
+    if(retired)return;
+    const first=!VS; VS=r;
+    const s=r.state;
+    if(first){ $('lv').value=Math.round(s.voiceLevel*100); $('lg').value=Math.round(s.gameLevel*100); $('mic').checked=r.mic; $('von').checked=r.on; }
+    pullWorker?.postMessage({on:r.on});
+    $('mv').style.width=pct(s.voice.level)+'%';
+    $('mg').style.width=pct(s.game.level)+'%';
+    const working=s.supported&&s.voice.state==='capturing',held=ctx&&ctx.state!=='running';
+    const st=$('vstate');
+    st.textContent=!r.on?'Lobby voice: off':held?'Click anywhere on this page to start the lobby sound (the browser holds it back until you do).':!s.supported?'Lobby voice needs Windows 10 2004 or later':voiceProblem||`Lobby voice: Discord ${STATE[s.voice.state]||s.voice.state} · Among Us ${STATE[s.game.state]||s.game.state}${vdo?' · sending':''}`;
+    st.className='st '+(voiceProblem||r.on&&(held||!working)?'bad':vdo?'ok':'');
+    // With The Button sending the game sound, the screen share must not carry it too.
+    howto();
+    if(ctx) await mic(r.on&&r.mic);
+    if(r.on&&!vdo) publishVoice();
+    // The caster's tab shows this lobby's voice status.
+    let outDb=-100;
+    if(an&&ctx.state==='running'){an.getFloatTimeDomainData(anBuf);const pk=anBuf.reduce((m,x)=>Math.max(m,Math.abs(x)),0);outDb=Math.max(-100,Math.round(20*Math.log10(pk)));}
+    if(lobby) send([{v:PROTOCOL,type:'voice',lobby,t:Date.now(),on:r.on,sending:!!vdo,problem:voiceProblem||(held&&r.on?'The host\'s send page is waiting for a click to start the sound':null),discord:s.voice.state,game:s.game.state,voiceDb:s.voice.level,gameDb:s.game.level,outDb,mic:!!micNode}]);
+  }catch(e){}
+  finally{ ticking=false; }
+}
+const save=body=>post('/app/voice',body).then(voiceTick);
+// A level slider being dragged: saved once it rests for a moment (or is let go), not for every step.
+let levelBody=null,levelTimer=0;
+function saveLevelNow(){ clearTimeout(levelTimer); if(levelBody)save(levelBody); levelBody=null; }
+for(const [id,name] of [['lv','voiceLevel'],['lg','gameLevel']]){
+  $(id).oninput=e=>{ levelBody={...levelBody,[name]:e.target.value/100}; clearTimeout(levelTimer); levelTimer=setTimeout(saveLevelNow,150); };
+  $(id).onchange=saveLevelNow;
+}
+$('mic').onchange=e=>save({mic:String(e.target.checked)});
+$('von').onchange=e=>{ if(!e.target.checked){ letGo(vdo);vdo=null; } save({on:String(e.target.checked)}); };
+// ---- The player camera ----------------------------------------------------------------------------
+// Red Alert can turn on a second picture from your game that follows one player up close (you don't
+// pick who, the caster does). Its worker gets each picture from The Button and it goes to the caster as
+// its own stream. Nothing shows here.
+let camOn=false,camVdo=null,camPublishing=false,camWorker=null,camWriter=null,camCanvas=null,camTracks=[],camRetryAt=0,camProblem='',camFrames=0;
+const CAM_WORKER=workerCode(`
+  const asked=Date.now();
+  try{
+    const r=await ask('&after='+after);
+    if(r.status===200){
+      const b=await r.arrayBuffer();
+      after=Number(new DataView(b).getBigInt64(0,true));
+      const bmp=await createImageBitmap(new Blob([b.slice(8)],{type:'image/jpeg'}));
+      postMessage(bmp,[bmp]);   // handed over, not copied
+    }else if(r.status!==204)await wait(1000);
+    // No picture: the mod waits up to a quarter of a second for one, so an answer straight away means
+    // there's nothing to wait on (Among Us closed): don't ask again at once.
+    else if(Date.now()-asked<100)await wait(250);
+  }catch(err){await wait(1000);}`);
+const camSized=()=>Object.assign(document.createElement('canvas'),{width:960,height:540});
+function camStream(){
+  endCamStream();
+  if(window.MediaStreamTrackGenerator&&window.VideoFrame){
+    const gen=new MediaStreamTrackGenerator({kind:'video'});camWriter=gen.writable.getWriter();camTracks=[gen];
+    return new MediaStream(camTracks);
+  }
+  camCanvas=camSized();
+  const s=camCanvas.captureStream(30);camTracks=s.getTracks();
+  return s;
+}
+// The camera's own picture track, ended when the camera stops or a new one is made.
+function endCamStream(){
+  camWriter?.close().catch(()=>{});
+  camTracks.forEach(t=>t.stop());
+  camTracks=[];camWriter=null;camCanvas=null;
+}
+// A picture into the camera's stream: a frame for the track generator, or drawn on the canvas.
+function camDraw(picture){
+  try{
+    if(camWriter)camWriter.write(new VideoFrame(picture,{timestamp:Math.round(performance.now()*1000)})).catch(()=>{});
+    else if(camCanvas)camCanvas.getContext('2d').drawImage(picture,0,0,camCanvas.width,camCanvas.height);
+  }catch(x){}
+}
+function gotCam(e){
+  const bmp=e.data;
+  if(bmp.retired){retire();return;}
+  camFrames++;lastCamAt=Date.now();
+  camDraw(bmp);
+  bmp.close();
+}
+// No new picture for a moment (a meeting, the game over: the game stops drawing the camera): a clean
+// card goes out instead of the last picture sitting frozen on stream.
+let lastCamAt=0,pausedCard=null;
+function pausedPicture(){
+  if(pausedCard)return pausedCard;
+  const c=camSized(),g=c.getContext('2d');
+  g.fillStyle='#0b0e13';g.fillRect(0,0,960,540);g.textAlign='center';
+  g.fillStyle='#5eead4';g.font='600 40px Segoe UI, system-ui, sans-serif';g.fillText('Player camera paused',480,262);
+  g.fillStyle='#9aa6b2';g.font='24px Segoe UI, system-ui, sans-serif';g.fillText('Back when play resumes',480,306);
+  return pausedCard=c;
+}
+setInterval(()=>{if(camVdo&&Date.now()-lastCamAt>=1500)camDraw(pausedPicture());},500);
+async function publishCam(){
+  const to=pushTo();
+  if(retired||!to||!camOn||camVdo||camPublishing||Date.now()<camRetryAt)return;
+  camPublishing=true;
+  try{
+    if(!camWorker){ camWorker=new Worker(codeUrl(CAM_WORKER)); camWorker.onmessage=gotCam; camWorker.postMessage({url:location.origin+q('/app/cam')}); }
+    const sdk=await sendStream(camStream(),to,'c','Player camera');
+    if(retired||!camOn){ letGo(sdk); endCamStream(); return; }
+    camVdo=sdk;camProblem='';
+    camWorker.postMessage({on:true});
+    watchSdk(sdk,()=>camVdo,'Player camera',problem=>camProblem=problem,()=>camVdo=null);
+  }catch(e){
+    endCamStream();
+    camProblem='Player camera not sent: '+e.message+' (trying again)'; camRetryAt=Date.now()+15000;
+  }
+  finally{ camPublishing=false; }
+}
+function stopCam(){
+  camWorker?.postMessage({on:false});
+  letGo(camVdo);camVdo=null;
+  endCamStream();camProblem='';
+}
+// Browsers start audio only after a click on the page.
+addEventListener('pointerdown',()=>{ if(ctx&&!retired&&ctx.state!=='running') ctx.resume().catch(()=>{}); },{capture:true});
+every(info,5000);every(pump,500);every(voiceTick,1000);
+</script></body></html>

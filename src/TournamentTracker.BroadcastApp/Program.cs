@@ -27,7 +27,6 @@ internal static class Program
         // A problem in the window's own code is written to red-alert.log and Red Alert carries on,
         // rather than stopping the show on an error box (set before any window is made).
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        string? exe = Environment.ProcessPath;       // before an update renames the running copy
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string appData = Path.Combine(local, "RedAlert");
         string settings = Path.Combine(appData, "settings.json");
@@ -39,11 +38,11 @@ internal static class Program
         {
             SettingsFile = settings,
             Open = AppStart.Open,
-            Version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "",
-            ExePath = exe,
-            Restart = () => AppStart.Restart(exe),
+            Version = AppStart.Version,
+            ExePath = AppStart.Exe,
+            Restart = AppStart.Restart,
         };
-        AppUpdater.CleanUp(exe);
+        AppUpdater.CleanUp(AppStart.Exe);
         using var server = new BroadcastServer(env, new HttpClient { Timeout = TimeSpan.FromMinutes(10) });
         // What went wrong, for afterwards: in red-alert.log next to the settings.
         Application.ThreadException += (_, e) => server.Log.Error("Unhandled error in the window: " + e.Exception);
@@ -63,7 +62,7 @@ internal static class Program
         Register(server.MuteHotkey);
         server.MuteHotkeyChanged += key =>
         {
-            if (form.IsHandleCreated) form.BeginInvoke(new Action(() => Register(key)));
+            if (form.IsHandleCreated) form.BeginInvoke(() => Register(key));
         };
         Application.Run(form);
     }
