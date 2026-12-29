@@ -119,7 +119,7 @@ public class RestReliabilityTests
 }
 
 /// <summary>A voice API that waits (as for a rate limit) before it asks what to send.</summary>
-public sealed class LateVoiceApi : ILateVoiceApi
+public sealed class LateVoiceApi : IVoiceApi
 {
     public ConcurrentQueue<(string User, VoiceState State)> Sent { get; } = new();
     public Func<string, VoiceState, DiscordResult>? Respond { get; set; }
@@ -127,9 +127,6 @@ public sealed class LateVoiceApi : ILateVoiceApi
     private int _started;
     /// <summary>Requests begun, counting those still held at the gate.</summary>
     public int Started => Volatile.Read(ref _started);
-
-    public Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, VoiceState state, CancellationToken ct) =>
-        SetVoiceStateAsync(botToken, userId, () => state, ct);
 
     public async Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, Func<VoiceState> state, CancellationToken ct)
     {

@@ -4,19 +4,14 @@ namespace TournamentTracker.Voice;
 
 public interface IVoiceApi
 {
-    Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, VoiceState state, CancellationToken ct);
-}
-
-/// <summary>
-/// A voice API that takes the state at the moment it sends, after any rate-limit wait, so a
-/// change that waited seconds for Discord never goes out stale.
-/// </summary>
-public interface ILateVoiceApi : IVoiceApi
-{
+    /// <summary>
+    /// Takes the state at the moment it sends, after any rate-limit wait, so a change that waited
+    /// seconds for Discord never goes out stale.
+    /// </summary>
     Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, Func<VoiceState> state, CancellationToken ct);
 }
 
-public sealed class DiscordVoiceApi : ILateVoiceApi
+public sealed class DiscordVoiceApi : IVoiceApi
 {
     private readonly DiscordRest _rest;
     private readonly string _guildId;
@@ -26,9 +21,6 @@ public sealed class DiscordVoiceApi : ILateVoiceApi
         _rest = rest;
         _guildId = guildId;
     }
-
-    public Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, VoiceState state, CancellationToken ct) =>
-        _rest.SetVoiceStateAsync(botToken, _guildId, userId, state.Mute, state.Deaf, ct);
 
     public Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, Func<VoiceState> state, CancellationToken ct) =>
         _rest.SetVoiceStateAsync(botToken, _guildId, userId, () => { var s = state(); return (s.Mute, s.Deaf); }, "Among Us automute", ct);
@@ -80,7 +72,7 @@ public sealed class MuteDispatcher : IDisposable
         _log = log;
         _clock = clock ?? (() => DateTime.UtcNow);
         foreach (var token in botTokens)
-            for (int lane = 0; lane < Math.Max(1, lanesPerBot); lane++)
+            for (int lane = 0; lane < lanesPerBot; lane++)
                 _workers.Add(Task.Run(() => WorkerAsync(token, _cts.Token)));
     }
 
@@ -112,8 +104,8 @@ public sealed class MuteDispatcher : IDisposable
             // Someone the gateway saw leave voice keeps waiting: Discord would only turn the
             // change down again. They get the newest state as soon as they are back (InVoice).
             if (changed && !GoneFromVoice(userId)) Unblock(userId);
-            if (IsApplied(userId, state) || _blocked.ContainsKey(userId)) return;
-            if (!_queue.Contains(userId)) _queue.Add(userId);
+            if (AppliedNow(userId) == state || _blocked.ContainsKey(userId)) return;
+            Enqueue(userId);
         }
         _signal.Release();
     }
@@ -130,11 +122,11 @@ public sealed class MuteDispatcher : IDisposable
         lock (_lock)
         {
             foreach (var id in _blocked.Keys.ToList()) Unblock(id);
-            foreach (var kv in _desired)
+            foreach (var (id, state) in _desired)
             {
-                if (kv.Value == VoiceState.Open && _applied.TryGetValue(kv.Key, out var a) && a == VoiceState.Open) continue;
-                _applied.Remove(kv.Key);
-                if (!_queue.Contains(kv.Key)) _queue.Add(kv.Key);
+                if (state == VoiceState.Open && AppliedNow(id) == VoiceState.Open) continue;
+                _applied.Remove(id);
+                Enqueue(id);
             }
             n = _queue.Count;
         }
@@ -157,25 +149,23 @@ public sealed class MuteDispatcher : IDisposable
         int n = 0;
         lock (_lock)
         {
-            foreach (var kv in _blocked.Where(b => b.Value.NotInVoice).ToList())
+            foreach (var (id, waiting) in _blocked.Where(b => b.Value.NotInVoice).ToList())
             {
-                if (!here.Contains(kv.Key))
+                if (!here.Contains(id))
                 {
-                    kv.Value.SeenOut = true;
+                    waiting.SeenOut = true;
                     continue;
                 }
                 // Only a real return (seen out, now in). If the gateway shows them in voice all
                 // along, it disagrees with Discord's answer: timed retries carry on, slowly.
-                if (!kv.Value.SeenOut)
+                if (!waiting.SeenOut)
                 {
                     var soonest = _clock() + MaxRetry;
-                    if (kv.Value.At > soonest) kv.Value.At = soonest;
+                    if (waiting.At > soonest) waiting.At = soonest;
                     continue;
                 }
-                Unblock(kv.Key);
-                if (_inFlight.Contains(kv.Key) || _queue.Contains(kv.Key)) continue;
-                _queue.Add(kv.Key);
-                n++;
+                Unblock(id);
+                if (!_inFlight.Contains(id) && Enqueue(id)) n++;
             }
         }
         if (n > 0) _signal.Release(n);
@@ -183,7 +173,7 @@ public sealed class MuteDispatcher : IDisposable
 
     public VoiceState? Applied(string userId)
     {
-        lock (_lock) return _applied.TryGetValue(userId, out var s) ? s : (VoiceState?)null;
+        lock (_lock) return AppliedNow(userId);
     }
 
     public IReadOnlyList<string> KnownUsers
@@ -208,16 +198,25 @@ public sealed class MuteDispatcher : IDisposable
         return true;
     }
 
-    private bool IsApplied(string userId, VoiceState state) => _applied.TryGetValue(userId, out var a) && a == state;
+    // ---- Used under the lock ----
+
+    private VoiceState? AppliedNow(string userId) => _applied.TryGetValue(userId, out var s) ? s : null;
+
+    /// <summary>False when it was queued already.</summary>
+    private bool Enqueue(string userId)
+    {
+        if (_queue.Contains(userId)) return false;
+        _queue.Add(userId);
+        return true;
+    }
 
     /// <summary>Discord said this member isn't in voice, and the gateway has since seen them out of it.</summary>
     private bool GoneFromVoice(string userId) =>
-        _blocked.TryGetValue(userId, out var r) && r.NotInVoice && r.SeenOut;
+        _blocked.TryGetValue(userId, out var r) && r is { NotInVoice: true, SeenOut: true };
 
     private void Unblock(string userId)
     {
-        if (_blocked.TryGetValue(userId, out var r) && r.NotInVoice) _notInVoice--;
-        _blocked.Remove(userId);
+        if (_blocked.Remove(userId, out var r) && r.NotInVoice) _notInVoice--;
     }
 
     private void Block(string userId, Retry retry)
@@ -230,9 +229,11 @@ public sealed class MuteDispatcher : IDisposable
     /// <summary>The change mutes or deafens someone who isn't yet.</summary>
     private bool TakesAway(string userId, VoiceState state)
     {
-        _applied.TryGetValue(userId, out var a);
+        var a = AppliedNow(userId) ?? VoiceState.Open;
         return (state.Mute && !a.Mute) || (state.Deaf && !a.Deaf);
     }
+
+    // ---- The workers ----
 
     private bool TryTake(out string userId, out VoiceState state)
     {
@@ -241,10 +242,8 @@ public sealed class MuteDispatcher : IDisposable
             var now = _clock();
             // Not someone already on the wire: their old retry time has passed, but a copy queued
             // now would be sent again the moment that try fails, whatever its new wait.
-            foreach (var blocked in _blocked.Where(b => b.Value.At <= now && !_inFlight.Contains(b.Key)).Select(b => b.Key).ToList())
-            {
-                if (!_queue.Contains(blocked)) _queue.Add(blocked);
-            }
+            foreach (var (id, retry) in _blocked)
+                if (retry.At <= now && !_inFlight.Contains(id)) Enqueue(id);
 
             // Taking voice away goes first: at a meeting the dead are muted before the living are
             // let go, and when it ends the living are muted before the dead get their voice back.
@@ -256,7 +255,7 @@ public sealed class MuteDispatcher : IDisposable
                     string id = _queue[i];
                     if (_inFlight.Contains(id)) continue;
                     var desired = _desired[id];
-                    if (IsApplied(id, desired)) { _queue.RemoveAt(i--); continue; }
+                    if (AppliedNow(id) == desired) { _queue.RemoveAt(i--); continue; }
                     if (pass == 0 && !TakesAway(id, desired)) continue;
                     _queue.RemoveAt(i);
                     _inFlight.Add(id);
@@ -271,9 +270,9 @@ public sealed class MuteDispatcher : IDisposable
     }
 
     /// <summary>What this member should be now (read just before a request goes out).</summary>
-    private VoiceState Current(string userId, VoiceState fallback)
+    private VoiceState Current(string userId)
     {
-        lock (_lock) return _desired.TryGetValue(userId, out var s) ? s : fallback;
+        lock (_lock) return _desired[userId];
     }
 
     private void Complete(string userId, VoiceState sent, DiscordResult result)
@@ -298,7 +297,7 @@ public sealed class MuteDispatcher : IDisposable
                 // wait below applies all the same. A state that changed meanwhile is queued again
                 // further down.
                 _queue.Remove(userId);
-                int failures = _blocked.TryGetValue(userId, out var b) ? b.Failures + 1 : 1;
+                int failures = (_blocked.GetValueOrDefault(userId)?.Failures ?? 0) + 1;
                 var baseDelay = result.IsNotInVoice ? NotInVoiceRetry : TimeSpan.FromSeconds(30);
                 var delay = TimeSpan.FromTicks(Math.Min(MaxRetry.Ticks, baseDelay.Ticks * (1L << Math.Min(failures - 1, 10))));
                 var at = _clock() + (result.IsNotInVoice && failures > NotInVoiceTries ? NotInVoiceParked : delay);
@@ -307,13 +306,8 @@ public sealed class MuteDispatcher : IDisposable
                     _log.Warn($"Could not set voice state for Discord user {userId}: {result}");
             }
 
-            var desired = _desired[userId];
-            requeue = desired != sent && !_queue.Contains(userId);
-            if (requeue)
-            {
-                Unblock(userId);
-                _queue.Add(userId);
-            }
+            requeue = _desired[userId] != sent && Enqueue(userId);
+            if (requeue) Unblock(userId);
         }
         if (requeue) _signal.Release();
     }
@@ -333,30 +327,17 @@ public sealed class MuteDispatcher : IDisposable
                     {
                         // The state is read again right before each try: if Discord's rate limit
                         // held the request back, the game may want something else by then.
-                        if (_api is ILateVoiceApi late)
-                            result = await late.SetVoiceStateAsync(token, userId, () => sent = Current(userId, state), ct).ConfigureAwait(false);
-                        else
-                            result = await _api.SetVoiceStateAsync(token, userId, state, ct).ConfigureAwait(false);
+                        result = await _api.SetVoiceStateAsync(token, userId, () => sent = Current(userId), ct).ConfigureAwait(false);
                     }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
                     {
-                        return;
-                    }
-                    catch (Exception e)
-                    {
-                        result = new DiscordResult { Ok = false, Body = e.Message };
+                        result = new DiscordResult { Body = e.Message };
                     }
                     Complete(userId, sent, result);
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception e)
-            {
-                _log.Error("Automute worker error: " + e);
-            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception e) { _log.Error("Automute worker error: " + e); }
         }
     }
 

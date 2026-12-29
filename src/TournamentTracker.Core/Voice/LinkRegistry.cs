@@ -18,17 +18,14 @@ public sealed class LinkRegistry
     private readonly Dictionary<string, PlayerLink> _byKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _path;
 
-    public LinkRegistry(string? path = null)
-    {
-        _path = path;
-    }
+    public LinkRegistry(string? path = null) => _path = path;
 
     public IReadOnlyCollection<PlayerLink> All => _byKey.Values;
 
     /// <summary>Goes up on every change, so views built from the links know to rebuild.</summary>
     public int Version { get; private set; }
 
-    public PlayerLink? Find(string playerKey) => _byKey.TryGetValue(playerKey, out var link) ? link : null;
+    public PlayerLink? Find(string playerKey) => _byKey.GetValueOrDefault(playerKey);
 
     public PlayerLink? FindByDiscordId(string discordUserId) =>
         _byKey.Values.FirstOrDefault(l => l.DiscordUserId == discordUserId);
@@ -67,7 +64,7 @@ public sealed class LinkRegistry
         {
             if (l == null || l.PlayerKey.Trim().Length == 0 || l.DiscordUserId.Length == 0) continue;
             string key = l.PlayerKey.Trim().ToLowerInvariant();
-            if (_byKey.ContainsKey(key) || _byKey.Values.Any(x => x.DiscordUserId == l.DiscordUserId)) continue;
+            if (_byKey.ContainsKey(key) || FindByDiscordId(l.DiscordUserId) != null) continue;
             _byKey[key] = new PlayerLink { PlayerKey = key, PlayerName = l.PlayerName, DiscordUserId = l.DiscordUserId, DiscordName = l.DiscordName };
             added++;
         }
@@ -78,11 +75,9 @@ public sealed class LinkRegistry
     /// <summary>Keeps the stored in-game name fresh so links.json stays readable.</summary>
     public void Touch(string playerKey, string playerName)
     {
-        if (_byKey.TryGetValue(playerKey, out var link) && link.PlayerName != playerName)
-        {
-            link.PlayerName = playerName;
-            Save();
-        }
+        if (Find(playerKey) is not { } link || link.PlayerName == playerName) return;
+        link.PlayerName = playerName;
+        Save();
     }
 
     public static LinkRegistry Load(string path, ILog log)
@@ -92,7 +87,7 @@ public sealed class LinkRegistry
         {
             // A broken file is kept as links.json.corrupt-… before the first new link writes over it.
             var links = SafeFile.ReadOrRecover(path, text => JsonSerializer.Deserialize<List<PlayerLink>>(text, JsonAs.Indented),
-                m => log.Error(m + " Starting with no links.")) ?? new List<PlayerLink>();
+                m => log.Error(m + " Starting with no links.")) ?? new();
             foreach (var l in links.Where(l => l != null && l.PlayerKey.Length > 0 && l.DiscordUserId.Length > 0))
             {
                 l.PlayerKey = l.PlayerKey.Trim().ToLowerInvariant();

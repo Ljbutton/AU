@@ -51,17 +51,17 @@ public sealed class AutoMuteController
     public void StartRefereeMode(IEnumerable<string> refereeUserIds)
     {
         _referees.Clear();
-        foreach (var id in refereeUserIds.Concat(_settings.RefereeUserIds)) _referees.Add(id);
+        _referees.UnionWith(refereeUserIds.Concat(_settings.RefereeUserIds));
         RefereeMode = true;
     }
 
     public void StopRefereeMode() => RefereeMode = false;
 
     private VoiceState RefereeState(string userId) =>
-        _referees.Contains(userId) ? VoiceState.Open : new VoiceState(true, false);
+        new(!_referees.Contains(userId), false);
 
     /// <summary>What automute last set for this Discord user (null: never touched).</summary>
-    public VoiceState? StateFor(string userId) => _sent.TryGetValue(userId, out var s) ? s : (VoiceState?)null;
+    public VoiceState? StateFor(string userId) => _sent.TryGetValue(userId, out var s) ? s : null;
 
     public bool MuteSpectators
     {
@@ -92,17 +92,11 @@ public sealed class AutoMuteController
 
         if (spectators != null)
         {
-            bool inGame = Phase == VoicePhase.Tasks || Phase == VoicePhase.Meeting;
-            var state = _settings.MuteSpectators && inGame ? new VoiceState(true, false) : VoiceState.Open;
+            var state = new VoiceState(_settings.MuteSpectators && Phase is VoicePhase.Tasks or VoicePhase.Meeting, false);
             foreach (var userId in spectators)
             {
-                if (RefereeMode)
-                {
-                    if (present.Add(userId)) Send(userId, RefereeState(userId), lazy: true);
-                    continue;
-                }
-                if (_settings.SpectatorExemptUserIds.Contains(userId) || !present.Add(userId)) continue;
-                Send(userId, state, lazy: true);
+                if (!RefereeMode && _settings.SpectatorExemptUserIds.Contains(userId) || !present.Add(userId)) continue;
+                Send(userId, RefereeMode ? RefereeState(userId) : state, lazy: true);
             }
         }
 
@@ -134,19 +128,12 @@ public sealed class AutoMuteController
         }
     }
 
-    public double DelayFor(VoicePhase from, VoicePhase to)
+    public double DelayFor(VoicePhase from, VoicePhase to) => to switch
     {
-        bool playing = from == VoicePhase.Tasks || from == VoicePhase.Meeting;
-        switch (to)
-        {
-            case VoicePhase.Tasks:
-                return 0;   // muting for tasks never waits
-            case VoicePhase.Meeting:
-                return from == VoicePhase.Tasks ? _settings.DelayMeetingStart : 0;
-            default:
-                return playing ? _settings.DelayGameEnd : 0;
-        }
-    }
+        VoicePhase.Tasks => 0,   // muting for tasks never waits
+        VoicePhase.Meeting => from == VoicePhase.Tasks ? _settings.DelayMeetingStart : 0,
+        _ => from is VoicePhase.Tasks or VoicePhase.Meeting ? _settings.DelayGameEnd : 0,
+    };
 
     /// <summary>Unmutes and undeafens everyone the mod has touched, at once.</summary>
     public void ReleaseAll()
@@ -160,13 +147,10 @@ public sealed class AutoMuteController
     /// <param name="lazy">Skip an unmute for someone the mod has never touched (spectators).</param>
     private void Send(string userId, VoiceState state, bool lazy = false)
     {
-        if (_sent.TryGetValue(userId, out var last) && last == state) return;
-        if (lazy && !_sent.ContainsKey(userId) && state == VoiceState.Open && !_dispatcher.KnownUsers.Contains(userId))
-        {
-            _sent[userId] = state;
-            return;
-        }
+        bool known = _sent.TryGetValue(userId, out var last);
+        if (known && last == state) return;
         _sent[userId] = state;
+        if (lazy && !known && state == VoiceState.Open && !_dispatcher.KnownUsers.Contains(userId)) return;
         _dispatcher.SetDesired(userId, state);
     }
 }
