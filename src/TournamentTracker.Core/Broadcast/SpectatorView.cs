@@ -104,7 +104,7 @@ public sealed partial class TournamentSession
         string what = Arg(args), value = Arg(args, 1);
         var s = Spectator;
         bool On(bool current) => value == "on" || value != "off" && !current;
-        void Say(string text) { if (_answeringApp) Log(text); else Reply(text, false); }
+        void Say(string text) { if (_answeringApp) Log(text); else Reply(text); }
         switch (what)
         {
             case "lit": s.Lit = On(s.Lit); break;

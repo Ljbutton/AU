@@ -177,13 +177,19 @@ public sealed partial class ObsDirector
         {
             if (_shot is { } last && DateTime.UtcNow - last.At < ShotCache) return last.Jpg;
             string scene = Scene ?? await obs.ProgramSceneAsync().ConfigureAwait(false);
-            var r = await obs.RequestAsync("GetSourceScreenshot", new { sourceName = scene, imageFormat = "jpg", imageWidth = Math.Clamp(width, 8, 1920), imageCompressionQuality = 60 }).ConfigureAwait(false);
-            string data = r.Str("imageData") ?? "";
-            var jpg = Convert.FromBase64String(data[(data.IndexOf(',') + 1)..]);     // after "data:image/jpg;base64,"
+            var jpg = await ShotAsync(obs, scene, Math.Clamp(width, 8, 1920), 60).ConfigureAwait(false);
             _shot = (jpg, DateTime.UtcNow);
             return jpg;
         }
         catch (Exception) { return _shot?.Jpg; }
         finally { _shotOne.Release(); }
+    }
+
+    /// <summary>A scene's or source's picture as a JPEG this wide.</summary>
+    private static async Task<byte[]> ShotAsync(ObsClient obs, string source, int width, int quality, TimeSpan? timeout = null)
+    {
+        var r = await obs.RequestAsync("GetSourceScreenshot", new { sourceName = source, imageFormat = "jpg", imageWidth = width, imageCompressionQuality = quality }, timeout).ConfigureAwait(false);
+        string data = r.Str("imageData") ?? "";
+        return Convert.FromBase64String(data[(data.IndexOf(',') + 1)..]);     // after "data:image/jpg;base64,"
     }
 }

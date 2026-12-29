@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -19,8 +18,6 @@ namespace TournamentTracker.App.Broadcast;
 /// </summary>
 public sealed class RedAlertSupport
 {
-    public const long MaxBytes = SupportBundle.MaxFileBytes;
-    public const string Removed = SupportBundle.Removed;
     /// <summary>A shorter secret isn't searched for everywhere (it would take out ordinary words and numbers), only taken out of its own setting.</summary>
     public const int MinSecretLength = 6;
     public const string LogName = "red-alert.log";
@@ -113,7 +110,7 @@ public sealed class RedAlertSupport
     public string Mask(string text)
     {
         // Longest first, so a secret that contains another goes whole.
-        foreach (var s in _secrets.OrderByDescending(s => s.Length)) text = text.Replace(s, Removed, StringComparison.Ordinal);
+        foreach (var s in _secrets.OrderByDescending(s => s.Length)) text = text.Replace(s, SupportBundle.Removed, StringComparison.Ordinal);
         return text;
     }
 
@@ -130,7 +127,7 @@ public sealed class RedAlertSupport
             "",
             "Not in it, on purpose: the administration code, bot tokens, webhooks, the Stream Deck key, the",
             "OBS password, stream keys, Twitch sign-in tokens and VDO.Ninja passwords. They're taken out of",
-            "every file and show as " + Removed + ". The desk's cards and who the impostors are aren't in it",
+            "every file and show as " + SupportBundle.Removed + ". The desk's cards and who the impostors are aren't in it",
             "either; player and lobby names are.",
             "",
             "What's in it:",
@@ -146,28 +143,10 @@ public sealed class RedAlertSupport
     /// <summary>Writes the zip, README.txt first: every file with the known secrets taken out, then through the shared redactor.</summary>
     public void Save(string zipPath, string version, DateTime now)
     {
+        var files = _entries.Select(e => (e.Name, Encoding.UTF8.GetBytes(SupportBundle.RedactFile(e.Name, Mask(e.Text)))))
+            .Prepend(("README.txt", Encoding.UTF8.GetBytes(SupportBundle.Redact(Mask(Readme(version, now))))));
         // Whole or not at all (a side file first): never half a zip on the Desktop.
-        SafeFile.Write(zipPath, file =>
-        {
-            using var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true);
-            void Put(string name, string text)
-            {
-                var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
-                using var w = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-                w.Write(text);
-            }
-            Put("README.txt", SupportBundle.Redact(Mask(Readme(version, now))));
-            foreach (var e in _entries) Put(e.Name, SupportBundle.RedactFile(e.Name, Mask(e.Text)));
-        });
-    }
-
-    /// <summary>RedAlert-support-2026-10-12-1530.zip in <paramref name="folder"/>, or -2, -3… when that's taken.</summary>
-    public static string FreePath(string folder, DateTime now)
-    {
-        string stem = $"RedAlert-support-{now:yyyy-MM-dd-HHmm}";
-        string path = Path.Combine(folder, stem + ".zip");
-        for (int i = 2; File.Exists(path); i++) path = Path.Combine(folder, $"{stem}-{i}.zip");
-        return path;
+        SafeFile.WriteAllBytes(zipPath, SupportBundle.Zip(files, now));
     }
 
     public static string? Newest(string folder, string pattern)
@@ -185,7 +164,7 @@ public sealed class RedAlertSupport
     /// A file's text, read while another program may still be writing it (OBS keeps its log open); past
     /// <paramref name="max"/> bytes only the end, with a note at the top saying so.
     /// </summary>
-    public static string ReadTail(string path, long max = MaxBytes)
+    public static string ReadTail(string path, long max = SupportBundle.MaxFileBytes)
     {
         var bytes = SupportBundle.ReadTail(path, max, out long size);
         if (size <= max)
@@ -222,7 +201,7 @@ public sealed class RedAlertSupport
                     if (names.Any(n => n.Same(kv.Key)))
                     {
                         bool empty = kv.Value is JsonValue v && v.TryGetValue<string>(out var s) && s.Length == 0;
-                        if (kv.Value != null && !empty) o[kv.Key] = Removed;
+                        if (kv.Value != null && !empty) o[kv.Key] = SupportBundle.Removed;
                     }
                     else if (kv.Value != null) Walk(kv.Value);
                 }

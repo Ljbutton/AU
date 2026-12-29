@@ -53,7 +53,7 @@ public sealed partial class BroadcastServer
             bundle.Add("stream-deck.txt", DeckText(), "The Stream Deck: the port Red Alert is on, whether a key is set (the key itself is removed), and the lobby numbers.");
             var now = DateTime.Now;
             Directory.CreateDirectory(folder);
-            string path = RedAlertSupport.FreePath(folder, now);
+            string path = SupportBundle.FreePath(folder, "RedAlert", now);
             await Task.Run(() => bundle.Save(path, _env.Version, now)).ConfigureAwait(false);
             string name = Path.GetFileName(path);
             Log.Info("Saved a support bundle: " + name);

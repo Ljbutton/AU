@@ -116,9 +116,7 @@ public sealed partial class ObsDirector
         try
         {
             if (!Settings.Sources.TryGetValue(lobby, out var source) || source.Length == 0) return null;
-            var r = await obs.RequestAsync("GetSourceScreenshot", new { sourceName = source, imageFormat = "jpg", imageWidth = Math.Clamp(width, 64, 1280), imageCompressionQuality = 55 }, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-            string data = r.Str("imageData") ?? "";
-            return Convert.FromBase64String(data.Substring(data.IndexOf(',') + 1));
+            return await ShotAsync(obs, source, Math.Clamp(width, 64, 1280), 55, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         }
         catch (Exception) { return null; }
     }

@@ -31,7 +31,7 @@ public sealed partial class TournamentSession
                 break;
             case "unmuteall":
                 UnmuteEveryone();
-                Reply(AutoMute == null ? "Automute isn't set up." : "Everyone unmuted; automute is OFF. Press Automute on The Button's Home to turn it back on.", false);
+                Reply(AutoMute == null ? "Automute isn't set up." : "Everyone unmuted; automute is OFF. Press Automute on The Button's Home to turn it back on.");
                 break;
             case "leaderboard":
             case "lb":
@@ -39,7 +39,7 @@ public sealed partial class TournamentSession
                 break;
             case "refresh":
                 RepostStatus();
-                Reply(_settings.LiveStatus ? "Posted a fresh status message in Discord." : "The live status message is off (LiveStatus in the config).", false);
+                Reply(_settings.LiveStatus ? "Posted a fresh status message in Discord." : "The live status message is off (LiveStatus in the config).");
                 break;
             case "ref":
                 RefereeCommand(sender, args);
@@ -49,11 +49,11 @@ public sealed partial class TournamentSession
                 break;
             case "servers":
                 if (Shared == null || _settings.PrelimChannelIds.Count == 0)
-                    Reply("Server standings need a tournament setup code with preliminary channels.", false);
+                    Reply("Server standings need a tournament setup code with preliminary channels.");
                 else
                 {
                     Chain(PostServerStandingsAsync);
-                    Reply("Posting the server standings.", false);
+                    Reply("Posting the server standings.");
                 }
                 break;
             case "overlay":
@@ -120,7 +120,7 @@ public sealed partial class TournamentSession
     {
         if (AutoMute == null)
         {
-            Reply("Automute isn't set up: add BotTokens and GuildId to the config and set Enabled = true.", false);
+            Reply("Automute isn't set up: add BotTokens and GuildId to the config and set Enabled = true.");
             return;
         }
         string arg = Arg(args);
@@ -130,14 +130,14 @@ public sealed partial class TournamentSession
             _state.AutoMuteOff = !AutoMute.Enabled;
             SaveState();
         }
-        Reply(AutoMute.Enabled ? "Automute is ON." : "Automute is OFF: the bot won't touch anyone's voice (you can use AutoMuteUs instead). It stays off until you turn it on.", false);
+        Reply(AutoMute.Enabled ? "Automute is ON." : "Automute is OFF: the bot won't touch anyone's voice (you can use AutoMuteUs instead). It stays off until you turn it on.");
     }
 
     private void RefereeCommand(PlayerSnapshot sender, string[] args)
     {
         if (AutoMute == null)
         {
-            Reply("Automute isn't set up, so referee mode can't mute anyone.", false);
+            Reply("Automute isn't set up, so referee mode can't mute anyone.");
             return;
         }
         string arg = Arg(args);
@@ -145,7 +145,7 @@ public sealed partial class TournamentSession
         {
             if (!AutoMute.Enabled)
             {
-                Reply("Automute is off: press Automute on The Button's Home first.", false);
+                Reply("Automute is off: press Automute on The Button's Home first.");
                 return;
             }
             var host = Links.Find(sender.Key)?.DiscordUserId;
@@ -159,11 +159,11 @@ public sealed partial class TournamentSession
         {
             bool was = AutoMute.RefereeMode;
             AutoMute.StopRefereeMode();
-            Reply(was ? "Referee mode OFF: everyone can talk again." : "Referee mode was already off.", false);
+            Reply(was ? "Referee mode OFF: everyone can talk again." : "Referee mode was already off.");
         }
         else
         {
-            Reply($"Referee mode is {(AutoMute.RefereeMode ? "ON" : "OFF")}. Switch it with Referee in The Button.", false);
+            Reply($"Referee mode is {(AutoMute.RefereeMode ? "ON" : "OFF")}. Switch it with Referee in The Button.");
         }
     }
 
@@ -171,13 +171,13 @@ public sealed partial class TournamentSession
     {
         if (AutoMute == null)
         {
-            Reply("Automute isn't set up, so spectators can't be muted.", false);
+            Reply("Automute isn't set up, so spectators can't be muted.");
             return;
         }
         string arg = Arg(args);
         if (arg is "on" or "off") AutoMute.MuteSpectators = arg == "on";
         string presence = Presence == null ? " (not connected to Discord voice yet)" : Presence.Connected ? "" : " (connecting to Discord…)";
-        Reply($"Spectator muting is {(AutoMute.MuteSpectators ? "ON: people in voice who aren't playing are muted during games" : "OFF")}{presence}.", false);
+        Reply($"Spectator muting is {(AutoMute.MuteSpectators ? "ON: people in voice who aren't playing are muted during games" : "OFF")}{presence}.");
     }
 
     private void LeaderboardCommand()
@@ -188,22 +188,22 @@ public sealed partial class TournamentSession
             {
                 Chain(PostLobbyStandingsAsync);
                 Chain(PostRoundStandingsAsync);
-                Reply($"Posting round {Round} standings: this lobby, then all lobbies.", false);
+                Reply($"Posting round {Round} standings: this lobby, then all lobbies.");
             }
             else
             {
                 Chain(PostCombinedAsync);
-                Reply("Posting the combined leaderboard for all lobbies.", false);
+                Reply("Posting the combined leaderboard for all lobbies.");
             }
             return;
         }
         if (string.IsNullOrWhiteSpace(_settings.StatsWebhookUrl))
-            Reply("No StatsWebhookUrl set; showing top 5 here only.", false);
+            Reply("No StatsWebhookUrl set; showing top 5 here only.");
         else
             Post(_settings.StatsWebhookUrl, LeaderboardMessage());
 
         var top = Store.Leaderboard().Take(5).Select((t, i) => $"{i + 1}. {t.Name} {ReportFormatter.Pts(t.Points)}");
-        Reply(Store.GamesRecorded == 0 ? "No games recorded yet." : string.Join(" · ", top), false);
+        Reply(Store.GamesRecorded == 0 ? "No games recorded yet." : string.Join(" · ", top));
     }
 
     /// <summary>Starts the combined leaderboard over for every host. Past games stay in the channel.</summary>
@@ -211,7 +211,7 @@ public sealed partial class TournamentSession
     {
         if (Shared == null)
         {
-            Reply("There's no combined leaderboard (ResultsChannelId isn't set).", false);
+            Reply("There's no combined leaderboard (ResultsChannelId isn't set).");
             return;
         }
         string who = LobbyLabel();
@@ -220,7 +220,7 @@ public sealed partial class TournamentSession
             if (await Shared.PostResetAsync(who.Length > 0 ? who : "the host").ConfigureAwait(false))
                 await PostCombinedAsync().ConfigureAwait(false);
         });
-        Reply("Combined leaderboard reset for every lobby. Delete the reset message in the results channel to undo.", false);
+        Reply("Combined leaderboard reset for every lobby. Delete the reset message in the results channel to undo.");
     }
 
     /// <summary>Finds a present player by colour, exact name or unique name prefix.</summary>
@@ -229,9 +229,6 @@ public sealed partial class TournamentSession
         text = text.Trim();
         if (text.Length == 0) return null;
         if (Colors.Parse(text) is int color && Players.FirstOrDefault(p => p.ColorId == color) is { } byColor) return byColor;
-        var exact = Players.Where(p => p.Name.Same(text)).ToList();
-        if (exact.Count == 1) return exact[0];
-        var prefix = Players.Where(p => p.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
-        return prefix.Count == 1 ? prefix[0] : null;
+        return Players.ByName(text, p => p.Name);
     }
 }

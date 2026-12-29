@@ -87,11 +87,11 @@ public class SupportBundleTests : IDisposable
         // OBS password. What isn't secret stays.
         string settings = bundle.Entries.Single(e => e.Name == "settings.json").Text;
         var s = JsonDocument.Parse(settings).RootElement;
-        Assert.Equal(RedAlertSupport.Removed, s.GetProperty("AdminCode").GetString());
-        Assert.Equal(RedAlertSupport.Removed, s.GetProperty("DeckKey").GetString());
+        Assert.Equal(SupportBundle.Removed, s.GetProperty("AdminCode").GetString());
+        Assert.Equal(SupportBundle.Removed, s.GetProperty("DeckKey").GetString());
         Assert.Equal("Ctrl+Shift+M", s.GetProperty("MuteHotkey").GetString());
         var obs = JsonDocument.Parse(bundle.Entries.Single(e => e.Name == "obs.json").Text).RootElement;
-        Assert.Equal(RedAlertSupport.Removed, obs.GetProperty("password").GetString());
+        Assert.Equal(SupportBundle.Removed, obs.GetProperty("password").GetString());
         Assert.Equal(4455, obs.GetProperty("port").GetInt32());
 
         // And every known secret, wherever it turns up (a log line, OBS's log), before the shared redactor even runs.
@@ -135,7 +135,7 @@ public class SupportBundleTests : IDisposable
         string text = RedAlertSupport.ReadTail(path);
         Assert.StartsWith("[Only the end of this file is here", text);
         Assert.EndsWith("the last line\n", text);
-        Assert.True(Encoding.UTF8.GetByteCount(text) <= RedAlertSupport.MaxBytes + 200);
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= SupportBundle.MaxFileBytes + 200);
         Assert.Equal(line, text.Split('\n')[1] + "\n");                                 // whole lines only
         Assert.Equal("small\n", ReadSmall());
 
@@ -171,10 +171,10 @@ public class SupportBundleTests : IDisposable
         Assert.Equal(Path.Combine(folder, "a.txt"), RedAlertSupport.Newest(folder, "*.txt"));
         Assert.Null(RedAlertSupport.Newest(Path.Combine(_dir.Path, "missing"), "*.txt"));
         var at = new DateTime(2026, 10, 12, 19, 30, 0);
-        string first = RedAlertSupport.FreePath(_dir.Path, at);
+        string first = SupportBundle.FreePath(_dir.Path, "RedAlert", at);
         Assert.Equal("RedAlert-support-2026-10-12-1930.zip", Path.GetFileName(first));
         File.WriteAllText(first, "");
-        Assert.Equal("RedAlert-support-2026-10-12-1930-2.zip", Path.GetFileName(RedAlertSupport.FreePath(_dir.Path, at)));
+        Assert.Equal("RedAlert-support-2026-10-12-1930-2.zip", Path.GetFileName(SupportBundle.FreePath(_dir.Path, "RedAlert", at)));
     }
 
     [Fact]
