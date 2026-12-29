@@ -41,7 +41,7 @@ public sealed partial class TournamentSession : IDisposable
     private Task _postChain = Task.CompletedTask;
 
     public TournamentSession(TrackerSettings settings, string dataDir, ILog log,
-        HttpClient? http = null, Func<DateTime>? clock = null, IVoiceApi? voiceApi = null, IVoicePresence? presence = null,
+        HttpClient? http = null, Func<DateTime>? clock = null, IVoiceApi? voiceApi = null, VoicePresenceState? presence = null,
         Setup.SetupCode? setup = null)
     {
         // A setup code overrides the settings file; applied on a copy so the caller's object stays as it was.
@@ -95,15 +95,11 @@ public sealed partial class TournamentSession : IDisposable
                 _gateway = new ButtonGateway(dataDir, mute.BotTokens[0], mute.GuildId, listen, log);
                 _gateway.ButtonChanged += open => _mainThread.Enqueue(() => ButtonChanged(open));
                 _gateway.Start();
-                Presence = _gateway;
+                Presence = _gateway.State;
             }
-            var state = presence as VoicePresenceState ?? _gateway?.State;
-            if (state != null)
-            {
-                state.MessageCreated += OnChannelMessage;
-                state.InteractionCreated += OnInteraction;
-                state.Ready += OnGatewayReady;
-            }
+            Presence.MessageCreated += OnChannelMessage;
+            Presence.InteractionCreated += OnInteraction;
+            Presence.Ready += OnGatewayReady;
         }
         else if (mute.Enabled)
         {
@@ -133,7 +129,7 @@ public sealed partial class TournamentSession : IDisposable
     public LinkRegistry Links { get; }
     public GameTracker Tracker { get; }
     public AutoMuteController? AutoMute { get; }
-    public IVoicePresence? Presence { get; }
+    public VoicePresenceState? Presence { get; }
 
     /// <summary>The shared results channel, when several hosts share one leaderboard.</summary>
     public SharedResults? Shared { get; }

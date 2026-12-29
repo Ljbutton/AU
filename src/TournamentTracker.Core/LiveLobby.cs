@@ -208,10 +208,9 @@ public sealed partial class TournamentSession
     /// <summary>This player (their key) is linked to Discord and talking right now.</summary>
     public bool IsTalking(string playerKey)
     {
-        var state = Presence as VoicePresenceState ?? _gateway?.State;
-        if (state == null || !_settings.AutoMute.ShowTalking) return false;
+        if (Presence == null || !_settings.AutoMute.ShowTalking) return false;
         string? id = Links.Find(playerKey)?.DiscordUserId;
-        return !string.IsNullOrEmpty(id) && state.IsTalking(id!);
+        return !string.IsNullOrEmpty(id) && Presence.IsTalking(id!);
     }
 
     private List<string> Spectators(string channel, IReadOnlyList<PlayerSnapshot> players, IReadOnlyList<VoiceMember> members)
@@ -305,7 +304,6 @@ public sealed partial class TournamentSession
             Spectators = spectators,
             SpectatorsMuted = AutoMute != null && AutoMute.Enabled && _settings.AutoMute.MuteSpectators,
             RefereeMode = AutoMute != null && AutoMute.Enabled && AutoMute.RefereeMode,
-            CommandPrefix = _settings.CommandPrefix,
             Referee = ActiveRefSlotKey is { } refKey ? players.FirstOrDefault(p => p.Key == refKey) : null,
             Emojis = _crewEmojis,
             LinkMenuId = LinkMenuWanted ? _linkMenuId : null,
@@ -337,7 +335,6 @@ public sealed partial class TournamentSession
         h.Add(AutoMute?.RefereeMode);
         h.Add(_settings.AutoMute.MuteSpectators);
         h.Add(spectators);
-        h.Add(_settings.CommandPrefix);
         h.Add(ActiveRefSlotKey);
         h.Add(_crewEmojis.Count);
         h.Add(LinkMenuWanted);

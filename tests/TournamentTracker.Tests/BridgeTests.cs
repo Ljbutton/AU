@@ -138,9 +138,9 @@ public class BridgeTests : IDisposable
         mod.State.Ready += () => ready++;
         mod.State.MessageCreated += messages.Enqueue;
         mod.Start();
-        await Wait.Until(() => Task.FromResult(mod.Connected && mod.Members.Count == 1));
+        await Wait.Until(() => Task.FromResult(mod.State.Connected && mod.State.Members.Count == 1));
         Assert.True(mod.ButtonOpen);
-        Assert.Equal("Ally", mod.Members[0].DisplayName);
+        Assert.Equal("Ally", mod.State.Members[0].DisplayName);
         Assert.Equal("901", mod.State.ApplicationId);
         Assert.Equal(1, ready);
         Assert.Single(_bots);                                           // same bot: no reconnect
@@ -148,7 +148,7 @@ public class BridgeTests : IDisposable
         // Live events arrive while the mod waits.
         Bot.Fire("VOICE_STATE_UPDATE", "{\"guild_id\":\"100\",\"user_id\":\"201\",\"channel_id\":\"50\",\"member\":{\"user\":{\"id\":\"201\",\"username\":\"bob\"}}}");
         Bot.Fire("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"300\",\"content\":\"!lobbies\",\"author\":{\"id\":\"5\"}}");
-        await Wait.Until(() => Task.FromResult(mod.Members.Count == 2 && messages.Count == 1));
+        await Wait.Until(() => Task.FromResult(mod.State.Members.Count == 2 && messages.Count == 1));
         Assert.Equal("!lobbies", messages.Single().Content);
         Assert.True(JsonSerializer.SerializeToElement(bridge.Status()).GetProperty("Game").GetBoolean());
         Assert.Equal(1, ready);
@@ -162,7 +162,7 @@ public class BridgeTests : IDisposable
         Bot.Fire("READY", "{\"user\":{\"id\":\"900\",\"username\":\"TT Bot\"},\"application\":{\"id\":\"901\"}}");
         using var mod = new ButtonGateway(_modDir, "bot-token", "100", true, NullLog.Instance);
         mod.Start();
-        await Wait.Until(() => Task.FromResult(mod.Connected));
+        await Wait.Until(() => Task.FromResult(mod.State.Connected));
 
         // The host is in voice channel 50: the mod asks, and The Button puts the bot there at once.
         mod.WantVoice("50");
@@ -191,7 +191,7 @@ public class BridgeTests : IDisposable
         await Wait.Until(() => Task.FromResult(_bots.Count == 1));
         Assert.Equal(new BotConfig("file-token", "777", false), Bot.Config);
         Bot.Fire("READY", "{\"user\":{\"id\":\"9\"},\"application\":{\"id\":\"8\"}}");
-        await Wait.Until(() => Task.FromResult(mod.Connected));
+        await Wait.Until(() => Task.FromResult(mod.State.Connected));
     }
 
     [Fact]

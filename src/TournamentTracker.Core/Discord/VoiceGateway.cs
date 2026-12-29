@@ -2,9 +2,11 @@ using System.Net.WebSockets;
 
 namespace TournamentTracker.Discord;
 
+/// <summary>Someone in the Discord server.</summary>
 public sealed class VoiceMember
 {
     public string UserId { get; set; } = "";
+    /// <summary>The voice channel they're in ("" for someone found by name).</summary>
     public string ChannelId { get; set; } = "";
     public string Username { get; set; } = "";
     public string? GlobalName { get; set; }
@@ -13,20 +15,35 @@ public sealed class VoiceMember
 
     public string DisplayName => Nick ?? GlobalName ?? Username;
     public IEnumerable<string> Names => new[] { Nick, GlobalName, Username }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!);
-}
 
-/// <summary>Who is in which voice channel of the server, kept current by the gateway.</summary>
-public interface IVoicePresence
-{
-    bool Connected { get; }
-    IReadOnlyList<VoiceMember> Members { get; }
+    /// <summary>From Discord's member object; what it doesn't say is kept from <paramref name="previous"/>.</summary>
+    internal static VoiceMember Parse(string userId, string channelId, JsonElement member, VoiceMember? previous = null)
+    {
+        var v = new VoiceMember
+        {
+            UserId = userId,
+            ChannelId = channelId,
+            Username = previous?.Username ?? "",
+            GlobalName = previous?.GlobalName,
+            Nick = previous?.Nick,
+            IsBot = previous?.IsBot ?? false,
+        };
+        if (member.ValueKind == JsonValueKind.Object) v.Nick = member.Str("nick");
+        if (member.Get("user") is { ValueKind: JsonValueKind.Object } user)
+        {
+            v.Username = user.Str("username") ?? v.Username;
+            v.GlobalName = user.Str("global_name");
+            v.IsBot = user.Flag("bot");
+        }
+        return v;
+    }
 }
 
 /// <summary>
-/// Tracks voice channel membership from gateway events. Pure state: the socket code in
-/// <see cref="VoiceGateway"/> feeds it, and tests can feed it directly.
+/// Who is in which voice channel of the server, and the bot's other events. Pure state: the
+/// gateway feeds it, and tests can feed it directly.
 /// </summary>
-public sealed class VoicePresenceState : IVoicePresence
+public sealed class VoicePresenceState
 {
     private readonly string _guildId;
     private readonly object _lock = new();
@@ -42,16 +59,7 @@ public sealed class VoicePresenceState : IVoicePresence
         lock (_lock) return _talking.Contains(userId);
     }
 
-    /// <summary>Everyone talking right now.</summary>
-    public IReadOnlyCollection<string> Talking
-    {
-        get { lock (_lock) return _talking.ToList(); }
-    }
-
-    public VoicePresenceState(string guildId)
-    {
-        _guildId = guildId;
-    }
+    public VoicePresenceState(string guildId) => _guildId = guildId;
 
     public bool Connected { get; set; }
     public string? BotUserId { get; private set; }
@@ -83,8 +91,8 @@ public sealed class VoicePresenceState : IVoicePresence
         switch (type)
         {
             case "READY":
-                if (data.TryGetProperty("user", out var me)) BotUserId = me.Str("id");
-                if (data.TryGetProperty("application", out var app)) ApplicationId = app.Str("id");
+                BotUserId = data.Get("user").Str("id") ?? BotUserId;
+                ApplicationId = data.Get("application").Str("id") ?? ApplicationId;
                 Ready?.Invoke();
                 break;
 
@@ -98,24 +106,15 @@ public sealed class VoicePresenceState : IVoicePresence
                 // Without the privileged members intent, "members" holds exactly the people
                 // in voice (plus the bot), which is what the voice states need for names.
                 var profiles = new Dictionary<string, JsonElement>();
-                if (data.TryGetProperty("members", out var members))
-                    foreach (var m in members.EnumerateArray())
-                        if (m.TryGetProperty("user", out var u) && u.Str("id") is string id) profiles[id] = m;
+                foreach (var m in data.Items("members"))
+                    if (m.Get("user").Str("id") is string id) profiles[id] = m;
                 lock (_lock)
                 {
                     _members.Clear();
                     _talking.Clear();
-                    if (data.TryGetProperty("voice_states", out var states))
-                    {
-                        foreach (var vs in states.EnumerateArray())
-                        {
-                            string? userId = vs.Str("user_id");
-                            string? channel = vs.Str("channel_id");
-                            if (userId == null || channel == null) continue;
-                            profiles.TryGetValue(userId, out var profile);
-                            _members[userId] = Build(userId, channel, profile.ValueKind == JsonValueKind.Object ? profile : (JsonElement?)null);
-                        }
-                    }
+                    foreach (var vs in data.Items("voice_states"))
+                        if (vs.Str("user_id") is string user && vs.Str("channel_id") is string channel)
+                            _members[user] = VoiceMember.Parse(user, channel, profiles.GetValueOrDefault(user));
                 }
                 break;
 
@@ -127,47 +126,20 @@ public sealed class VoicePresenceState : IVoicePresence
                 if (data.Str("user_id") is string talker)
                     lock (_lock)
                     {
-                        if (data.TryGetProperty("talking", out var t) && t.ValueKind == JsonValueKind.True) _talking.Add(talker);
+                        if (data.Flag("talking")) _talking.Add(talker);
                         else _talking.Remove(talker);
                     }
                 break;
 
             case "VOICE_STATE_UPDATE":
-                if (data.Str("guild_id") != _guildId) return;
-                string? who = data.Str("user_id");
-                if (who == null) return;
-                string? now = data.Str("channel_id");
+                if (data.Str("guild_id") != _guildId || data.Str("user_id") is not string who) return;
                 lock (_lock)
                 {
-                    if (now == null) { _members.Remove(who); _talking.Remove(who); }
-                    else _members[who] = Build(who, now, data.TryGetProperty("member", out var mem) ? mem : (JsonElement?)null, _members.GetValueOrDefault(who));
+                    if (data.Str("channel_id") is string now) _members[who] = VoiceMember.Parse(who, now, data.Get("member"), _members.GetValueOrDefault(who));
+                    else { _members.Remove(who); _talking.Remove(who); }
                 }
                 break;
         }
-    }
-
-    private static VoiceMember Build(string userId, string channelId, JsonElement? member, VoiceMember? previous = null)
-    {
-        var v = new VoiceMember
-        {
-            UserId = userId,
-            ChannelId = channelId,
-            Username = previous?.Username ?? "",
-            GlobalName = previous?.GlobalName,
-            Nick = previous?.Nick,
-            IsBot = previous?.IsBot ?? false,
-        };
-        if (member is JsonElement m && m.ValueKind == JsonValueKind.Object)
-        {
-            v.Nick = m.Str("nick");
-            if (m.TryGetProperty("user", out var u))
-            {
-                v.Username = u.Str("username") ?? v.Username;
-                v.GlobalName = u.Str("global_name");
-                v.IsBot = u.TryGetProperty("bot", out var b) && b.ValueKind == JsonValueKind.True;
-            }
-        }
-        return v;
     }
 }
 
@@ -187,13 +159,12 @@ public interface IBotGateway : IDisposable
 /// A dropped connection is resumed where Discord allows it, so the events in between (a /link,
 /// a !start in the results channel) arrive late instead of never.
 /// </summary>
-public sealed class VoiceGateway : IVoicePresence, IBotGateway
+public sealed class VoiceGateway : IBotGateway
 {
-    public const string DefaultUrl = "wss://gateway.discord.gg/?v=10&encoding=json";
     private const int BaseIntents = (1 << 0) | (1 << 7);
     /// <summary>GUILD_MESSAGES and MESSAGE_CONTENT (privileged: turned on for the bot in the developer portal).</summary>
     private const int MessageIntents = (1 << 9) | (1 << 15);
-    private int _intents = BaseIntents;
+    private int _intents;
 
     /// <summary>Discord lets a bot identify once every 5 seconds (and about 1000 times a day).</summary>
     private static readonly TimeSpan IdentifyGap = TimeSpan.FromSeconds(5.5);
@@ -212,10 +183,10 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
     private readonly Uri _url;
     private readonly ILog _log;
     private readonly CancellationTokenSource _cts = new();
-    private readonly Random _random = new();
     private Task? _run;
     /// <summary>The last event number Discord sent (-1: none yet). Read by the heartbeat on another thread.</summary>
-    private long _sequence = -1;
+    private volatile int _sequence = -1;
+    private int? Sequence => _sequence is var s && s >= 0 ? s : null;
     private readonly string _guildId;
     private Func<object, Task>? _send;
     private readonly object _voiceLock = new();
@@ -235,9 +206,9 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
     private DateTime? _voiceLostAt;
     private int _rejoins;
 
-    public VoiceGateway(string token, string guildId, ILog log, string url = DefaultUrl, bool listenToMessages = false)
+    public VoiceGateway(string token, string guildId, ILog log, string url = "wss://gateway.discord.gg/?v=10&encoding=json", bool listenToMessages = false)
     {
-        if (listenToMessages) _intents |= MessageIntents;
+        _intents = listenToMessages ? BaseIntents | MessageIntents : BaseIntents;
         _token = token;
         _url = new Uri(url);
         _log = log;
@@ -246,11 +217,9 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
     }
 
     public VoicePresenceState State { get; }
-    public bool Connected => State.Connected;
 
     /// <summary>Every event Discord sends (after <see cref="State"/> has taken it in), for The Button to pass on to the mod.</summary>
     public event Action<string, JsonElement>? Dispatched;
-    public IReadOnlyList<VoiceMember> Members => State.Members;
 
     /// <summary>Scales every wait between connections (tests make them short).</summary>
     internal double WaitScale { get; set; } = 1;
@@ -281,18 +250,36 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
         if (send != null) _ = SendWantedVoice(send);
     }
 
-    /// <summary>Tells Discord the channel wanted now (read when it's this message's turn, so the last one sent is always the latest).</summary>
-    private async Task SendWantedVoice(Func<object, Task> send)
+    /// <summary>
+    /// Tells Discord the channel wanted now (read when it's this message's turn, so the last one sent is
+    /// always the latest). Asking <paramref name="again"/> for a channel only counts while it's still wanted.
+    /// </summary>
+    private async Task SendWantedVoice(Func<object, Task> send, string? again = null, bool leaveFirst = false)
     {
-        await _voiceSendGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            string? wanted;
-            lock (_voiceLock) { if (_send != send) return; wanted = _voiceWanted; }
-            await SendVoiceState(send, wanted).ConfigureAwait(false);
+            if (leaveFirst)
+            {
+                await SendVoiceState(send, null).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            await _voiceSendGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                string? wanted;
+                lock (_voiceLock)
+                {
+                    wanted = _voiceWanted;
+                    if (_send != send || again != null && again != wanted) return;
+                }
+                await SendVoiceState(send, wanted).ConfigureAwait(false);
+            }
+            finally { _voiceSendGate.Release(); }
         }
-        catch (Exception e) { _log.Warn("Voice (who's talking): couldn't tell Discord the voice channel: " + e.Message); }
-        finally { _voiceSendGate.Release(); }
+        catch (Exception e)
+        {
+            _log.Warn($"Voice (who's talking): couldn't {(again == null ? "tell Discord the voice channel" : "ask to join again")}: {e.Message}");
+        }
     }
 
     private Task SendVoiceState(Func<object, Task> send, string? channelId) =>
@@ -303,11 +290,11 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
     {
         lock (_voiceLock)
         {
+            if (d.Str("guild_id") is string guild && guild != _guildId) return;
             if (type == "VOICE_STATE_UPDATE")
             {
-                if (d.TryGetProperty("user_id", out var u) && u.GetString() != State.BotUserId) return;
-                if (d.TryGetProperty("guild_id", out var g) && g.GetString() != _guildId) return;
-                _voiceSession = d.TryGetProperty("session_id", out var s) ? s.GetString() : null;
+                if (d.Str("user_id") != State.BotUserId) return;
+                _voiceSession = d.Str("session_id");
                 string? channel = d.Str("channel_id");
                 if (channel != _voiceIn) StopListening();
                 _voiceIn = channel;
@@ -321,11 +308,11 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
             }
             else if (type == "VOICE_SERVER_UPDATE")
             {
-                if (d.TryGetProperty("guild_id", out var g) && g.GetString() != _guildId) return;
-                _voiceToken = d.TryGetProperty("token", out var t) ? t.GetString() : null;
+                _voiceToken = d.Str("token");
                 _voiceEndpoint = d.Str("endpoint");
                 StopListening();          // a new server: connect again
             }
+            else return;
             if (_listener != null || _voiceIn == null || _voiceSession == null || _voiceToken == null || _voiceEndpoint == null || State.BotUserId == null) return;
             var listener = new VoiceListener(_voiceEndpoint, _guildId, State.BotUserId, _voiceSession, _voiceToken, _log);
             listener.Talking += (user, talking) =>
@@ -364,15 +351,14 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
 
     internal void CheckVoice()
     {
-        Func<object, Task>? send;
+        Func<object, Task> send;
         string wanted;
         bool leaveFirst;
         var now = DateTime.UtcNow;
         lock (_voiceLock)
         {
-            if (_listener != null && _listener.Listening) _rejoins = 0;
-            bool fine = _voiceWanted == null || _send == null || (_listener != null && !_listener.Stopped);
-            if (fine)
+            if (_listener is { Listening: true }) _rejoins = 0;
+            if (_voiceWanted == null || _send == null || _listener is { Stopped: false })
             {
                 _voiceLostAt = null;
                 return;
@@ -389,30 +375,10 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
             leaveFirst = _rejoins > 0 && _voiceIn != null;
             _rejoins++;
             send = _send;
-            wanted = _voiceWanted!;
+            wanted = _voiceWanted;
         }
         _log.Info("Voice (who's talking): the bot isn't listening in the host's voice channel; asking Discord again.");
-        _ = RejoinAsync(send!, wanted, leaveFirst);
-    }
-
-    private async Task RejoinAsync(Func<object, Task> send, string channel, bool leaveFirst)
-    {
-        try
-        {
-            if (leaveFirst)
-            {
-                await SendVoiceState(send, null).ConfigureAwait(false);
-                await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
-            }
-            await _voiceSendGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                lock (_voiceLock) { if (_voiceWanted != channel || _send != send) return; }
-                await SendVoiceState(send, channel).ConfigureAwait(false);
-            }
-            finally { _voiceSendGate.Release(); }
-        }
-        catch (Exception e) { _log.Warn("Voice (who's talking): couldn't ask to join again: " + e.Message); }
+        _ = SendWantedVoice(send, wanted, leaveFirst);
     }
 
     // ---- The connection ----------------------------------------------------------------------
@@ -504,8 +470,8 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
     /// </summary>
     internal TimeSpan ReconnectWait(int failures, bool invalidSession)
     {
-        double floor;
-        lock (_random) floor = invalidSession ? 1 + _random.NextDouble() * 4 : 0.5 + _random.NextDouble();
+        double random = Random.Shared.NextDouble();
+        double floor = invalidSession ? 1 + random * 4 : 0.5 + random;
         double backoff = failures <= 1 ? 0 : Math.Min(60, 2 << Math.Min(failures - 2, 5));
         return TimeSpan.FromSeconds(Math.Max(floor, backoff));
     }
@@ -517,16 +483,7 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
         _sessionId = null;
         _resumeUrl = null;
         _resumeFailures = 0;
-        Interlocked.Exchange(ref _sequence, -1);
-    }
-
-    private int? Sequence
-    {
-        get
-        {
-            long s = Interlocked.Read(ref _sequence);
-            return s < 0 ? (int?)null : (int)s;
-        }
+        _sequence = -1;
     }
 
     /// <summary>
@@ -535,11 +492,8 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
     /// </summary>
     internal Uri? ResumeUri(string? url)
     {
-        if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var u)) return null;
-        if (u.Scheme != _url.Scheme) return null;
-        bool discord = u.Host.Equals("discord.gg", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".discord.gg", StringComparison.OrdinalIgnoreCase)
-            || u.Host.Equals("discord.com", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".discord.com", StringComparison.OrdinalIgnoreCase);
-        if (!discord && !u.Host.Equals(_url.Host, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != _url.Scheme) return null;
+        if (!ButtonBridge.IsOn(u, "discord.gg", "discord.com") && !u.Host.Same(_url.Host)) return null;
         return new Uri(u.GetLeftPart(UriPartial.Authority) + "/" + _url.Query);
     }
 
@@ -573,15 +527,14 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
                 using var doc = JsonDocument.Parse(message);
                 var root = doc.RootElement;
                 int op = root.GetProperty("op").GetInt32();
-                if (root.TryGetProperty("s", out var s) && s.ValueKind == JsonValueKind.Number) Interlocked.Exchange(ref _sequence, s.GetInt64());
+                _sequence = root.Int("s") ?? _sequence;
 
                 switch (op)
                 {
                     case 10: // Hello
                         ending.Reached = true;
                         int interval = root.GetProperty("d").GetProperty("heartbeat_interval").GetInt32();
-                        int jitter;
-                        lock (_random) jitter = _random.Next(Math.Max(1, interval));
+                        int jitter = Random.Shared.Next(Math.Max(1, interval));
                         heartbeat = Task.Run(async () =>
                         {
                             await Task.Delay(jitter, connection.Token).ConfigureAwait(false);
@@ -604,7 +557,7 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
                         else
                         {
                             _lastIdentify = DateTime.UtcNow;
-                            Interlocked.Exchange(ref _sequence, -1);
+                            _sequence = -1;
                             await Send(new
                             {
                                 op = 2,
@@ -626,35 +579,35 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
                     case 7: // Reconnect: Discord wants this session picked up on a new connection
                         return;
                     case 9: // Invalid session: d says whether it can still be resumed
-                        bool resumable = root.TryGetProperty("d", out var d9) && d9.ValueKind == JsonValueKind.True;
-                        if (!resumable) ForgetSession();
+                        if (!root.Flag("d")) ForgetSession();
                         ending.InvalidSession = true;
                         return;
                     case 0:
                         string type = root.GetProperty("t").GetString() ?? "";
                         var data = root.GetProperty("d");
                         State.Dispatch(type, data);
-                        if (type == "VOICE_STATE_UPDATE" || type == "VOICE_SERVER_UPDATE") VoiceEvent(type, data);
-                        if (type == "READY")
+                        VoiceEvent(type, data);
+                        if (type is "READY" or "RESUMED")
                         {
-                            _sessionId = data.Str("session_id");
-                            _resumeUrl = ResumeUri(data.Str("resume_gateway_url"));
                             ending.Working = true;
                             State.Connected = true;
-                            string? wanted;
-                            lock (_voiceLock) { _send = Send; wanted = _voiceWanted; StopListening(); _voiceIn = null; }
-                            if (wanted != null) await SendVoiceState(Send, wanted).ConfigureAwait(false);
-                        }
-                        else if (type == "RESUMED")
-                        {
-                            // The same session: the missed events came just before this. The voice
+                            if (type == "READY")
+                            {
+                                _sessionId = data.Str("session_id");
+                                _resumeUrl = ResumeUri(data.Str("resume_gateway_url"));
+                            }
+                            // Resumed is the same session: the missed events came just before this. The voice
                             // connection is separate and carried on; only a voice change asked for
                             // while disconnected still has to be sent.
-                            ending.Working = true;
-                            State.Connected = true;
                             string? wanted;
                             bool differs;
-                            lock (_voiceLock) { _send = Send; wanted = _voiceWanted; differs = _voiceWanted != _voiceIn; }
+                            lock (_voiceLock)
+                            {
+                                _send = Send;
+                                if (type == "READY") { StopListening(); _voiceIn = null; }
+                                wanted = _voiceWanted;
+                                differs = wanted != _voiceIn;
+                            }
                             if (differs) await SendVoiceState(Send, wanted).ConfigureAwait(false);
                         }
                         Dispatched?.Invoke(type, data.Clone());
@@ -670,10 +623,9 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
             // The heartbeat's own failure (a send on a socket Discord just closed) must not hide
             // why Discord closed it: a refused token would otherwise reconnect forever.
             if (heartbeat != null) { try { await heartbeat.ConfigureAwait(false); } catch (Exception) { } }
-            var closeStatus = socket.CloseStatus;
-            if (closeStatus.HasValue)
+            if (socket.CloseStatus is { } status)
             {
-                int code = (int)closeStatus.Value;
+                int code = (int)status;
                 if (code == 4014 && (_intents & MessageIntents) != 0)
                 {
                     // The Message Content intent isn't turned on: keep voice working without channel commands.
@@ -683,19 +635,17 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
                     State.Warning = "The bot's Message Content Intent is off, so round starts and lobby changes from The Button's Organiser tab aren't heard. The organiser turns it on in the Discord Developer Portal.";
                     throw new IOException("reconnecting without message intents");
                 }
-                if (IsFatal(code))
+                // Retrying can't fix these: bad token, disallowed intents, and so on.
+                if (code is 4004 or >= 4010 and <= 4014)
                 {
                     ForgetSession();
                     throw new FatalGatewayException(code, $"close code {code} {socket.CloseStatusDescription}");
                 }
                 // Sequence out of order, or the session timed out: it can't be resumed.
-                if (code == 4007 || code == 4009) ForgetSession();
+                if (code is 4007 or 4009) ForgetSession();
             }
         }
     }
-
-    /// <summary>Close codes that retrying can't fix: bad token, disallowed intents, and so on.</summary>
-    private static bool IsFatal(int code) => code == 4004 || code == 4010 || code == 4011 || code == 4012 || code == 4013 || code == 4014;
 
     public void Dispose()
     {
@@ -707,7 +657,7 @@ public sealed class VoiceGateway : IVoicePresence, IBotGateway
 
     private sealed class FatalGatewayException : Exception
     {
-        public FatalGatewayException(int code, string message) : base(message) { Code = code; }
+        public FatalGatewayException(int code, string message) : base(message) => Code = code;
         public int Code { get; }
     }
 }

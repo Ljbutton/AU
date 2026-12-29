@@ -153,7 +153,7 @@ public class GatewayResumeTests
         gateway.State.MessageCreated += messages.Enqueue;
         gateway.Start();
 
-        await Wait.Until(() => messages.Count == 1 && gateway.Connected, 5000);
+        await Wait.Until(() => messages.Count == 1 && gateway.State.Connected, 5000);
         Assert.Equal("!start", messages.Single().Content);
         Assert.Equal(1, identifies);                                  // resumed, not identified again
         Assert.Equal(6, resume!.Value.GetProperty("op").GetInt32());
@@ -161,7 +161,7 @@ public class GatewayResumeTests
         Assert.Equal("sess-1", d.GetProperty("session_id").GetString());
         Assert.Equal(2, d.GetProperty("seq").GetInt32());
         Assert.Equal("tok", d.GetProperty("token").GetString());
-        Assert.Single(gateway.Members);                               // voice states kept across the resume
+        Assert.Single(gateway.State.Members);                               // voice states kept across the resume
     }
 
     [Fact]
@@ -195,7 +195,7 @@ public class GatewayResumeTests
         gateway.State.MessageCreated += messages.Enqueue;
         gateway.Start();
 
-        await Wait.Until(() => ops.Count >= 2 && messages.Count == 1 && gateway.Connected, 5000);
+        await Wait.Until(() => ops.Count >= 2 && messages.Count == 1 && gateway.State.Connected, 5000);
         Assert.Equal(new[] { (0, 2), (5, 6) }, ops.Take(2));          // still resumed, not identified again
         Assert.Equal("!start", messages.Single().Content);
     }
@@ -224,7 +224,7 @@ public class GatewayResumeTests
         // A five-hundredth of the real waits: the five-minute resume window is 0.6 s.
         using var gateway = new VoiceGateway("tok", "g1", NullLog.Instance, server.Url) { WaitScale = 0.002 };
         gateway.Start();
-        await Wait.Until(() => ops.Count >= 2 && gateway.Connected, 8000);
+        await Wait.Until(() => ops.Count >= 2 && gateway.State.Connected, 8000);
         Assert.Equal(new[] { (0, 2), (1, 2) }, ops.Take(2));          // identified afresh on the main address
     }
 
@@ -251,7 +251,7 @@ public class GatewayResumeTests
 
         using var gateway = new VoiceGateway("tok", "g1", NullLog.Instance, server.Url) { WaitScale = 0.01 };
         gateway.Start();
-        await Wait.Until(() => ops.Count >= 2 && gateway.Connected, 5000);
+        await Wait.Until(() => ops.Count >= 2 && gateway.State.Connected, 5000);
         Assert.Equal(new[] { (0, 2), (1, 2) }, ops.Take(2));          // identify, then identify again (no resume)
     }
 
@@ -336,7 +336,7 @@ public class GatewayResumeTests
         Assert.StartsWith("Discord turned down the bot's token", gateway.State.Problem);
         await Task.Delay(300);
         Assert.Equal(1, server.Connections);                           // never tried again
-        Assert.False(gateway.Connected);
+        Assert.False(gateway.State.Connected);
     }
 
     [Fact]

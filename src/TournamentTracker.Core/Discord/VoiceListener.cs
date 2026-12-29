@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -30,10 +31,7 @@ public sealed class VoiceListener : IDisposable
     /// <summary>Someone (their Discord user ID) started (true) or stopped (false) talking.</summary>
     public event Action<string, bool>? Talking;
 
-    /// <summary>Why it stopped trying, if it did.</summary>
-    public string? Problem { get; private set; }
-
-    /// <summary>Connected to the voice server and hearing packets right now.</summary>
+    /// <summary>Connected to the voice server (it got as far as Discord's session description) and hearing packets right now.</summary>
     public bool Listening => _listening;
     private volatile bool _listening;
 
@@ -43,9 +41,6 @@ public sealed class VoiceListener : IDisposable
     /// </summary>
     public bool Stopped => _stopped;
     private volatile bool _stopped;
-
-    /// <summary>The current connection got as far as Discord's session description.</summary>
-    private volatile bool _connectedOnce;
 
     /// <summary>Connections in a row that may fail before it gives up.</summary>
     private const int MaxFailures = 6;
@@ -78,19 +73,18 @@ public sealed class VoiceListener : IDisposable
         {
             int? closed = null;
             var started = DateTime.UtcNow;
-            _connectedOnce = false;
             try { closed = await ConnectOnceAsync(dave, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception e) { _log.Warn("Voice (who's talking): " + e.Message); }
+            bool worked = _listening;
             _listening = false;
             if (closed == 4017 && dave == 0) { dave = 1; continue; }
             // Session or token no longer good: the gateway gives a new one (the bot rejoins).
-            if (closed is 4004 or 4006 or 4009 or 4011 or 4014 or 4016) { Problem = $"Discord closed the voice connection ({closed})."; break; }
-            failures = _connectedOnce && DateTime.UtcNow - started >= StableAfter ? 0 : failures + 1;
+            if (closed is 4004 or 4006 or 4009 or 4011 or 4014 or 4016) break;
+            failures = worked && DateTime.UtcNow - started >= StableAfter ? 0 : failures + 1;
             try { await Task.Delay(TimeSpan.FromSeconds(Math.Min(10, 1 + Math.Max(0, failures - 1) * 2)), ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
-        if (failures >= MaxFailures) Problem ??= "The voice connection kept failing.";
         _listening = false;
         AllQuiet();
         try { await watch.ConfigureAwait(false); } catch (OperationCanceledException) { }
@@ -119,8 +113,8 @@ public sealed class VoiceListener : IDisposable
                 using var doc = JsonDocument.Parse(message);
                 var root = doc.RootElement;
                 int op = root.GetProperty("op").GetInt32();
-                if (root.TryGetProperty("seq", out var sq) && sq.TryGetInt32(out var seqNo)) _seq = seqNo;
-                var d = root.TryGetProperty("d", out var dd) ? dd : default;
+                _seq = root.Int("seq") ?? _seq;
+                var d = root.Get("d");
                 switch (op)
                 {
                     case 8: // Hello
@@ -140,41 +134,39 @@ public sealed class VoiceListener : IDisposable
                         _ssrc = d.GetProperty("ssrc").GetUInt32();
                         string ip = d.GetProperty("ip").GetString() ?? "";
                         int port = d.GetProperty("port").GetInt32();
-                        var modes = d.TryGetProperty("modes", out var m) ? m.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : new List<string>();
+                        var modes = d.Items("modes").Select(x => x.GetString()).ToList();
                         string mode = new[] { "aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize" }.FirstOrDefault(modes.Contains) ?? modes.FirstOrDefault() ?? "aead_xchacha20_poly1305_rtpsize";
-                        udp = new UdpClient();
-                        udp.Connect(ip, port);
-                        var (myIp, myPort) = await DiscoverAsync(udp, _ssrc, connection.Token).ConfigureAwait(false);
+                        var u = new UdpClient();
+                        udp = u;
+                        u.Connect(ip, port);
+                        var (myIp, myPort) = await DiscoverAsync(u, _ssrc, connection.Token).ConfigureAwait(false);
                         await Send(new { op = 1, d = new { protocol = "udp", data = new { address = myIp, port = myPort, mode } } }).ConfigureAwait(false);
-                        var u = udp;
                         receive = Task.Run(() => ReceivePacketsAsync(u, connection.Token));
                         keepAlive = Task.Run(() => KeepAliveAsync(u, connection.Token));
                         break;
 
                     case 4: // Session description: connected
                         _log.Info("Voice (who's talking): the bot is listening in the host's voice channel.");
-                        Problem = null;
-                        _connectedOnce = true;
                         _listening = true;
                         break;
 
                     case 5: // Speaking: whose packets are whose
-                        if (d.TryGetProperty("ssrc", out var s5) && d.TryGetProperty("user_id", out var u5) && u5.GetString() is string who)
+                        if (d.Str("user_id") is string who && d.TryGetProperty("ssrc", out var s5))
                         {
                             uint ssrc = s5.GetUInt32();
                             _users[ssrc] = who;
-                            if (d.TryGetProperty("speaking", out var sp) && sp.TryGetInt32(out var flags) && flags != 0) Heard(ssrc);
+                            if ((d.Int("speaking") ?? 0) != 0) Heard(ssrc);
                         }
                         break;
 
                     case 13: // Someone left the channel
-                        if (d.TryGetProperty("user_id", out var gone) && gone.GetString() is string left)
+                        if (d.Str("user_id") is string left)
                             foreach (var kv in _users.Where(kv => kv.Value == left).ToList()) { _users.TryRemove(kv.Key, out _); _heard.TryRemove(kv.Key, out _); }
                         break;
 
                     case 21: // End-to-end encryption: a change is coming. Say ready (nothing to change for a listener).
-                        if (d.TryGetProperty("transition_id", out var tid))
-                            await Send(new { op = 23, d = new { transition_id = tid.GetInt32() } }).ConfigureAwait(false);
+                        if (d.Int("transition_id") is int transition)
+                            await Send(new { op = 23, d = new { transition_id = transition } }).ConfigureAwait(false);
                         break;
                 }
             }
@@ -186,16 +178,16 @@ public sealed class VoiceListener : IDisposable
                 if (t != null) { try { await t.ConfigureAwait(false); } catch (Exception) { } }
             udp?.Dispose();
         }
-        return socket.CloseStatus.HasValue ? (int)socket.CloseStatus.Value : (int?)null;
+        return (int?)socket.CloseStatus;
     }
 
     /// <summary>Discord's IP discovery: asks the voice server which address our packets come from.</summary>
     private static async Task<(string Ip, int Port)> DiscoverAsync(UdpClient udp, uint ssrc, CancellationToken ct)
     {
         var packet = new byte[74];
-        packet[0] = 0; packet[1] = 1;              // request
-        packet[2] = 0; packet[3] = 70;             // length
-        packet[4] = (byte)(ssrc >> 24); packet[5] = (byte)(ssrc >> 16); packet[6] = (byte)(ssrc >> 8); packet[7] = (byte)ssrc;
+        packet[1] = 1;              // request
+        packet[3] = 70;             // length
+        BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), ssrc);
         for (int attempt = 0; attempt < 5; attempt++)
         {
             await udp.SendAsync(packet, packet.Length).ConfigureAwait(false);
@@ -210,9 +202,7 @@ public sealed class VoiceListener : IDisposable
             }
             if (r.Length < 74 || r[1] != 2) continue;
             int end = Array.IndexOf(r, (byte)0, 8);
-            string ip = Encoding.ASCII.GetString(r, 8, (end < 0 ? 72 : end) - 8);
-            int port = (r[72] << 8) | r[73];
-            return (ip, port);
+            return (Encoding.ASCII.GetString(r, 8, (end < 0 ? 72 : end) - 8), (r[72] << 8) | r[73]);
         }
         throw new IOException("the voice server didn't answer IP discovery");
     }
@@ -227,9 +217,8 @@ public sealed class VoiceListener : IDisposable
             // packet (about 50 a second for every person talking), for as long as the bot sat
             // in the channel.
             try { r = await udp.ReceiveAsync(ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { return; }
-            catch (ObjectDisposedException) { return; }
-            catch (SocketException) { if (ct.IsCancellationRequested) return; continue; }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { return; }
+            catch (SocketException) { continue; }
             if (RtpSsrc(r.Buffer) is uint ssrc && ssrc != _ssrc) Heard(ssrc);
         }
     }
@@ -238,9 +227,8 @@ public sealed class VoiceListener : IDisposable
     public static uint? RtpSsrc(byte[] p)
     {
         if (p.Length < 12 || (p[0] & 0xC0) != 0x80) return null;
-        int type = p[1] & 0x7F;
-        if (type != 120) return null;              // Opus voice (not the control packets)
-        return (uint)((p[8] << 24) | (p[9] << 16) | (p[10] << 8) | p[11]);
+        if ((p[1] & 0x7F) != 120) return null;              // Opus voice (not the control packets)
+        return BinaryPrimitives.ReadUInt32BigEndian(p.AsSpan(8));
     }
 
     /// <summary>A small packet every few seconds keeps the route open (as Discord's own apps do).</summary>
@@ -255,7 +243,6 @@ public sealed class VoiceListener : IDisposable
                 var b = BitConverter.GetBytes(++n);
                 await udp.SendAsync(b, b.Length).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { return; }
             catch (Exception) { return; }
         }
     }
