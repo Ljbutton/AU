@@ -27,8 +27,8 @@ public sealed partial class TournamentSession
     private int _liveFailures;
     private const int LiveGiveUp = 6;
 
-    /// <summary>The wait before trying failed live data again: 5 s, 10, 20, 40, then every minute.</summary>
-    private static TimeSpan LiveRetry(int failures) => TimeSpan.FromSeconds(Math.Min(60, 5 << Math.Min(Math.Max(failures, 1) - 1, 4)));
+    /// <summary>There's newer live data than what was last sent (called with <see cref="_liveLock"/> held).</summary>
+    private bool LiveOwed => _liveDesired != _liveSent && _liveDesired.Length > 0;
 
     /// <summary>The live data message for The Button: is it going out, and if not, why.</summary>
     private object LiveDataState() => new
@@ -129,13 +129,13 @@ public sealed partial class TournamentSession
             {
                 while (true)
                 {
-                    string json, token = _settings.AutoMute.BotTokens[0], channel = Shared!.ChannelId;
+                    string json, token = BotToken!, channel = Shared!.ChannelId;
                     string? id;
                     bool repost;
                     DateTime nextSend;
                     lock (_liveLock)
                     {
-                        if (_liveDesired == _liveSent || _liveDesired.Length == 0) return;
+                        if (!LiveOwed) return;
                         nextSend = _liveNextSend;
                     }
                     var wait = nextSend - DateTime.UtcNow;
@@ -143,7 +143,7 @@ public sealed partial class TournamentSession
                     // The newest data once the wait is over (a failed send can wait a minute).
                     lock (_liveLock)
                     {
-                        if (_liveDesired == _liveSent || _liveDesired.Length == 0) return;
+                        if (!LiveOwed) return;
                         json = _liveDesired;
                         id = _liveMessageId;
                         repost = _liveRepost;
@@ -163,25 +163,21 @@ public sealed partial class TournamentSession
                         await _rest.DeleteMessageAsync(token, channel, id).ConfigureAwait(false);
                         id = null;
                     }
-                    bool ok = false;
-                    if (id != null)
+                    var sent = id == null ? null : await _rest.EditEmbedsAsync(token, channel, id, message).ConfigureAwait(false);
+                    bool post = sent == null || sent.Status == 404;     // none yet, or someone deleted it
+                    if (post)
                     {
-                        var edit = await _rest.EditEmbedsAsync(token, channel, id, message).ConfigureAwait(false);
-                        if (edit.Status == 404) id = null;
-                        else if (!edit.Ok) { _log.Warn("Could not update the live data: " + edit); _liveProblem = LiveProblemOf(edit); }
-                        else { _liveOkAt = DateTime.UtcNow; _liveProblem = null; ok = true; }
+                        sent = await _rest.PostEmbedsAsync(token, channel, message).ConfigureAwait(false);
+                        id = sent.Ok ? DiscordRest.MessageIdOf(sent) : null;
                     }
-                    if (id == null)
-                    {
-                        var made = await _rest.PostEmbedsAsync(token, channel, message).ConfigureAwait(false);
-                        if (made.Ok) { id = DiscordRest.MessageIdOf(made); _liveOkAt = DateTime.UtcNow; _liveProblem = null; ok = true; }
-                        else { _log.Warn("Could not post the live data: " + made); _liveProblem = LiveProblemOf(made); }
-                    }
+                    _liveProblem = sent!.Ok ? null : LiveProblemOf(sent);
+                    if (!sent.Ok) _log.Warn($"Could not {(post ? "post" : "update")} the live data: {sent}");
                     lock (_liveLock)
                     {
                         _liveMessageId = id;
-                        if (ok)
+                        if (sent.Ok)
                         {
+                            _liveOkAt = DateTime.UtcNow;
                             _liveSent = json;
                             _liveLastSent = _clock();
                             _liveFailures = 0;
@@ -190,18 +186,18 @@ public sealed partial class TournamentSession
                         // Not counted as sent (the organiser's view would stay stale until the next
                         // change or the minute's heartbeat): the loop tries the newest data again,
                         // waiting longer while Discord keeps failing.
-                        else _liveNextSend = DateTime.UtcNow + LiveRetry(++_liveFailures);
+                        else _liveNextSend = DateTime.UtcNow + RetryAfter(++_liveFailures);
                     }
                     // After a few minutes of failures the game's own ticks take over (a change, or
                     // the minute's heartbeat), so a closed session doesn't keep trying by itself.
-                    if (!ok && _liveFailures >= LiveGiveUp) return;
+                    if (_liveFailures >= LiveGiveUp) return;
                 }
             }
             catch (Exception e)
             {
                 _log.Warn("Live data failed: " + e.Message);
                 _liveProblem = "it failed: " + e.Message;
-                lock (_liveLock) _liveNextSend = DateTime.UtcNow + LiveRetry(++_liveFailures);
+                lock (_liveLock) _liveNextSend = DateTime.UtcNow + RetryAfter(++_liveFailures);
             }
             finally
             {
@@ -209,7 +205,7 @@ public sealed partial class TournamentSession
                 lock (_liveLock)
                 {
                     _liveBusy = false;
-                    again = _liveDesired != _liveSent && _liveDesired.Length > 0 && _liveFailures < LiveGiveUp;
+                    again = LiveOwed && _liveFailures < LiveGiveUp;
                 }
                 if (again) SendLive();      // something changed while this was finishing
             }

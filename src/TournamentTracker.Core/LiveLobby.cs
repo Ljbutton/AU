@@ -39,19 +39,20 @@ public sealed partial class TournamentSession
     /// <summary>The last word may still be tried once more at once when it fails (no tick may come to retry it).</summary>
     private bool _statusFinalRetry;
 
-    // The bot posts the live status itself when it can, so it can carry the colour menu
-    // (webhook messages can't have menus). Null until the webhook's channel is looked up.
-    private bool? _statusByBot;
+    /// <summary>
+    /// The status webhook's channel, where the bot posts the live status itself when it can, so it
+    /// can carry the colour menu (webhook messages can't have menus). Null until it's looked up; ""
+    /// when the bot can't post there (or the webhook doesn't say): it stays a webhook message.
+    /// </summary>
     private string? _statusChannel;
-    private bool _statusIdByBot;
 
-    /// <summary>The channel the current live message is in (null: the webhook's).</summary>
+    /// <summary>The channel the bot posted the current live message in (null: the webhook posted it).</summary>
     private string? _statusMessageChannel;
     private readonly ConcurrentDictionary<int, string> _crewEmojis = new();
 
     public string LinkMenuId { get; } = "tt-link:" + Guid.NewGuid().ToString("N").Substring(0, 12);
 
-    private bool LinkMenuWanted => _settings.AutoMute.IsConfigured && _settings.AutoMute.LinkMenu && (_state.StatusChannel != null || _statusByBot != false);
+    private bool LinkMenuWanted => _settings.AutoMute.IsConfigured && _settings.AutoMute.LinkMenu && (_state.StatusChannel != null || _statusChannel != "");
 
     /// <summary>A live message is kept: turned on in the settings with a channel for it, or a channel picked with /new.</summary>
     private bool LiveStatusOn => (_settings.LiveStatus && !string.IsNullOrWhiteSpace(StatusWebhook)) || (_state.StatusChannel != null && _settings.AutoMute.IsConfigured);
@@ -338,7 +339,6 @@ public sealed partial class TournamentSession
     /// </summary>
     private void ScheduleStatusFlush(bool repost = false)
     {
-        string url = StatusWebhook;
         lock (_postLock)
         {
             if (!repost)
@@ -346,187 +346,165 @@ public sealed partial class TournamentSession
                 if (_statusFlushQueued) return;
                 _statusFlushQueued = true;
             }
-            _postChain = _postChain.ContinueWith(async _ =>
-            {
-                var wait = _statusNextSend - DateTime.UtcNow;
-                if (!repost && wait > TimeSpan.Zero && wait < TimeSpan.FromSeconds(5)) await Task.Delay(wait).ConfigureAwait(false);
-
-                WebhookMessage? message;
-                string json;
-                string? id;
-                bool final;
-                lock (_postLock)
-                {
-                    if (!repost) _statusFlushQueued = false;
-                    final = _statusFinal;
-                    // A send that failed waits its turn (see PublishTick), not tried again on every change
-                    // meanwhile. The lobby-closed status doesn't wait: no tick may come after the wait.
-                    if (!repost && !final && _statusRetryAt != 0 && _clock().Ticks < _statusRetryAt) return;
-                    message = _statusDesired;
-                    json = _statusDesiredJson;
-                    id = _statusMessageId;
-                    if (message == null || (json == _statusSentJson && !repost))
-                    {
-                        NothingOwed();
-                        return;
-                    }
-                    if (_statusRejected != null && (_statusRejected == json || _statusRejected == MenuShape(message)))
-                    {
-                        _statusSentJson = json;      // it would fail the same way: wait for a change that matters
-                        NothingOwed();
-                        return;
-                    }
-                }
-                DiscordResult? refused = null;
-                // The last step didn't go through (and wasn't turned down for good): not sent.
-                bool failed = false;
-                // Discord's answer to editing the message in place: 404, someone deleted it (a new one is posted).
-                void Edited(DiscordResult edit)
-                {
-                    failed = !edit.Ok && edit.Status != 404 && edit.Status != 400;
-                    if (edit.Status == 404) id = null;
-                    else if (edit.Status == 400) refused = edit;
-                    else if (!edit.Ok) _log.Warn("Could not update the live status: " + edit);
-                }
-
-                try
-                {
-                    string? token = BotToken;
-                    bool byBot = false;
-                    string? chosen = _state.StatusChannel;
-                    if (token != null && _settings.AutoMute.IsConfigured && chosen != null)
-                    {
-                        byBot = true;          // the host picked this channel with /new
-                    }
-                    else if (token != null && _settings.AutoMute.IsConfigured && _settings.AutoMute.LinkMenu && _statusByBot != false && url.Length > 0)
-                    {
-                        if (_statusByBot == null)
-                        {
-                            _statusChannel = await _rest.WebhookChannelAsync(url).ConfigureAwait(false);
-                            _statusByBot = _statusChannel != null;
-                            if (_statusChannel == null) _log.Warn("Couldn't find the live status channel from its webhook; it stays a webhook message, without the colour menu.");
-                        }
-                        byBot = _statusByBot == true;
-                    }
-                    string? channelNow = byBot ? chosen ?? _statusChannel : null;
-                    if (id != null && (_statusIdByBot != byBot || _statusMessageChannel != channelNow))
-                    {
-                        // The message is somewhere else now (/new, or a switch of sender): remove the old one.
-                        if (_statusIdByBot && _statusMessageChannel != null && token != null)
-                            await _rest.DeleteMessageAsync(token, _statusMessageChannel, id).ConfigureAwait(false);
-                        else if (!_statusIdByBot && url.Length > 0)
-                            await _rest.DeleteWebhookMessageAsync(url, id).ConfigureAwait(false);
-                        id = null;
-                    }
-
-                    if (byBot)
-                    {
-                        string channel = channelNow!;
-                        if (repost && id != null)
-                        {
-                            await _rest.DeleteMessageAsync(token!, channel, id).ConfigureAwait(false);
-                            id = null;
-                        }
-                        if (id != null) Edited(await _rest.EditEmbedsAsync(token!, channel, id, message).ConfigureAwait(false));
-                        if (id == null && refused == null)
-                        {
-                            var created = await _rest.PostEmbedsAsync(token!, channel, message).ConfigureAwait(false);
-                            failed = !created.Ok && created.Status != 400 && created.Status != 403 && created.Status != 401;
-                            if (created.Ok) id = DiscordRest.MessageIdOf(created);
-                            else if (created.Status == 400) refused = created;
-                            else if (created.Status == 403 || created.Status == 401)
-                            {
-                                // The bot can't post there: back to the webhook, without the menu.
-                                _log.Warn("The bot can't post in the live status channel, so the colour menu is off. Give it Send Messages there to turn it on.");
-                                if (chosen != null)
-                                {
-                                    StatusProblem = "The bot isn't allowed to post in the channel you picked with /new. Give it View Channel and Send Messages there, then /new again.";
-                                    _state.StatusChannel = null;
-                                }
-                                _statusByBot = false;
-                                byBot = false;          // the next tick rebuilds the status without the menu
-                            }
-                            else _log.Warn("Could not post the live status: " + created);
-                        }
-                    }
-                    if (!byBot && url.Length > 0 && refused == null)
-                    {
-                        var plain = message.Components == null ? message : new WebhookMessage { Username = message.Username, Content = message.Content, Embeds = message.Embeds, AllowedMentions = message.AllowedMentions };
-                        if (repost && id != null)
-                        {
-                            await _rest.DeleteWebhookMessageAsync(url, id).ConfigureAwait(false);
-                            id = null;
-                        }
-                        if (id != null) Edited(await _rest.EditWebhookMessageAsync(url, id, plain).ConfigureAwait(false));
-                        if (id == null && refused == null)
-                        {
-                            var created = await _rest.ExecuteWebhookAsync(url, plain).ConfigureAwait(false);
-                            failed = !created.Ok && created.Status != 400;
-                            if (created.Ok) id = DiscordRest.MessageIdOf(created);
-                            else if (created.Status == 400) refused = created;
-                            else _log.Warn("Could not post the live status: " + created);
-                        }
-                    }
-                    _statusIdByBot = byBot;
-                    _statusMessageChannel = byBot ? channelNow : null;
-                }
-                catch (Exception e)
-                {
-                    failed = true;
-                    _log.Warn("Could not update the live status: " + e.Message);
-                }
-                finally
-                {
-                    lock (_postLock)
-                    {
-                        _statusMessageId = id;
-                        if (failed && refused == null)
-                        {
-                            // Not counted as sent, or the message would stay stale until the next change:
-                            // tried again in 5 s, then 10, 20, 40 and every minute while Discord keeps failing.
-                            // What the message shows now isn't known (a post may have failed after the old
-                            // one was found deleted), so the retry sends even if the status went back.
-                            _statusSentJson = "";
-                            _statusFailures++;
-                            var retryIn = TimeSpan.FromSeconds(Math.Min(60, 5 << Math.Min(_statusFailures - 1, 4)));
-                            Interlocked.Exchange(ref _statusRetryAt, (_clock() + retryIn).Ticks);
-                        }
-                        else
-                        {
-                            NothingOwed();
-                            _statusSentJson = json;
-                            if (refused != null)
-                            {
-                                // Turned down as it was: sending it again would fail the same way.
-                                bool menu = (refused.Body ?? "").IndexOf("COMPONENT", StringComparison.OrdinalIgnoreCase) >= 0;
-                                string rejected = menu ? MenuShape(message) ?? json : json;
-                                if (_statusRejected != rejected)
-                                    _log.Warn("Discord turned down the live status (" + refused + "). It isn't sent again until it changes.");
-                                _statusRejected = rejected;
-                            }
-                            else _statusRejected = null;
-                        }
-                        _statusNextSend = DateTime.UtcNow + StatusMinInterval;
-                    }
-                }
-
-                // A newer status arrived while this one was on the wire (a failed one waits for its retry).
-                bool again;
-                lock (_postLock)
-                {
-                    again = !failed && _statusDesiredJson != _statusSentJson;
-                    // The lobby-closed status failed: the game may be closing, and then no tick comes to
-                    // send it again. It's tried once more now (ShutdownAsync waits for that too).
-                    if (failed && final && _statusFinal && _statusFinalRetry)
-                    {
-                        _statusFinalRetry = false;
-                        again = true;
-                    }
-                }
-                if (again) ScheduleStatusFlush();
-            }, TaskScheduler.Default).Unwrap();
+            Chain(() => FlushStatusAsync(repost));
         }
     }
+
+    private async Task FlushStatusAsync(bool repost)
+    {
+        var wait = _statusNextSend - DateTime.UtcNow;
+        if (!repost && wait > TimeSpan.Zero && wait < TimeSpan.FromSeconds(5)) await Task.Delay(wait).ConfigureAwait(false);
+
+        WebhookMessage? message;
+        string json;
+        string? id;
+        bool final;
+        lock (_postLock)
+        {
+            if (!repost) _statusFlushQueued = false;
+            final = _statusFinal;
+            // A send that failed waits its turn (see PublishTick), not tried again on every change
+            // meanwhile. The lobby-closed status doesn't wait: no tick may come after the wait.
+            if (!repost && !final && _clock().Ticks < _statusRetryAt) return;
+            message = _statusDesired;
+            json = _statusDesiredJson;
+            id = _statusMessageId;
+            if (message == null || (json == _statusSentJson && !repost))
+            {
+                NothingOwed();
+                return;
+            }
+            if (_statusRejected != null && (_statusRejected == json || _statusRejected == MenuShape(message)))
+            {
+                _statusSentJson = json;      // it would fail the same way: wait for a change that matters
+                NothingOwed();
+                return;
+            }
+        }
+
+        string url = StatusWebhook;
+        // The step that didn't go through: turned down for good (HTTP 400), or worth trying again.
+        DiscordResult? refused = null;
+        bool failed = false;
+        void Posted(DiscordResult post)
+        {
+            if (post.Ok) id = DiscordRest.MessageIdOf(post);
+            else if (post.Status == 400) refused = post;
+            else
+            {
+                failed = true;
+                _log.Warn("Could not post the live status: " + post);
+            }
+        }
+
+        try
+        {
+            // Where the bot posts it: the channel the host picked with /new, else the webhook's own. Null: the webhook posts it.
+            string? chosen = _settings.AutoMute.IsConfigured ? _state.StatusChannel : null, channel = chosen;
+            if (chosen == null && _settings.AutoMute.IsConfigured && _settings.AutoMute.LinkMenu && url.Length > 0)
+            {
+                if (_statusChannel == null)
+                {
+                    _statusChannel = await _rest.WebhookChannelAsync(url).ConfigureAwait(false) ?? "";
+                    if (_statusChannel == "") _log.Warn("Couldn't find the live status channel from its webhook; it stays a webhook message, without the colour menu.");
+                }
+                if (_statusChannel != "") channel = _statusChannel;
+            }
+            string token = BotToken ?? "";
+
+            if (id != null && (repost || _statusMessageChannel != channel))
+            {
+                // Posted again at the bottom, or somewhere else now (/new, or a switch of sender): the old one goes.
+                if (_statusMessageChannel != null) await _rest.DeleteMessageAsync(token, _statusMessageChannel, id).ConfigureAwait(false);
+                else await _rest.DeleteWebhookMessageAsync(url, id).ConfigureAwait(false);
+                id = null;
+            }
+            if (id != null)
+            {
+                var edit = channel != null
+                    ? await _rest.EditEmbedsAsync(token, channel, id, message).ConfigureAwait(false)
+                    : await _rest.EditWebhookMessageAsync(url, id, WithoutMenu(message)).ConfigureAwait(false);
+                if (edit.Status == 404) id = null;        // someone deleted it: a new one is posted
+                else if (edit.Status == 400) refused = edit;
+                else if (!edit.Ok)
+                {
+                    failed = true;
+                    _log.Warn("Could not update the live status: " + edit);
+                }
+            }
+            if (id == null && channel != null)
+            {
+                var post = await _rest.PostEmbedsAsync(token, channel, message).ConfigureAwait(false);
+                if (post.Status is 401 or 403)
+                {
+                    // The bot can't post there: back to the webhook, without the menu (the next tick rebuilds the status without it).
+                    _log.Warn("The bot can't post in the live status channel, so the colour menu is off. Give it Send Messages there to turn it on.");
+                    if (chosen != null)
+                    {
+                        StatusProblem = "The bot isn't allowed to post in the channel you picked with /new. Give it View Channel and Send Messages there, then /new again.";
+                        _state.StatusChannel = null;
+                    }
+                    _statusChannel = "";
+                    channel = null;
+                }
+                else Posted(post);
+            }
+            if (id == null && channel == null && url.Length > 0) Posted(await _rest.ExecuteWebhookAsync(url, WithoutMenu(message)).ConfigureAwait(false));
+            _statusMessageChannel = channel;
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            _log.Warn("Could not update the live status: " + e.Message);
+        }
+
+        // A newer status arrived while this one was on the wire (a failed one waits for its retry).
+        bool again;
+        lock (_postLock)
+        {
+            _statusMessageId = id;
+            if (failed && refused == null)
+            {
+                // Not counted as sent, or the message would stay stale until the next change. What it
+                // shows now isn't known (a post may have failed after the old one was found deleted),
+                // so the retry sends even if the status went back.
+                _statusSentJson = "";
+                Interlocked.Exchange(ref _statusRetryAt, (_clock() + RetryAfter(++_statusFailures)).Ticks);
+            }
+            else
+            {
+                NothingOwed();
+                _statusSentJson = json;
+                string? rejected = null;
+                if (refused != null)
+                {
+                    // Turned down as it was: sending it again would fail the same way.
+                    rejected = refused.Body.Contains("COMPONENT", StringComparison.OrdinalIgnoreCase) ? MenuShape(message) ?? json : json;
+                    if (_statusRejected != rejected)
+                        _log.Warn("Discord turned down the live status (" + refused + "). It isn't sent again until it changes.");
+                }
+                _statusRejected = rejected;
+            }
+            _statusNextSend = DateTime.UtcNow + StatusMinInterval;
+
+            again = !failed && _statusDesiredJson != _statusSentJson;
+            // The lobby-closed status failed: the game may be closing, and then no tick comes to
+            // send it again. It's tried once more now (ShutdownAsync waits for that too).
+            if (failed && final && _statusFinal && _statusFinalRetry)
+            {
+                _statusFinalRetry = false;
+                again = true;
+            }
+        }
+        if (again) ScheduleStatusFlush();
+    }
+
+    /// <summary>The wait before trying again after this many failed sends in a row: 5 s, 10, 20, 40, then every minute.</summary>
+    private static TimeSpan RetryAfter(int failures) => TimeSpan.FromSeconds(Math.Min(60, 5 << Math.Min(failures - 1, 4)));
+
+    /// <summary>The status as a webhook can send it.</summary>
+    private static WebhookMessage WithoutMenu(WebhookMessage m) =>
+        new() { Username = m.Username, Content = m.Content, Embeds = m.Embeds, AllowedMentions = m.AllowedMentions };
 
     /// <summary>No failed status is waiting to be sent again (called with <see cref="_postLock"/> held).</summary>
     private void NothingOwed()
