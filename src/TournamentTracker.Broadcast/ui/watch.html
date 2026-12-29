@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="red">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,29 +10,17 @@
 /* The Watch page: every lobby at once for the production team, in Red Alert's look. Readable from a
    distance (sizes follow each card's width), and light on the browser: pictures are plain images
    swapped a few times a second, everything else is written once a second where it changed. */
-:root{
-  --hand:"Teko","Rajdhani","Arial Narrow",sans-serif;--round:"Segoe UI","Rajdhani",system-ui,sans-serif;--mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
-  --bg:#08080a;--panel:#141417;--panel-solid:#141417;--sunk:#1d1d22;--fg:#f4f4f6;--muted:#9a9aa4;--line:#2c2c33;--edge:#4a4a54;
-  --accent:#e10600;--accent-2:#a30400;--accent-fg:#fff;--hi:#e10600;--hi-soft:rgba(225,6,0,.16);--red:#e10600;--green:#1fbf4a;--amber:#ffc15a;--orange:#ff7a1a;
-}
-html,body{height:100%}
-body{display:block;overflow:hidden;background:radial-gradient(1200px 500px at 70% -10%,rgba(225,6,0,.10),transparent 60%),var(--bg);font:14px/1.35 var(--round)}
-button.b{font:600 18px/1 var(--hand);letter-spacing:.07em;text-transform:uppercase;padding:6px 12px 3px;border-radius:2px;border:1px solid var(--edge);background:#18181c;color:var(--fg);cursor:pointer}
-button.b:hover{background:#24242a;border-color:#6a6a75}
-button.b.primary{background:var(--red);border-color:var(--red);color:#fff}
-button.b.primary:hover{background:#ff1a12}
-button.b:disabled{opacity:.45;cursor:default}
-input{border-radius:2px;background:#0f0f12;border:1px solid var(--line);color:var(--fg);font:16px var(--round);padding:8px 10px}
-button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-offset:2px}
-.note{border-radius:2px}
-#toast{border-radius:2px;border:1px solid var(--edge);border-left:4px solid var(--red);background:#111114;font-size:15px}
+:root{--green:#1fbf4a;--amber:#ffc15a;--orange:#ff7a1a}
+body{display:block;font:14px/1.35 var(--round)}
+button.b:disabled{opacity:.45}
+input{font:16px var(--round);padding:8px 10px}
+#toast{font-size:15px}
 .sw{height:1.15em;width:auto;vertical-align:-.22em;margin-right:.2em}
-.who{white-space:nowrap}
 .logo-mark{width:30px;height:30px;flex:none}
-.brand{display:flex;align-items:center;gap:8px}
+.brand{gap:8px}
 .brand b{font:700 26px/1 "Teko",sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#fff;display:flex}
-.brand b span{color:#fff;background:var(--red);padding:2px 8px 0;margin-left:6px;transform:skewX(-12deg);display:inline-block}
-.brand i{font:600 11px/1 "Segoe UI",sans-serif;letter-spacing:.24em;color:var(--muted);font-style:normal;margin-left:8px;text-transform:uppercase}
+.brand b span{background:var(--red);padding:2px 8px 0;margin-left:6px;transform:skewX(-12deg)}
+.brand i{font:600 11px/1 var(--ui);letter-spacing:.24em;color:var(--muted);font-style:normal;margin-left:8px;text-transform:uppercase}
 
 /* ---- Sign-in ---- */
 .signin{position:fixed;inset:0;display:grid;place-items:center;padding:16px;overflow:auto}
@@ -45,15 +33,15 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 .si-card .fine{font-size:12.5px;color:var(--muted);margin:0}
 
 /* ---- The header: what's on stream, the caster's Preview, who you are ---- */
-.wh{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;padding:6px 14px 7px;background:linear-gradient(180deg,#000,#0d0d10);box-shadow:inset 0 -3px 0 var(--red);min-height:44px}
+.wh{gap:10px 16px;flex-wrap:wrap;padding:6px 14px 7px;background:linear-gradient(180deg,#000,#0d0d10);box-shadow:inset 0 -3px 0 var(--red);min-height:44px}
 .wh .tn{font:600 20px/1 var(--hand);letter-spacing:.06em;text-transform:uppercase;color:#fff;white-space:nowrap}
 .wh .tn small{color:var(--muted);font:600 13px/1 var(--round);letter-spacing:0;text-transform:none;margin-left:6px}
 .pill{display:flex;align-items:center;gap:8px;padding:3px 10px 2px 3px;background:#111114;border:1px solid var(--line);min-width:0;max-width:34vw}
-.pill .k{font:700 13px/1 "Segoe UI",sans-serif;letter-spacing:.14em;padding:5px 7px 4px;color:#fff;white-space:nowrap}
+.pill .k{font:700 13px/1 var(--ui);letter-spacing:.14em;padding:5px 7px 4px;color:#fff;white-space:nowrap}
 .pill.pgm .k{background:var(--red)}
 .pill.pvw .k{background:var(--green);color:#03140a}
 .pill b{font:600 19px/1.1 var(--hand);letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wh .sim{font:700 12px/1 "Segoe UI",sans-serif;letter-spacing:.14em;background:var(--amber);color:#111;padding:5px 8px 4px}
+.wh .sim{font:700 12px/1 var(--ui);letter-spacing:.14em;background:var(--amber);color:#111;padding:5px 8px 4px}
 .wh .me{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;white-space:nowrap}
 .wh .me b{color:#fff}
 .wh .me .b{font-size:15px;padding:4px 9px 2px}
@@ -74,10 +62,10 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 .wtag{position:absolute;left:0;top:0;display:flex;align-items:stretch;gap:0;max-width:100%}
 .wtag .no{font:700 1.5em/1 var(--hand);background:#000;color:#fff;padding:.18em .45em 0}
 .wtag .nm{font:700 1.5em/1 var(--hand);letter-spacing:.05em;text-transform:uppercase;background:rgba(0,0,0,.72);color:#fff;padding:.18em .5em 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wtag .tal{font:700 .78em/1 "Segoe UI",sans-serif;letter-spacing:.14em;padding:.55em .6em .45em;align-self:stretch;display:flex;align-items:center;white-space:nowrap}
+.wtag .tal{font:700 .78em/1 var(--ui);letter-spacing:.14em;padding:.55em .6em .45em;align-self:stretch;display:flex;align-items:center;white-space:nowrap}
 .wc.pgm .wtag .tal{background:var(--red);color:#fff}
 .wc.pvw .wtag .tal{background:var(--green);color:#03140a}
-.wex{position:absolute;right:0;top:0;font:700 .8em/1 "Segoe UI",sans-serif;letter-spacing:.12em;padding:.5em .65em .42em;text-transform:uppercase;background:rgba(0,0,0,.72);color:var(--muted)}
+.wex{position:absolute;right:0;top:0;font:700 .8em/1 var(--ui);letter-spacing:.12em;padding:.5em .65em .42em;text-transform:uppercase;background:rgba(0,0,0,.72);color:var(--muted)}
 .wex:empty{display:none}
 .wex.must{background:var(--red);color:#fff;animation:pulse 1.2s ease-in-out infinite}
 .wex.veryHigh{background:var(--orange);color:#120700}
@@ -100,7 +88,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 .wph{display:flex;gap:.5em;align-items:baseline;flex-wrap:wrap;font-size:.9em;color:var(--muted)}
 .wph .ph{font:700 1.25em/1 var(--hand);letter-spacing:.08em;text-transform:uppercase;color:#fff}
 .wph .ph.meeting{color:var(--amber)}
-.wph .hl{font:700 .78em/1 "Segoe UI",sans-serif;letter-spacing:.1em;padding:.3em .45em .25em;text-transform:uppercase}
+.wph .hl{font:700 .78em/1 var(--ui);letter-spacing:.1em;padding:.3em .45em .25em;text-transform:uppercase}
 .wph .hl.red{background:var(--red);color:#fff}
 .wph .hl.yellow{background:var(--amber);color:#111}
 .wph .hl:empty{display:none}
@@ -115,17 +103,17 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 .pc{display:inline-flex;align-items:center;gap:.15em;font-size:.8em;line-height:1.3;padding:.1em .4em .1em .2em;background:var(--sunk);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .pc.dead{opacity:.45;text-decoration:line-through;text-decoration-thickness:2px}
 .pc.imp{box-shadow:inset 0 0 0 1.5px #ff3b30;background:rgba(225,6,0,.16)}
-.pc.imp::after{content:"IMP";font:700 .72em/1 "Segoe UI",sans-serif;letter-spacing:.08em;color:#ff5a50;margin-left:.3em}
+.pc.imp::after{content:"IMP";font:700 .72em/1 var(--ui);letter-spacing:.08em;color:#ff5a50;margin-left:.3em}
 .wev{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.18em;overflow:hidden;min-height:0;flex:1}
 .wev li{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:.4em;align-items:baseline;font-size:.82em;line-height:1.3}
 .wev time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:.9em}
-.wev .k{font:700 .72em/1 "Segoe UI",sans-serif;letter-spacing:.08em;padding:.25em .35em .2em;background:#2c2c33;color:#fff;text-transform:uppercase}
+.wev .k{font:700 .72em/1 var(--ui);letter-spacing:.08em;padding:.25em .35em .2em;background:#2c2c33;color:#fff;text-transform:uppercase}
 .wev .k.kill{background:var(--red)}
 .wev .k.body,.wev .k.meeting{background:var(--amber);color:#111}
 .wev .k.eject,.wev .k.votes{background:#4b4bd6}
 .wev .k.end{background:var(--green);color:#03140a}
 .wev .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wev .none{color:var(--muted);font-size:.82em}
+.wev .none{color:var(--muted)}
 
 .wf{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3em .7em;align-items:center;align-content:start;padding:.4em .6em .45em;border-top:1px solid var(--line);min-height:0;overflow:hidden}
 .wwhy{font-size:.86em;color:var(--muted);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -144,7 +132,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 .chip{all:unset;cursor:pointer;font:600 15px/1 var(--round);padding:8px 12px;background:var(--sunk);border:1px solid var(--line);white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 .chip:hover{border-color:#6a6a75}
 .chip.on{background:var(--red);border-color:var(--red);color:#fff}
-.chip:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 .chooser .sub{font-size:12.5px;color:var(--muted);margin:2px 0 -4px}
 .chooser input{width:100%}
 .chooser .already{font-size:13px;color:var(--muted);display:grid;gap:3px}
