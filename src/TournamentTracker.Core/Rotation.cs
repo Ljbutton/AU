@@ -15,9 +15,6 @@ public sealed partial class TournamentSession
 
     public bool RotationOn => _settings.ImpostorRotation;
 
-    /// <summary>The impostors of this lobby's last counted game (player keys), whatever the round.</summary>
-    private List<string> _lastImpostors = new();
-
     /// <summary>
     /// Who should be impostor this game, or null when rotation is off. Picks
     /// <paramref name="count"/> player IDs from <paramref name="players"/> (the referee ghost left out).
@@ -27,7 +24,7 @@ public sealed partial class TournamentSession
         if (!RotationOn || count <= 0) return null;
         var eligible = WithoutReferee(players).Where(p => !p.Disconnected).ToList();
         if (eligible.Count <= count) return null;
-        return Rotation.Pick(eligible.Select(p => (p.PlayerId, p.Key)).ToList(), _lastImpostors, count, _rotationRandom, _settings.RepeatImpostorChance);
+        return Rotation.Pick(eligible.Select(p => (p.PlayerId, p.Key)).ToList(), _state.LastImpostors, count, _rotationRandom, _settings.RepeatImpostorChance);
     }
 
     /// <summary>A game counted (or uncounted, when voided): remember its impostors for the next pick.</summary>
@@ -35,8 +32,8 @@ public sealed partial class TournamentSession
     {
         if (!RotationOn) return;
         var keys = game.Players.Where(p => p.IsImpostor).Select(p => p.Key).ToList();
-        if (change > 0) _lastImpostors = keys;
-        else if (_lastImpostors.SequenceEqual(keys)) _lastImpostors = new List<string>();   // the last game was voided
+        if (change > 0) _state.LastImpostors = keys;
+        else if (_state.LastImpostors.SequenceEqual(keys)) _state.LastImpostors = new();   // the last game was voided
         SaveState();
     }
 }

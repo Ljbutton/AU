@@ -188,7 +188,7 @@ public class MultiHostTests : IDisposable
 
         Assert.Equal(2, s.Combined!.Store.GamesRecorded);
         Assert.Equal(2, s.Combined.Hosts);
-        var carl = s.Standings.Players.Values.Single(p => p.Name == "Carl");
+        var carl = s.Combined.Store.Players.Values.Single(p => p.Name == "Carl");
         Assert.Equal(2, carl.Games);                           // one game in each lobby
         Assert.Contains(channel.Messages, m => m.File != null && m.File.StartsWith("tt-game-LJ-1-"));
 

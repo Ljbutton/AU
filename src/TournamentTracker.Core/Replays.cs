@@ -52,20 +52,9 @@ public sealed partial class TournamentSession
     private void SaveReplay(ReplayRecorder replay, GameRecord game)
     {
         byte[] file = replay.Build(game);
-        string name = ReplayRecorder.FileNameFor(game);
-        TrySave(() => SafeFile.WriteAllBytes(Path.Combine(_gamesDir, name), file), "replay");
-
-        TrySave(PruneReplays, "old replays");
+        TrySave(() => SafeFile.WriteAllBytes(Path.Combine(_gamesDir, ReplayRecorder.FileNameFor(game)), file), "replay");
+        TrySave(() => ReplayLibrary.Find(new[] { _gamesDir }, int.MaxValue).Skip(ReplaysKept).ToList().ForEach(old => old.Delete()), "old replays");
     }
 
-    /// <summary>How many replays are kept on this PC (the newest).</summary>
     public const int ReplaysKept = 20;
-
-    private void PruneReplays()
-    {
-        var dir = new DirectoryInfo(_gamesDir);
-        if (!dir.Exists) return;
-        foreach (var old in ReplayLibrary.Find(new[] { dir.FullName }, int.MaxValue).Skip(ReplaysKept))
-            old.Delete();
-    }
 }

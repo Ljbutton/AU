@@ -24,7 +24,6 @@ public sealed partial class TournamentSession
     /// <summary>The live data's last good post (UTC) and, when the last try failed, why (for The Button's Home).</summary>
     private DateTime? _liveOkAt;
     private string? _liveProblem;
-    /// <summary>Sends in a row that didn't go through.</summary>
     private int _liveFailures;
     private const int LiveGiveUp = 6;
 
@@ -32,15 +31,15 @@ public sealed partial class TournamentSession
     private static TimeSpan LiveRetry(int failures) => TimeSpan.FromSeconds(Math.Min(60, 5 << Math.Min(Math.Max(failures, 1) - 1, 4)));
 
     /// <summary>The live data message for The Button: is it going out, and if not, why.</summary>
-    public object LiveDataState() => new
+    private object LiveDataState() => new
     {
         On = LivePublishOn,
-        Ago = _liveOkAt.HasValue ? (int?)Math.Max(0, (int)(DateTime.UtcNow - _liveOkAt.Value).TotalSeconds) : null,
+        Ago = _liveOkAt is { } at ? (int?)Math.Max(0, (int)(DateTime.UtcNow - at).TotalSeconds) : null,
         Problem = _liveProblem,
     };
 
     /// <summary>Discord's refusal of the live data message, in words that say what to do.</summary>
-    public static string LiveProblemOf(DiscordResult r)
+    private static string LiveProblemOf(DiscordResult r)
     {
         if (r.Status == 401) return "the bot token is invalid (was it reset?). Put the bot's current token in The Button (Settings → Your Discord) or ask for a new code.";
         if (r.Status == 403 || r.ErrorCode == 50001 || r.ErrorCode == 50013)
@@ -53,29 +52,28 @@ public sealed partial class TournamentSession
     private bool LivePublishOn =>
         _settings.PublishLive && _settings.Mode != TrackerMode.Standard && Shared != null && _settings.AutoMute.BotTokens.Count > 0;
 
-    private Dictionary<string, object?> LiveData(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players, string lobbyCode, string map)
+    private object LiveData()
     {
         var game = Tracker.Current;
-        bool playing = phase == VoicePhase.Tasks || phase == VoicePhase.Meeting;
-        var standings = OverlayStandings();
-        return new Dictionary<string, object?>
+        bool playing = _phase is VoicePhase.Tasks or VoicePhase.Meeting;
+        return new
         {
-            ["v"] = 1,
-            ["lobby"] = LobbyLabel(players),
-            ["tour"] = _settings.TournamentName,
-            ["round"] = Round,
-            ["played"] = GamesThisRound,
-            ["per"] = _settings.GamesPerRound,
-            ["adv"] = _settings.AdvanceCount,
-            ["phase"] = phase.ToString(),
-            ["map"] = map,
-            ["code"] = lobbyCode,
-            ["game"] = game?.Name,
+            v = 1,
+            lobby = LobbyLabel(),
+            tour = _settings.TournamentName,
+            round = Round,
+            played = GamesThisRound,
+            per = _settings.GamesPerRound,
+            adv = _settings.AdvanceCount,
+            phase = _phase.ToString(),
+            map = _map,
+            code = _lobbyCode,
+            game = game?.Name,
             // The host's game video (VDO.Ninja "id:password"), while they're sending it.
-            ["vdo"] = FeedForLive,
-            ["st"] = standings.Select(s => JsonSerializer.SerializeToElement(s, JsonAs.Camel)).Select(e => new[] { e.GetProperty("name").GetString(), e.GetProperty("points").GetString() }).ToList(),
+            vdo = FeedForLive,
+            st = OverlayStandings().Select(s => new[] { s.Name, s.Points }).ToList(),
             // name, colour, dead as players know it, really dead, impostor, tasks done, tasks total
-            ["p"] = WithoutReferee(players).Select(p => new object[]
+            p = WithoutReferee(Players).Select(p => new object[]
             {
                 p.Name, p.ColorId,
                 p.Disconnected || _knownDead.Contains(p.Key) ? 1 : 0,
@@ -84,18 +82,18 @@ public sealed partial class TournamentSession
                 playing && !p.IsImpostor ? p.TasksCompleted : 0,
                 playing && !p.IsImpostor ? p.TasksTotal : 0,
             }).ToList(),
-            ["f"] = game == null ? new List<object>() : game.Timeline.TakeLast(8)
-                .Select(e => (object)new[] { TimeSpan.FromSeconds(e.AtSeconds).ToString(@"m\:ss"), e.Kind, e.Text.Length > 140 ? e.Text.Substring(0, 140) : e.Text }).ToList(),
+            f = (game?.Timeline ?? new()).TakeLast(8)
+                .Select(e => new[] { Clock(e.AtSeconds), e.Kind, e.Text.Length > 140 ? e.Text.Substring(0, 140) : e.Text }).ToList(),
         };
     }
 
-    private void PublishLive(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players, string lobbyCode, string map)
+    private void PublishLive()
     {
         if (!LivePublishOn) return;
         var now = _clock();
         if (now < _liveNextBuild) return;
         _liveNextBuild = now.AddSeconds(1);
-        var data = LiveData(phase, players, lobbyCode, map);
+        var data = LiveData();
         Work.Post(() =>
         {
             string json = JsonSerializer.Serialize(data);

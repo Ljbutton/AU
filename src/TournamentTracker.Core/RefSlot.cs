@@ -9,7 +9,7 @@ namespace TournamentTracker;
 public sealed partial class TournamentSession
 {
     /// <summary>The referee's player key while the slot is on; null when off. Saved.</summary>
-    public string? RefSlotKey { get; private set; }
+    public string? RefSlotKey => _state.RefSlotKey;
 
     /// <summary>
     /// The referee's key while the slot really works: null in safe mode, where the mod leaves the
@@ -39,25 +39,19 @@ public sealed partial class TournamentSession
         if (arg != "on" && arg != "off")
         {
             Reply(RefSlotKey == null
-                ? $"Referee ghost slot is OFF. Turn on Referee ghost slot in The Button to be a ghost referee each game."
-                : $"Referee ghost slot is ON: you become a ghost each game. Turn it off in The Button to stop.", false);
+                ? "Referee ghost slot is OFF. Turn on Referee ghost slot in The Button to be a ghost referee each game."
+                : "Referee ghost slot is ON: you become a ghost each game. Turn it off in The Button to stop.");
             return;
         }
         if (Tracker.InGame)
         {
-            Reply("Change the referee slot in the lobby, between games.", false);
+            Reply("Change the referee slot in the lobby, between games.");
             return;
         }
-        if (arg == "off")
-        {
-            RefSlotKey = null;
-            SaveState();
-            Reply("Referee ghost slot OFF: you play normally.", false);
-            return;
-        }
-        RefSlotKey = sender.Key;
+        _state.RefSlotKey = arg == "on" ? sender.Key : null;
         SaveState();
-        Reply("Referee ghost slot ON: you become a ghost at the start of each game (never impostor, no tasks, not scored). " +
-              "Set the lobby to 11 players. Zoom out with the mouse wheel or + and -.", false);
+        Reply(arg == "off" ? "Referee ghost slot OFF: you play normally."
+            : "Referee ghost slot ON: you become a ghost at the start of each game (never impostor, no tasks, not scored). " +
+              "Set the lobby to 11 players. Zoom out with the mouse wheel or + and -.");
     }
 }

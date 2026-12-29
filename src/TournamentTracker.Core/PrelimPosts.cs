@@ -19,18 +19,15 @@ public sealed partial class TournamentSession
         public string Webhook { get; set; } = "";
     }
 
-    /// <summary>The public channel gets the game's results and timeline, and nothing else (no standings, no data).</summary>
-    private void PostPublic(WebhookMessage message) => Post(_settings.PublicWebhookUrl, message);
-
     /// <summary>Replaces this lobby's count in the private channel with a fresh one at the bottom.</summary>
     private void UpdatePrelimCount()
     {
         string url = _settings.StatsWebhookUrl;
-        if (_settings.Mode != TrackerMode.Preliminary || string.IsNullOrWhiteSpace(url)) return;
+        if (string.IsNullOrWhiteSpace(url)) return;
         Chain(async () =>
         {
             var games = LocalGames().Where(g => g.Mode == nameof(TrackerMode.Preliminary)).ToList();
-            string lobby = games.Count > 0 ? PrelimCount.LobbyOf(games.OrderByDescending(g => g.StartedUtc).First())
+            string lobby = games.MaxBy(g => g.StartedUtc) is { } newest ? PrelimCount.LobbyOf(newest)
                 : (_settings.ServerName.Length > 0 ? _settings.ServerName + " · " : "") + LobbyLabel();
             var message = PrelimCount.LobbyMessage(_settings.TournamentName, PrelimCount.Count(games, lobby));
 

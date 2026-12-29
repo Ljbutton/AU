@@ -12,16 +12,13 @@ public sealed partial class TournamentSession
 {
     private void OnGatewayReady()
     {
-        var state = _gateway?.State;
-        string? token = _settings.AutoMute.BotTokens.FirstOrDefault();
-        if (state?.ApplicationId == null || token == null) return;
-        string app = state.ApplicationId, guild = _settings.AutoMute.GuildId;
+        if (_gateway?.State.ApplicationId is not { } app || BotToken is not { } token) return;
         Task.Run(async () =>
         {
             try
             {
-                var result = await _rest.PutGuildCommandsAsync(token, app, guild, SlashCommands.Definitions()).ConfigureAwait(false);
-                if (!result.Ok) _log.Warn("Couldn't add /link to the Discord server: " + $"{result.Status} {result.Body}");
+                var result = await _rest.PutGuildCommandsAsync(token, app, _settings.AutoMute.GuildId, SlashCommands.Definitions()).ConfigureAwait(false);
+                if (!result.Ok) _log.Warn($"Couldn't add /link to the Discord server: {result.Status} {result.Body}");
             }
             catch (Exception e) { _log.Warn("Couldn't add /link to the Discord server: " + e.Message); }
             try { await LoadCrewEmojisAsync(token, app).ConfigureAwait(false); }
@@ -46,8 +43,7 @@ public sealed partial class TournamentSession
             if (have.TryGetValue(name, out var id)) { _crewEmojis[color] = id; continue; }
             var png = TournamentTracker.Overlay.OverlayServer.CrewHead(color);
             if (png == null) continue;
-            var made = await _rest.CreateAppEmojiAsync(token, app, name, png).ConfigureAwait(false);
-            if (made != null) _crewEmojis[color] = made;
+            if (await _rest.CreateAppEmojiAsync(token, app, name, png).ConfigureAwait(false) is { } made) _crewEmojis[color] = made;
         }
     }
 
@@ -55,43 +51,34 @@ public sealed partial class TournamentSession
     {
         bool menu = i.Command == "menu";
         // A colour menu: only this lobby's own live status message.
-        if (menu ? i.CustomId != _linkMenuId : i.Command != "link" && i.Command != "unlink" && i.Command != "new") return;
+        if (menu ? i.CustomId != LinkMenuId : i.Command is not ("link" or "unlink" or "new")) return;
         _mainThread.Enqueue(() =>
         {
             try
             {
                 string? answer = menu ? HandleLinkMenu(i) : i.Command == "new" ? HandleNewCommand(i) : HandleSlashCommand(i);
-                // Discord wants an answer within 3 seconds, so this doesn't wait behind other posts.
-                if (answer != null)
-                {
-                    Task.Run(() => _rest.RespondToInteractionAsync(i.Id, i.Token, answer));
-                    return;
-                }
-                // Not this lobby's to answer. If no lobby has answered in a moment, say why, so the
+                // Not this lobby's to answer: if no lobby has answered in a moment, say why, so the
                 // player doesn't just see "the application did not respond". Once another lobby
                 // has answered, Discord turns this one down, which is fine.
-                string fallback = SlashFallback(i);
+                string text = answer ?? SlashFallback(i);
+                // Discord wants an answer within 3 seconds, so this doesn't wait behind other posts.
                 Task.Run(async () =>
                 {
-                    await Task.Delay(FallbackDelay).ConfigureAwait(false);
-                    await _rest.RespondToInteractionAsync(i.Id, i.Token, fallback).ConfigureAwait(false);
+                    if (answer == null) await Task.Delay(FallbackDelay).ConfigureAwait(false);
+                    await _rest.RespondToInteractionAsync(i.Id, i.Token, text).ConfigureAwait(false);
                 });
             }
             catch (Exception e) { _log.Error((menu ? "Colour menu" : "/" + i.Command) + " failed: " + e.Message); }
         });
     }
 
-    /// <summary>
-    /// Someone picked a colour in this lobby's live status. Public for tests;
-    /// normally fed by the gateway.
-    /// </summary>
+    /// <summary>Someone picked a colour in this lobby's live status. Public for tests; normally fed by the gateway.</summary>
     public string HandleLinkMenu(Interaction i)
     {
-        string value = i.Values.FirstOrDefault() ?? "";
-        if (!int.TryParse(value, out int color)) return "That didn't work. Pick your colour again.";
+        if (!int.TryParse(i.Values.FirstOrDefault(), out int color)) return "That didn't work. Pick your colour again.";
         var player = WithoutReferee(Players).FirstOrDefault(p => p.ColorId == color && !p.Disconnected);
         if (player == null) return $"Nobody is {Colors.Name(color)} in the lobby now. Check your colour in Among Us and pick again.";
-        if (Links.Find(player.Key)?.DiscordUserId == i.UserId) return $"You're already linked to {player}.";
+        if (DiscordIdOf(player.Key) == i.UserId) return $"You're already linked to {player}.";
         string was = Link(player, i.UserId, i.UserName);
         Note($"Linked {player} to @{i.UserName}{was}.");
         return $"Linked you to {player}{was}. Automute will follow you from now on.";
@@ -108,12 +95,9 @@ public sealed partial class TournamentSession
     /// </summary>
     public string? HandleNewCommand(Interaction i)
     {
-        if (!_settings.AutoMute.IsConfigured || Players.Count == 0) return null;
-        var host = Players.FirstOrDefault(p => p.IsHost);
-        if (host == null) return null;
+        if (!_settings.AutoMute.IsConfigured || Players.FirstOrDefault(p => p.IsHost) is not { } host) return null;
         var hostLink = Links.Find(host.Key);
-        string? code = i.Option("code")?.Trim();
-        bool byCode = code != null && _lobbyCode.Length > 0 && code.Same(_lobbyCode);
+        bool byCode = _lobbyCode.Length > 0 && _lobbyCode.Same(i.Option("code")?.Trim());
         bool isHost = hostLink != null && hostLink.DiscordUserId == i.UserId;
         if (!isHost && !byCode) return null;
         if (!isHost && hostLink != null && !i.IsStaff)
@@ -126,33 +110,28 @@ public sealed partial class TournamentSession
             Links.Link(host.Key, host.Name, i.UserId, i.UserName);
             linked = $" You're linked to {host} now, so next time /new on its own is enough.";
         }
-        _statusChosen = i.ChannelId;
+        _state.StatusChannel = i.ChannelId;
         StatusProblem = null;
         SaveState();
         lock (_postLock) _statusSentJson = "";
         if (_statusDesired != null) ScheduleStatusFlush();
-        RefreshStatus(force: true);
-        string lobby = LobbyLabel();
-        return $"{(lobby.Length > 0 ? lobby + "'s lobby" : "Your lobby")} message is in this channel now (the old one is removed). Players pick their colour under it to link.{linked}";
+        RefreshStatus();
+        return $"{LobbyName("Your lobby")} message is in this channel now (the old one is removed). Players pick their colour under it to link.{linked}";
     }
 
     /// <summary>The answer when no open lobby could handle the command.</summary>
     public static string SlashFallback(Interaction i)
     {
         string? player = i.Option("player");
-        switch (i.Command)
+        return i.Command switch
         {
-            case "link":
-                bool colour = player != null && Colors.Parse(player).HasValue;
-                return $"Couldn't find \"{player}\" in any open lobby. /link works once you're in the Among Us lobby: " +
-                       (colour
-                           ? "a colour only works while you're in that lobby's voice channel, so join it or use your in-game name instead."
-                           : "join the lobby first, then use your in-game name exactly as it shows (or your colour, from the lobby's voice channel).");
-            case "new":
-                return "No open lobby is yours. Open your lobby in Among Us first. If you haven't linked yourself yet, use /new code: with your lobby code (it's on the lobby screen).";
-            default:
-                return "You aren't linked in any open lobby. Links are made per lobby, so /unlink while you're in the Among Us lobby.";
-        }
+            "link" => $"Couldn't find \"{player}\" in any open lobby. /link works once you're in the Among Us lobby: " +
+                      (Colors.Parse(player ?? "").HasValue
+                          ? "a colour only works while you're in that lobby's voice channel, so join it or use your in-game name instead."
+                          : "join the lobby first, then use your in-game name exactly as it shows (or your colour, from the lobby's voice channel)."),
+            "new" => "No open lobby is yours. Open your lobby in Among Us first. If you haven't linked yourself yet, use /new code: with your lobby code (it's on the lobby screen).",
+            _ => "You aren't linked in any open lobby. Links are made per lobby, so /unlink while you're in the Among Us lobby.",
+        };
     }
 
     /// <summary>
@@ -166,19 +145,18 @@ public sealed partial class TournamentSession
         if (other == i.UserId) other = null;
         string userId = other ?? i.UserId;
         string userName = other != null && i.ResolvedNames.TryGetValue(other, out var n) ? n : other ?? i.UserName;
-        string lobby = LobbyLabel();
-        string lobbyName = lobby.Length > 0 ? lobby + "'s lobby" : "this lobby";
 
-        var channel = GameVoiceChannel(Players);
-        bool inMyVoice = channel != null && Presence!.Members.Any(m => m.ChannelId == channel && (m.UserId == userId || m.UserId == i.UserId));
-        bool hostAsking = Players.Any(p => p.IsHost && Links.Find(p.Key)?.DiscordUserId == i.UserId);
+        var members = VoiceMembers;
+        var channel = GameVoiceChannel(members);
+        bool inMyVoice = channel != null && members!.Any(m => m.ChannelId == channel && (m.UserId == userId || m.UserId == i.UserId));
+        bool maySetOthers = i.IsStaff || Players.Any(p => p.IsHost && DiscordIdOf(p.Key) == i.UserId);
 
         if (i.Command == "unlink")
         {
             var link = Links.FindByDiscordId(userId);
             bool here = link != null && Players.Any(p => p.Key.Same(link.PlayerKey));
             if (!here && !inMyVoice) return null;
-            if (other != null && !i.IsStaff && !hostAsking) return "Only referees can unlink someone else.";
+            if (other != null && !maySetOthers) return "Only referees can unlink someone else.";
             if (link == null) return other != null ? $"@{userName} isn't linked." : "You aren't linked.";
             Unlink(link.PlayerKey);
             return other != null ? $"Unlinked @{userName} from {link.PlayerName}." : $"Unlinked you from {link.PlayerName}.";
@@ -189,15 +167,12 @@ public sealed partial class TournamentSession
         var player = FindPlayer(text);
         // A colour only means something in the lobby the person is in; a name is enough on its own.
         if (!inMyVoice && (player == null || byColour)) return null;
-        if (other != null && !i.IsStaff && !hostAsking) return "Only referees can link someone else. Use /link with your own in-game name.";
+        if (other != null && !maySetOthers) return "Only referees can link someone else. Use /link with your own in-game name.";
         if (player == null)
-        {
-            string who = string.Join(", ", Players.Select(p => p.ToString()));
-            return $"No one in {lobbyName} matches \"{text}\". Use your in-game name or colour: {who}.";
-        }
+            return $"No one in {LobbyName("this lobby")} matches \"{text}\". Use your in-game name or colour: {string.Join(", ", Players)}.";
         string was = Link(player, userId, userName);
         Note($"Linked {player} to @{userName}{was}.");
-        return $"Linked {(other != null ? "@" + userName : "you")} to {player} in {lobbyName}{was}. Automute will follow {(other != null ? "them" : "you")} from now on.";
+        return $"Linked {(other != null ? "@" + userName : "you")} to {player} in {LobbyName("this lobby")}{was}. Automute will follow {(other != null ? "them" : "you")} from now on.";
     }
 
     /// <summary>
@@ -209,29 +184,28 @@ public sealed partial class TournamentSession
     {
         if (args.Length < 2 || !int.TryParse(args[0], out int id))
         {
-            Reply("Type the player's Discord name after the @.", false);
+            Reply("Type the player's Discord name after the @.");
             return;
         }
         var player = Players.FirstOrDefault(p => p.PlayerId == id);
         if (player == null)
         {
-            Reply("That player isn't in the lobby any more.", false);
+            Reply("That player isn't in the lobby any more.");
+            return;
+        }
+        string guild = _settings.AutoMute.GuildId;
+        if (BotToken is not { } token || guild.Length == 0)
+        {
+            Reply("Linking needs a bot and a Discord server (from your setup code).");
             return;
         }
         string query = string.Join(" ", args.Skip(1)).Trim().TrimStart('@').Trim();
-        string? token = _settings.AutoMute.BotTokens.FirstOrDefault();
-        string guild = _settings.AutoMute.GuildId;
-        if (token == null || guild.Length == 0)
-        {
-            Reply("Linking needs a bot and a Discord server (from your setup code).", false);
-            return;
-        }
         if (query.Length == 0)
         {
-            Reply("Type the player's Discord name after the @.", false);
+            Reply("Type the player's Discord name after the @.");
             return;
         }
-        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingForApp = finished.Task;
         Task.Run(async () =>
         {
@@ -242,7 +216,7 @@ public sealed partial class TournamentSession
             {
                 _answeringApp = true;
                 try { FinishLink(player, query, found); }
-                finally { _answeringApp = false; finished.TrySetResult(true); }
+                finally { _answeringApp = false; finished.TrySetResult(); }
             });
         });
     }
@@ -250,33 +224,28 @@ public sealed partial class TournamentSession
     private void FinishLink(PlayerSnapshot player, string query, IReadOnlyList<GuildMember> found)
     {
         // An exact username or nickname wins; otherwise it has to be the only match.
-        var exact = found.Where(m => m.Username.Same(query)
-            || m.Nick.Same(query)
-            || m.GlobalName.Same(query)).ToList();
-        var pick = exact.Count == 1 ? exact[0] : exact.Count == 0 && found.Count == 1 ? found[0] : null;
-        if (pick == null)
+        var exact = found.Where(m => m.Username.Same(query) || m.Nick.Same(query) || m.GlobalName.Same(query)).ToList();
+        var picks = exact.Count > 0 ? exact : found;
+        if (picks.Count == 0) Reply($"Nobody called @{query} is in the Discord server.");
+        else if (picks.Count > 1) Reply($"More than one person matches @{query}: {string.Join(", ", found.Take(5).Select(m => "@" + m.Username))}. Type more of the name.");
+        else
         {
-            Reply(found.Count == 0
-                ? $"Nobody called @{query} is in the Discord server."
-                : $"More than one person matches @{query}: {string.Join(", ", found.Take(5).Select(m => "@" + m.Username))}. Type more of the name.", false);
-            return;
+            string was = Link(player, picks[0].Id, picks[0].Username);
+            Reply($"Linked {player} to @{picks[0].Username}{was}.");   // the host's own button: answered to The Button
         }
-        string was = Link(player, pick.Id, pick.Username);
-        Reply($"Linked {player} to @{pick.Username}{was}.", false);   // the host's own button: answered to The Button
     }
 
     /// <summary>unlink &lt;player id&gt;, from The Button.</summary>
     private void UnlinkCommand(string[] args)
     {
-        var player = args.Length > 0 && int.TryParse(args[0], out int id) ? Players.FirstOrDefault(p => p.PlayerId == id) : null;
-        var link = player == null ? null : Links.Find(player.Key);
-        if (player == null || link == null)
+        var player = int.TryParse(args.FirstOrDefault(), out int id) ? Players.FirstOrDefault(p => p.PlayerId == id) : null;
+        if (player == null || Links.Find(player.Key) is not { } link)
         {
-            Reply("That player isn't linked.", false);
+            Reply("That player isn't linked.");
             return;
         }
         Unlink(player.Key);
-        Reply($"Unlinked {player} from @{link.DiscordName}.", false);
+        Reply($"Unlinked {player} from @{link.DiscordName}.");
     }
 
     /// <summary>
@@ -288,7 +257,7 @@ public sealed partial class TournamentSession
         var taken = Links.Find(player.Key);
         string was = taken != null && taken.DiscordUserId != userId ? $" (replacing @{taken.DiscordName})" : "";
         Links.Link(player.Key, player.Name, userId, userName);
-        RefreshStatus(force: true);
+        RefreshStatus();
         return was;
     }
 
@@ -297,6 +266,6 @@ public sealed partial class TournamentSession
     {
         Links.Unlink(playerKey);
         _noAutoLink.Add(playerKey);
-        RefreshStatus(force: true);
+        RefreshStatus();
     }
 }

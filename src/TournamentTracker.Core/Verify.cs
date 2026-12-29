@@ -1,5 +1,4 @@
 using System.Globalization;
-using TournamentTracker.Discord;
 using TournamentTracker.Stats;
 
 namespace TournamentTracker;
@@ -17,9 +16,9 @@ public sealed partial class TournamentSession
     {
         public string Id { get; set; } = "";
         public bool RoundDone { get; set; }
-        /// <summary>Not saved: read back from the game's file when needed.</summary>
+        /// <summary>Not saved: read back from the game's own file.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
-        public GameRecord? Game { get; set; }
+        public GameRecord Game { get; set; } = null!;
     }
 
     private List<HeldGame>? _held;
@@ -39,13 +38,13 @@ public sealed partial class TournamentSession
             try
             {
                 // A broken file is kept as waiting.json.corrupt-… (its games are still in their own files).
-                var saved = SafeFile.ReadOrRecover(HeldPath, text => JsonSerializer.Deserialize<List<HeldGame>>(text),
-                    m => _log.Warn(m + " The games waiting to be verified start again from none.")) ?? new List<HeldGame>();
+                var saved = SafeFile.ReadOrRecover(HeldPath, text => JsonSerializer.Deserialize<List<HeldGame?>>(text),
+                    m => _log.Warn(m + " The games waiting to be verified start again from none.")) ?? new();
                 foreach (var h in saved)
                 {
-                    if (h == null) continue;
-                    h.Game = LoadGameFile(h.Id);
-                    if (h.Game != null) _held.Add(h);
+                    if (h == null || LoadGameFile(h.Id) is not { } game) continue;
+                    h.Game = game;
+                    _held.Add(h);
                 }
             }
             catch (Exception e) { _log.Warn("Couldn't read the games waiting to be verified: " + e.Message); }
@@ -53,7 +52,7 @@ public sealed partial class TournamentSession
         }
     }
 
-    public IReadOnlyList<GameRecord> WaitingGames => Held.Where(h => h.Game != null).Select(h => h.Game!).ToList();
+    public IReadOnlyList<GameRecord> WaitingGames => Held.Select(h => h.Game).ToList();
 
     private void SaveHeld() => TrySave(() => SafeFile.WriteAllText(HeldPath, JsonSerializer.Serialize(Held)), "games waiting to be verified");
 
@@ -61,25 +60,16 @@ public sealed partial class TournamentSession
     {
         Held.Add(new HeldGame { Id = game.Id, RoundDone = roundDone, Game = game });
         SaveHeld();
-        Reply($"Game {game.Name} is waiting for you: check it in The Button (Referee), then press Submit to send its points to Discord.", false);
+        Reply($"Game {game.Name} is waiting for you: check it in The Button (Referee), then press Submit to send its points to Discord.");
     }
 
     /// <summary>A game by its name ("LJ-3") or number ("3"): waiting, the last one, or from its file.</summary>
     private GameRecord? FindGame(string name)
     {
         name = name.Trim();
-        bool Is(GameRecord g) => g.Name.Same(name)
-                                 || g.GameNumber.ToString(CultureInfo.InvariantCulture) == name || g.Id == name;
-        var waiting = Held.FirstOrDefault(h => h.Game != null && Is(h.Game));
-        if (waiting != null) return waiting.Game;
-        if (LastGame != null && Is(LastGame)) return LastGame;
-        foreach (var f in LocalGameFiles())
-        {
-            // A hand-edited or broken file (e.g. no host) is skipped, not the end of the search.
-            try { if (ReadGameFile(f.FullName) is GameRecord g && Is(g)) return g; }
-            catch (Exception) { }
-        }
-        return null;
+        return WaitingGames.Append<GameRecord?>(LastGame).Concat(LocalGameFiles().Select(f => ReadGameFile(f.FullName)))
+            // (A hand-edited file can have no host.)
+            .FirstOrDefault(g => g?.Host != null && (g.Name.Same(name) || g.GameNumber.ToString(CultureInfo.InvariantCulture) == name || g.Id == name));
     }
 
     private bool IsWaiting(GameRecord game) => Held.Any(h => h.Id == game.Id);
@@ -88,68 +78,57 @@ public sealed partial class TournamentSession
     private void VerifyCommand(string[] args)
     {
         string which = args.FirstOrDefault() ?? "all";
-        var list = which.Equals("all", StringComparison.OrdinalIgnoreCase)
-            ? Held.ToList()
-            : Held.Where(h => h.Game != null && FindGame(which)?.Id == h.Id).ToList();
+        bool all = which.Same("all");
+        string? id = all ? null : FindGame(which)?.Id;
+        var list = Held.Where(h => all || h.Id == id).ToList();
         if (list.Count == 0)
         {
-            Reply(Held.Count == 0 ? "No games are waiting to be submitted." : $"Game {which} isn't waiting to be submitted.", false);
+            Reply(Held.Count == 0 ? "No games are waiting to be submitted." : $"Game {which} isn't waiting to be submitted.");
             return;
         }
-        int sent = 0, kept = 0;
         foreach (var h in list)
         {
             Held.Remove(h);
-            if (h.Game == null) continue;
-            if (h.Game.Voided) { kept++; continue; }     // voided before it was ever sent: Discord never hears of it
-            PostResults(h.Game, h.RoundDone);
-            sent++;
+            // One voided before it was ever sent: Discord never hears of it.
+            if (!h.Game.Voided) PostResults(h.Game, h.RoundDone);
         }
         SaveHeld();
+        int kept = list.Count(h => h.Game.Voided), sent = list.Count - kept;
         Reply(sent > 0
-            ? $"Submitted: {(list.Count == 1 ? "game " + list[0].Game?.Name : sent + " games")} sent to Discord." + (kept > 0 ? $" {kept} voided game{(kept == 1 ? "" : "s")} left off." : "")
-            : "Done: the voided game stays off Discord.", false);
+            ? $"Submitted: {(list.Count == 1 ? "game " + list[0].Game.Name : sent + " games")} sent to Discord." + (kept > 0 ? $" {kept.Of("voided game")} left off." : "")
+            : "Done: the voided game stays off Discord.");
     }
 
     /// <summary>void LJ-3 reason · unvoid LJ-3: any game, waiting or sent.</summary>
     private void VoidGameCommand(bool makeVoid, string[] args)
     {
-        if (args.Length == 0) { Reply("Which game? e.g. voidgame LJ-3 lobby restarted", false); return; }
-        var game = FindGame(args[0]);
-        if (game == null) { Reply($"No game {args[0]} on this PC.", false); return; }
-        VoidFinished(game, makeVoid, string.Join(" ", args.Skip(1)).Trim(), false);
+        if (args.Length == 0) { Reply("Which game? e.g. voidgame LJ-3 lobby restarted"); return; }
+        if (FindGame(args[0]) is { } game) VoidFinished(game, makeVoid, string.Join(" ", args.Skip(1)).Trim());
+        else Reply($"No game {args[0]} on this PC.");
     }
 
-    private void SetVoid(GameRecord game, bool makeVoid, string reason)
-    {
-        ApplyVoid(game, makeVoid, reason);
-        if (LastGame != null && LastGame.Id == game.Id && !ReferenceEquals(LastGame, game)) { LastGame.Voided = game.Voided; LastGame.VoidReason = game.VoidReason; }
-        SaveStatsAndGame(game);
-        _points = null;
-    }
-
-    /// <summary>adjust LJ-3 &lt;player key&gt; &lt;+/-points&gt; reason: a referee's change to one player's points in one game.</summary>
     /// <summary>A referee change can be any amount written with up to 3 significant figures (0.125, 1.25, 12.5, 125).</summary>
     public static bool ThreeSigFigs(double value) =>
         value != 0 && double.Parse(value.ToString("G3", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) == value;
 
+    /// <summary>adjust LJ-3 &lt;player key&gt; &lt;+/-points&gt; reason: a referee's change to one player's points in one game.</summary>
     private void AdjustCommand(string[] args)
     {
-        if (args.Length < 3) { Reply("adjust <game> <player> <points> [reason], e.g. adjust LJ-3 Red -2 left early", false); return; }
+        if (args.Length < 3) { Reply("adjust <game> <player> <points> [reason], e.g. adjust LJ-3 Red -2 left early"); return; }
         var game = FindGame(args[0]);
-        if (game == null) { Reply($"No game {args[0]} on this PC.", false); return; }
+        if (game == null) { Reply($"No game {args[0]} on this PC."); return; }
         var player = game.ByKey(args[1])
                      ?? game.Players.FirstOrDefault(p => p.Name.Same(args[1]))
                      ?? game.Players.FirstOrDefault(p => Colors.Name(p.ColorId).Same(args[1]));
-        if (player == null) { Reply($"No player {args[1]} in game {game.Name}.", false); return; }
+        if (player == null) { Reply($"No player {args[1]} in game {game.Name}."); return; }
         if (!double.TryParse(args[2].Replace("+", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double change) || change == 0 || Math.Abs(change) > 1000)
         {
-            Reply($"\"{args[2]}\" isn't a number of points (e.g. 2 or -1.5).", false);
+            Reply($"\"{args[2]}\" isn't a number of points (e.g. 2 or -1.5).");
             return;
         }
         if (!ThreeSigFigs(change))
         {
-            Reply($"\"{args[2]}\" has more than 3 significant figures. Use e.g. 0.125, 1.25, 12.5 or 125.", false);
+            Reply($"\"{args[2]}\" has more than 3 significant figures. Use e.g. 0.125, 1.25, 12.5 or 125.");
             return;
         }
         string reason = string.Join(" ", args.Skip(3)).Trim();
@@ -158,14 +137,14 @@ public sealed partial class TournamentSession
         bool counted = game.Counted;
         if (counted) Store.Remove(game);
         player.PointBreakdown.Add(new PointLine(PointLine.RefereeRule(reason), change));
-        player.Points = player.Points + change;
+        player.Points += change;
         if (counted) Store.Apply(game);
         SaveStatsAndGame(game);
         _points = null;
         string what = $"{player.Name} {(change > 0 ? "+" : "")}{change.ToString("0.###", CultureInfo.InvariantCulture)} in game {game.Name}{(reason.Length > 0 ? " (" + reason + ")" : "")}";
-        if (IsWaiting(game)) { Reply($"Points changed: {what}. Still waiting for Submit.", false); return; }
-        Reply($"Points changed: {what}.", false);
-        AnnounceVoid(game, $"Referee · points changed: {what}.");
+        if (IsWaiting(game)) { Reply($"Points changed: {what}. Still waiting for Submit."); return; }
+        Reply($"Points changed: {what}.");
+        AnnounceChange(game, $"Referee · points changed: {what}.");
     }
 
     /// <summary>
@@ -188,24 +167,24 @@ public sealed partial class TournamentSession
         SaveHeld();
         Store = new StatsStore { Tournament = _settings.TournamentName };
         TrySave(() => Store.Save(_statsPath), "stats");
-        _roundGames.Clear();
+        _state.RoundGames.Clear();
         SaveState();
         LastGame = null;
-        lock (_localGameCache) _localGameCache.Clear();
-        _localGames = new List<(FileInfo, GameRecord?)>();
+        _localGames = new();
         _points = null;
-        Reply($"All points reset: {games} game{(games == 1 ? "" : "s")} put away (in the games folder, under \"reset\"). Discord wasn't changed.", false);
+        Reply($"All points reset: {games.Of("game")} put away (in the games folder, under \"reset\"). Discord wasn't changed.");
     }
 
     /// <summary>The games for the Referee tab: waiting first, then the newest sent ones.</summary>
     private object GamesForApp()
     {
-        var waiting = Held.Where(h => h.Game != null).Select(h => GameForApp(h.Game!, true)).ToList();
-        var ids = new HashSet<string>(Held.Select(h => h.Id));
-        var recent = _localGames.Where(x => x.Game != null && !ids.Contains(x.Game.Id))
-            .Select(x => x.Game!).OrderByDescending(g => g.EndedUtc ?? g.StartedUtc).Take(12)
-            .Select(g => GameForApp(g, false)).ToList();
-        return new { Waiting = waiting, Recent = recent, Holds = PostsResults && _settings.VerifyResults };
+        return new
+        {
+            Waiting = WaitingGames.Select(g => GameForApp(g, true)).ToList(),
+            Recent = LocalGamesRead.Where(g => !IsWaiting(g)).OrderByDescending(g => g.EndedUtc ?? g.StartedUtc).Take(12)
+                .Select(g => GameForApp(g, false)).ToList(),
+            Holds = PostsResults && _settings.VerifyResults,
+        };
     }
 
     private object GameForApp(GameRecord g, bool waiting) => new
@@ -214,7 +193,7 @@ public sealed partial class TournamentSession
         g.Name,
         g.Round,
         g.Map,
-        Winner = g.Winner,
+        g.Winner,
         g.Voided,
         g.VoidReason,
         Waiting = waiting,

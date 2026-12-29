@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using TournamentTracker.Discord;
 using TournamentTracker.Voice;
 
@@ -9,7 +10,6 @@ public sealed partial class TournamentSession
     private static readonly TimeSpan StatusMinInterval = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan AutoLinkInterval = TimeSpan.FromSeconds(2);
 
-    private VoicePhase _lastPhase = VoicePhase.Menu;
     private readonly HashSet<string> _knownDead = new();
     private readonly HashSet<string> _noAutoLink = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _nextAutoLink;
@@ -27,11 +27,7 @@ public sealed partial class TournamentSession
     private bool _statusFlushQueued;
     private bool _statusClosed = true;
     private DateTime _statusNextSend;
-    /// <summary>
-    /// Sends in a row that didn't go through (Discord down, slow, or rate limited past the
-    /// retries). The status isn't counted as sent; it's tried again on a timer, less often while
-    /// it keeps failing.
-    /// </summary>
+    /// <summary>Sends in a row that didn't go through (Discord down, slow, or rate limited past the retries): tried again on a timer, less and less often.</summary>
     private int _statusFailures;
     /// <summary>When a failed status is due to be tried again (session clock ticks; 0: nothing owed).</summary>
     private long _statusRetryAt;
@@ -43,37 +39,22 @@ public sealed partial class TournamentSession
     /// <summary>The last word may still be tried once more at once when it fails (no tick may come to retry it).</summary>
     private bool _statusFinalRetry;
 
-    /// <summary>A failed status send is due again (checked on every publish tick, without the lock).</summary>
-    private bool StatusRetryDue
-    {
-        get
-        {
-            long at = Interlocked.Read(ref _statusRetryAt);
-            return at != 0 && _clock().Ticks >= at;
-        }
-    }
-
     // The bot posts the live status itself when it can, so it can carry the colour menu
     // (webhook messages can't have menus). Null until the webhook's channel is looked up.
     private bool? _statusByBot;
     private string? _statusChannel;
     private bool _statusIdByBot;
 
-    /// <summary>The channel the host picked with /new (the bot posts there); null = the status webhook's channel.</summary>
-    private string? _statusChosen;
-
     /// <summary>The channel the current live message is in (null: the webhook's).</summary>
     private string? _statusMessageChannel;
-    private readonly string _linkMenuId = "tt-link:" + Guid.NewGuid().ToString("N").Substring(0, 12);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> _crewEmojis = new();
+    private readonly ConcurrentDictionary<int, string> _crewEmojis = new();
 
-    /// <summary>The ID of this lobby's colour menu in the live status.</summary>
-    public string LinkMenuId => _linkMenuId;
+    public string LinkMenuId { get; } = "tt-link:" + Guid.NewGuid().ToString("N").Substring(0, 12);
 
-    private bool LinkMenuWanted => _settings.AutoMute.IsConfigured && _settings.AutoMute.LinkMenu && (_statusChosen != null || _statusByBot != false);
+    private bool LinkMenuWanted => _settings.AutoMute.IsConfigured && _settings.AutoMute.LinkMenu && (_state.StatusChannel != null || _statusByBot != false);
 
     /// <summary>A live message is kept: turned on in the settings with a channel for it, or a channel picked with /new.</summary>
-    private bool LiveStatusOn => (_settings.LiveStatus && !string.IsNullOrWhiteSpace(StatusWebhook)) || (_statusChosen != null && _settings.AutoMute.IsConfigured);
+    private bool LiveStatusOn => (_settings.LiveStatus && !string.IsNullOrWhiteSpace(StatusWebhook)) || (_state.StatusChannel != null && _settings.AutoMute.IsConfigured);
 
     /// <summary>The Among Us server region the host is on (set by the plugin; "North America"…).</summary>
     public string Server { get; set; } = "";
@@ -85,46 +66,47 @@ public sealed partial class TournamentSession
     /// </param>
     public void VoiceTick(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players, string lobbyCode = "", string map = "", bool publish = true)
     {
-        // Back in the lobby or the menus: the game is over, and safe mode (held for it since its
-        // roles were handed out) follows the host's choice again.
-        if (phase == VoicePhase.Lobby || phase == VoicePhase.Menu) SafeMode?.ReleaseGame();
+        // The game is over: safe mode, held for it since its roles were handed out, follows the host's choice again.
+        if (phase is VoicePhase.Lobby or VoicePhase.Menu) SafeMode?.ReleaseGame();
+        TrackKnownDeaths(phase, players);
         bool changed = phase != _phase || lobbyCode != _lobbyCode || players.Count != Players.Count;
         Players = players;
         _phase = phase;
         _lobbyCode = lobbyCode;
         _map = map;
         foreach (var p in players) Links.Touch(p.Key, p.Name);
-        TrackKnownDeaths(phase, players);
 
         // Who's in voice, copied once for the whole tick (each read of Members copies the roster).
-        var members = Presence != null && Presence.Connected ? Presence.Members : null;
+        var members = VoiceMembers;
         // Someone whose mute waited for them to come back to voice gets it now.
         if (members != null && _dispatcher != null && _dispatcher.WaitingForVoice) _dispatcher.InVoice(members.Select(m => m.UserId));
 
-        var channel = GameVoiceChannel(players, members);
+        var channel = GameVoiceChannel(members);
         // Not hosting (in the menus, or a player in someone else's lobby, even with the mod): the
         // people in voice aren't this game's spectators, and their voice is the host's to set.
-        var spectators = channel == null || phase == VoicePhase.Menu ? null : Spectators(channel, players, members!);
-        // The referee ghost is never muted: take them out of the players and the spectators.
-        string? refKey = ActiveRefSlotKey;
-        string? referee = refKey == null ? null : Links.Find(refKey)?.DiscordUserId;
-        if (referee != null) spectators?.Remove(referee);
-        var playing = WithoutReferee(players);
+        // The referee ghost isn't one either: never muted.
+        List<string>? spectators = null;
+        if (channel != null && phase != VoicePhase.Menu)
+        {
+            var linked = LinkedIds();
+            spectators = members!.Where(m => m.ChannelId == channel && !m.IsBot && !linked.Contains(m.UserId)).Select(m => m.UserId).ToList();
+            if (ActiveRefSlotKey is { } refKey && DiscordIdOf(refKey) is { } referee) spectators.Remove(referee);
+        }
 
-        if (phase == VoicePhase.Lobby && _settings.AutoMute.AutoLinkByName) AutoLink(players, channel, members);
+        if (phase == VoicePhase.Lobby && _settings.AutoMute.AutoLinkByName) AutoLink(channel, members);
 
         // Referee mode is for the lobby; a game starting ends it so meetings aren't silenced.
         if (AutoMute != null && AutoMute.RefereeMode && phase == VoicePhase.Tasks)
         {
             AutoMute.StopRefereeMode();
-            Reply("Referee mode ended because the game started.", false);
+            Reply("Referee mode ended because the game started.");
         }
-        AutoMute?.Update(phase, playing, spectators);
-        TalkingVoiceChannel = TalkingChannel(phase, players, members);
+        AutoMute?.Update(phase, WithoutReferee(players), spectators);
+        // The bot listens for who's talking in the host's channel: it follows them when they move, and leaves when they stop hosting.
+        TalkingVoiceChannel = _settings.AutoMute.ShowTalking && phase != VoicePhase.Menu ? HostVoiceChannel(members) : null;
         _gateway?.WantVoice(TalkingVoiceChannel);
         _tickSpectators = spectators?.Count ?? 0;
         _tickChanged |= changed;
-        _lastPhase = phase;
         if (publish) PublishTick();
     }
 
@@ -136,92 +118,56 @@ public sealed partial class TournamentSession
     {
         bool changed = _tickChanged;
         _tickChanged = false;
-        var phase = _phase;
-        var players = Players;
-        UpdateStatus(phase, players, _lobbyCode, _map, _tickSpectators);
+        UpdateStatus();
         // A status Discord didn't take is sent again once its wait is over (the game's ticks
         // drive it, so a closed session stops trying).
-        if (LiveStatusOn && StatusRetryDue) ScheduleStatusFlush();
-        UpdateOverlay(phase, players, _map);
-        PublishLive(phase, players, _lobbyCode, _map);
+        long retryAt = Interlocked.Read(ref _statusRetryAt);
+        if (LiveStatusOn && retryAt != 0 && _clock().Ticks >= retryAt) ScheduleStatusFlush();
+        UpdateOverlay();
+        PublishLive();
         RefreshStatus(force: changed);
     }
 
     /// <summary>
     /// Deaths everyone in the game already knows about: bodies are revealed at a meeting,
     /// ejections when it ends, and everything at game over. Keeps the status from spoiling kills.
+    /// (Called before <see cref="_phase"/> moves on: the last tick's phase is needed.)
     /// </summary>
     private void TrackKnownDeaths(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players)
     {
-        bool reveal = phase == VoicePhase.Meeting || phase == VoicePhase.GameOver
-            || (phase == VoicePhase.Tasks && _lastPhase == VoicePhase.Meeting);
-        if (phase == VoicePhase.Lobby || phase == VoicePhase.Menu) _knownDead.Clear();
-        else if (reveal)
+        if (phase is VoicePhase.Lobby or VoicePhase.Menu) _knownDead.Clear();
+        else if (phase != VoicePhase.Tasks || _phase == VoicePhase.Meeting)
             foreach (var p in players.Where(p => p.IsDead)) _knownDead.Add(p.Key);
     }
 
     // ---- Voice channel -------------------------------------------------------------
 
+    /// <summary>Who's in voice in the server (null: not known, the bot isn't connected).</summary>
+    private IReadOnlyList<VoiceMember>? VoiceMembers => Presence is { Connected: true } ? Presence.Members : null;
+
+    private HashSet<string> LinkedIds() => Players.Select(p => DiscordIdOf(p.Key)).OfType<string>().ToHashSet();
+
+    private string? HostVoiceChannel(IReadOnlyList<VoiceMember>? members) =>
+        Players.FirstOrDefault(p => p.IsHost) is { } host && DiscordIdOf(host.Key) is { } id ? members?.FirstOrDefault(m => m.UserId == id)?.ChannelId : null;
+
     /// <summary>
     /// The configured voice channel; else the one the host is in (if the host is linked);
     /// else the one most linked players are in.
     /// </summary>
-    private string? GameVoiceChannel(IReadOnlyList<PlayerSnapshot> players) =>
-        GameVoiceChannel(players, Presence != null && Presence.Connected ? Presence.Members : null);
-
-    /// <param name="members">Who's in voice (null: not known, the bot isn't connected).</param>
-    private string? GameVoiceChannel(IReadOnlyList<PlayerSnapshot> players, IReadOnlyList<VoiceMember>? members)
+    private string? GameVoiceChannel(IReadOnlyList<VoiceMember>? members)
     {
         if (members == null) return null;
         if (_settings.AutoMute.VoiceChannelId.Length > 0) return _settings.AutoMute.VoiceChannelId;
-        var host = players.FirstOrDefault(p => p.IsHost);
-        var hostId = host == null ? null : Links.Find(host.Key)?.DiscordUserId;
-        var hostChannel = hostId == null ? null : members.FirstOrDefault(m => m.UserId == hostId)?.ChannelId;
-        if (hostChannel != null) return hostChannel;
-        var linked = new HashSet<string>(players.Select(p => Links.Find(p.Key)?.DiscordUserId).Where(id => id != null)!);
-        return members
-            .Where(m => linked.Contains(m.UserId))
-            .GroupBy(m => m.ChannelId)
-            .OrderByDescending(g => g.Count())
-            .Select(g => g.Key)
-            .FirstOrDefault();
-    }
-
-    // ---- Who's talking ---------------------------------------------------------------------
-
-    /// <summary>
-    /// Where the bot listens for who's talking: the host's voice channel while they host (the bot
-    /// follows them when they move, and leaves when they leave voice or stop hosting).
-    /// </summary>
-    private string? TalkingChannel(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players, IReadOnlyList<VoiceMember>? members)
-    {
-        if (!_settings.AutoMute.ShowTalking || phase == VoicePhase.Menu || members == null) return null;
-        var host = players.FirstOrDefault(p => p.IsHost);
-        string? hostId = host == null ? null : Links.Find(host.Key)?.DiscordUserId;
-        if (string.IsNullOrEmpty(hostId)) return null;
-        return members.FirstOrDefault(m => m.UserId == hostId)?.ChannelId;
+        if (HostVoiceChannel(members) is { } hostChannel) return hostChannel;
+        var linked = LinkedIds();
+        return members.Where(m => linked.Contains(m.UserId)).GroupBy(m => m.ChannelId).MaxBy(g => g.Count())?.Key;
     }
 
     /// <summary>The voice channel the bot is asked to sit in (null: out of voice). Public for tests.</summary>
     public string? TalkingVoiceChannel { get; private set; }
 
-    /// <summary>This player (their key) is linked to Discord and talking right now.</summary>
-    public bool IsTalking(string playerKey)
-    {
-        var state = Presence as VoicePresenceState ?? _gateway?.State;
-        if (state == null || !_settings.AutoMute.ShowTalking) return false;
-        string? id = Links.Find(playerKey)?.DiscordUserId;
-        return !string.IsNullOrEmpty(id) && state.IsTalking(id!);
-    }
-
-    private List<string> Spectators(string channel, IReadOnlyList<PlayerSnapshot> players, IReadOnlyList<VoiceMember> members)
-    {
-        var playing = new HashSet<string>(players.Select(p => Links.Find(p.Key)?.DiscordUserId).Where(id => id != null)!);
-        return members
-            .Where(m => m.ChannelId == channel && !m.IsBot && !playing.Contains(m.UserId))
-            .Select(m => m.UserId)
-            .ToList();
-    }
+    public bool IsTalking(string playerKey) =>
+        _settings.AutoMute.ShowTalking && PresenceState is { } state && DiscordIdOf(playerKey) is { } id && state.IsTalking(id);
 
     // ---- Auto-link ---------------------------------------------------------------------
 
@@ -229,7 +175,7 @@ public sealed partial class TournamentSession
     /// Links unlinked players whose in-game name matches exactly one person in voice
     /// (by server nickname, display name or username, ignoring case, spaces and symbols).
     /// </summary>
-    private void AutoLink(IReadOnlyList<PlayerSnapshot> players, string? channel, IReadOnlyList<VoiceMember>? members)
+    private void AutoLink(string? channel, IReadOnlyList<VoiceMember>? members)
     {
         if (members == null) return;
         var now = _clock();
@@ -239,7 +185,7 @@ public sealed partial class TournamentSession
         var candidates = members
             .Where(m => !m.IsBot && (channel == null || m.ChannelId == channel) && Links.FindByDiscordId(m.UserId) == null)
             .ToList();
-        foreach (var p in players)
+        foreach (var p in Players)
         {
             if (Links.Find(p.Key) != null || _noAutoLink.Contains(p.Key)) continue;
             string name = NormalizeName(p.Name);
@@ -261,24 +207,24 @@ public sealed partial class TournamentSession
     private string StatusWebhook =>
         _settings.StatusWebhookUrl.Length > 0 ? _settings.StatusWebhookUrl : _settings.StatsWebhookUrl;
 
-    private void UpdateStatus(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players, string lobbyCode, string map, int spectators)
+    private void UpdateStatus()
     {
         if (!LiveStatusOn)
         {
-            _statusInputsKnown = false;
+            _statusInputs = null;
             return;
         }
-        if (phase == VoicePhase.Menu)
+        if (_phase == VoicePhase.Menu)
         {
             // Not hosting any more: one last update saying so, then stop.
-            if (!_statusClosed) CloseStatus();
+            CloseStatus();
             return;
         }
         if (_statusClosed)
         {
             // A new lobby gets a new message; the old one keeps saying the lobby closed.
             _statusClosed = false;
-            _statusInputsKnown = false;
+            _statusInputs = null;
             lock (_postLock)
             {
                 _statusMessageId = null;
@@ -288,47 +234,44 @@ public sealed partial class TournamentSession
 
         // This runs on the game's main thread several times a second, and almost always nothing
         // the message shows has changed: compare a cheap fingerprint before building it.
-        int inputs = StatusInputs(phase, players, lobbyCode, map, spectators);
-        if (_statusInputsKnown && inputs == _statusInputs) return;
+        int inputs = StatusInputs();
+        if (inputs == _statusInputs) return;
         _statusInputs = inputs;
-        _statusInputsKnown = true;
 
-        var info = new StatusInfo
+        SetStatus(StatusFormatter.Build(new StatusInfo
         {
-            Phase = phase,
-            Label = LobbyLabel(players),
-            Round = _settings.Mode == TrackerMode.Tournament ? Round : 0,
-            LobbyCode = lobbyCode,
-            Map = map,
+            Phase = _phase,
+            Label = LobbyLabel(),
+            Round = InTournament ? Round : 0,
+            LobbyCode = _lobbyCode,
+            Map = _map,
             Server = StatusFormatter.ShortServer(Server),
             AutoMuteOn = AutoMute?.Enabled,
-            Spectators = spectators,
-            SpectatorsMuted = AutoMute != null && AutoMute.Enabled && _settings.AutoMute.MuteSpectators,
-            RefereeMode = AutoMute != null && AutoMute.Enabled && AutoMute.RefereeMode,
+            Spectators = _tickSpectators,
+            SpectatorsMuted = AutoMute is { Enabled: true, MuteSpectators: true },
+            RefereeMode = AutoMute is { Enabled: true, RefereeMode: true },
             CommandPrefix = _settings.CommandPrefix,
-            Referee = ActiveRefSlotKey is { } refKey ? players.FirstOrDefault(p => p.Key == refKey) : null,
+            Referee = ActiveRefSlotKey is { } refKey ? Players.FirstOrDefault(p => p.Key == refKey) : null,
             Emojis = _crewEmojis,
-            LinkMenuId = LinkMenuWanted ? _linkMenuId : null,
-            Players = WithoutReferee(players).Where(p => !p.Disconnected).Select(p => new StatusPlayer
+            LinkMenuId = LinkMenuWanted ? LinkMenuId : null,
+            Players = WithoutReferee(Players).Where(p => !p.Disconnected).Select(p => new StatusPlayer
             {
                 Player = p,
-                DiscordUserId = Links.Find(p.Key)?.DiscordUserId,
+                DiscordUserId = DiscordIdOf(p.Key),
                 KnownDead = _knownDead.Contains(p.Key),
             }).ToList(),
-        };
-        SetStatus(StatusFormatter.Build(info));
+        }));
     }
 
-    /// <summary>A fingerprint of everything the live status is built from (main thread only).</summary>
-    private int _statusInputs;
-    private bool _statusInputsKnown;
+    /// <summary>The fingerprint the live status was last built from (null: build it whatever it is). Main thread only.</summary>
+    private int? _statusInputs;
 
-    private int StatusInputs(VoicePhase phase, IReadOnlyList<PlayerSnapshot> players, string lobbyCode, string map, int spectators)
+    private int StatusInputs()
     {
         var h = new HashCode();
-        h.Add(phase);
-        h.Add(lobbyCode);
-        h.Add(map);
+        h.Add(_phase);
+        h.Add(_lobbyCode);
+        h.Add(_map);
         h.Add(Server);
         h.Add(_settings.LobbyLabel);
         h.Add(_settings.Mode);
@@ -336,15 +279,15 @@ public sealed partial class TournamentSession
         h.Add(AutoMute?.Enabled);
         h.Add(AutoMute?.RefereeMode);
         h.Add(_settings.AutoMute.MuteSpectators);
-        h.Add(spectators);
+        h.Add(_tickSpectators);
         h.Add(_settings.CommandPrefix);
         h.Add(ActiveRefSlotKey);
         h.Add(_crewEmojis.Count);
         h.Add(LinkMenuWanted);
         h.Add(Links.Version);
-        for (int i = 0; i < players.Count; i++)
+        for (int i = 0; i < Players.Count; i++)
         {
-            var p = players[i];
+            var p = Players[i];
             h.Add(p.Key);
             h.Add(p.Name);
             h.Add(p.ColorId);
@@ -358,15 +301,13 @@ public sealed partial class TournamentSession
     /// <summary>Posts the status as a fresh message at the bottom of the channel (after a game, or !refresh).</summary>
     public void RepostStatus()
     {
-        if (!LiveStatusOn || _statusClosed) return;
-        ScheduleStatusFlush(repost: true);
+        if (LiveStatusOn && !_statusClosed) ScheduleStatusFlush(repost: true);
     }
 
     private void CloseStatus()
     {
         if (_statusClosed || !LiveStatusOn) return;
         _statusClosed = true;
-        _statusInputsKnown = false;
         // The last word goes out now, not after a failed send's wait: the game may be closing.
         // A send still on the wire can fail after this and set a wait again, so the closed
         // status is also marked final (see SetStatus), which goes past any wait.
@@ -450,9 +391,9 @@ public sealed partial class TournamentSession
 
                 try
                 {
-                    string? token = _settings.AutoMute.BotTokens.FirstOrDefault();
+                    string? token = BotToken;
                     bool byBot = false;
-                    string? chosen = _statusChosen;
+                    string? chosen = _state.StatusChannel;
                     if (token != null && _settings.AutoMute.IsConfigured && chosen != null)
                     {
                         byBot = true;          // the host picked this channel with /new
@@ -500,7 +441,7 @@ public sealed partial class TournamentSession
                                 if (chosen != null)
                                 {
                                     StatusProblem = "The bot isn't allowed to post in the channel you picked with /new. Give it View Channel and Send Messages there, then /new again.";
-                                    _statusChosen = null;
+                                    _state.StatusChannel = null;
                                 }
                                 _statusByBot = false;
                                 byBot = false;          // the next tick rebuilds the status without the menu
