@@ -53,10 +53,19 @@ public sealed class OnAir
     public List<Box>? Boxes { get; set; }
     public DateTime Since { get; set; }
     /// <summary>How this switch goes on: "cut", "swoosh" or "fade" (null: as usual, a swoosh for lobbies and a cut for cameras). Not kept.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
     public string? Transition { get; set; }
 
-    public static int SlotsFor(string layout) => layout is "4up" or "cams" ? 4 : layout == "2up" ? 2 : layout is "full" or "grid" or "break" or "cam" ? 1 : 0;
+    /// <summary>How many lobbies the caster picks for a layout (the grid and the camera layouts find their own places); 0: a screen of its own, with no lobby in it.</summary>
+    public static int SlotsFor(string layout) => layout switch { "4up" or "cams" => 4, "2up" => 2, "full" or "grid" or "break" or "cam" => 1, _ => 0 };
+
+    /// <summary>The lobbies in it, without the empty places.</summary>
+    public IEnumerable<string> Lobbies => Slots.OfType<string>();
+
+    /// <summary>A layout with lobbies' pictures (not intermission, be right back, starting soon, a replay or nothing).</summary>
+    public bool HasPictures => SlotsFor(Layout) > 0;
+
+    /// <summary>Several lobbies' whole maps, each in its own tile.</summary>
+    public bool IsMulti => Layout is "2up" or "4up" or "grid";
 
     /// <summary>A player camera layout (one lobby's, or several at once).</summary>
     public bool IsCam => Layout is "cam" or "cams";
@@ -75,14 +84,15 @@ public sealed class OnAir
             "break" => "LIVE (sponsor break)",
             "cam" => "LIVE (player cam)",
             "cams" => $"LIVE (player cams, {i + 1})",
-            "intermission" => null,
-            "slate" => null,
             "replay" => "REPLAY",
             _ => null,
         };
     }
 
     public bool Has(string lobby) => Label(lobby) != null;
+
+    /// <summary>On stream now, live (not its replay).</summary>
+    public bool Live(string lobby) => Layout != "replay" && Has(lobby);
 }
 
 /// <summary>
@@ -249,8 +259,7 @@ public sealed partial class CasterDesk : IDisposable
         Board = new LobbyBoard(_config, _clock) { RosterName = (key, discord, name) => Roster.Match(key, discord, name).Entry?.Name };
         Board.PlayChanged += OnPlay;
         Suggestions = new SuggestionBox(_clock, () => OnAir, CamPick);
-        Events = new LobbyEvents(_clock, (lobby, p) => WhoIs(lobby, p) is { } w ? NameTag.Make(w.Color, w.Name) : null,
-            (lobby, id) => Board.Lobby(lobby) is { } l && l.People.TryGetValue(id, out var lp) ? NameTag.Make(lp.Color, Board.DisplayName(l, id, lp.Name)) : null);
+        Events = new LobbyEvents(_clock, Board);
         Fed += Events.Add;
         _numbersPath = dataFolder == null ? null : System.IO.Path.Combine(dataFolder, NumbersFile);
         LoadNumbers();

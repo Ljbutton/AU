@@ -11,6 +11,10 @@ internal static class JsonRead
     public static long? Long(this JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : null;
     public static double? Num(this JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
     public static bool? Bool(this JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+    public static JsonElement? Obj(this JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Object ? v : null;
+    public static JsonElement? Arr(this JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v : null;
+    /// <summary>An array's items; none when the property isn't one.</summary>
+    public static IEnumerable<JsonElement> Items(this JsonElement e, string name) => e.Arr(name) is { } list ? list.EnumerateArray() : Enumerable.Empty<JsonElement>();
     /// <summary>True only when the property is JSON true.</summary>
     public static bool Flag(this JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
 }

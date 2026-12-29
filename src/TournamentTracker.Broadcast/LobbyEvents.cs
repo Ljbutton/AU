@@ -22,32 +22,28 @@ public sealed class LobbyEvents
     public const int MaxLobbies = 64;
     private readonly object _lock = new();
     private readonly Func<DateTime> _clock;
-    private readonly Func<string, JsonElement, string?> _tag;
-    private readonly Func<string, int, string?> _byId;
+    private readonly LobbyBoard _board;
     private readonly Dictionary<string, List<LobbyEvent>> _lobbies = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <param name="tag">A player object in an event as a name tag ([[colour|name]]), for the lobby.</param>
-    /// <param name="byId">A player id in the lobby as a name tag (for the votes).</param>
-    public LobbyEvents(Func<DateTime> clock, Func<string, JsonElement, string?> tag, Func<string, int, string?> byId)
+    public LobbyEvents(Func<DateTime> clock, LobbyBoard board)
     {
         _clock = clock;
-        _tag = tag;
-        _byId = byId;
+        _board = board;
     }
 
     /// <summary>A lobby's event, as the lobby sent it.</summary>
     public void Add(string lobby, JsonElement m)
     {
-        if (lobby.Length == 0) return;
+        if (_board.Lobby(lobby) is not { } live) return;
         var now = _clock();
-        var lines = Lines(lobby, m);
+        var lines = Lines(live, m).ToList();
         if (lines.Count == 0) return;
         lock (_lock)
         {
             if (!_lobbies.TryGetValue(lobby, out var list))
             {
                 if (_lobbies.Count >= MaxLobbies) _lobbies.Remove(_lobbies.OrderBy(kv => kv.Value.LastOrDefault()?.At ?? default).First().Key);
-                _lobbies[lobby] = list = new List<LobbyEvent>();
+                _lobbies[lobby] = list = new();
             }
             foreach (var (kind, text) in lines) list.Add(new LobbyEvent { At = now, Kind = kind, Text = text });
             if (list.Count > Keep) list.RemoveRange(0, list.Count - Keep);
@@ -57,71 +53,50 @@ public sealed class LobbyEvents
     /// <summary>A lobby's last <paramref name="count"/> events, newest first.</summary>
     public List<LobbyEvent> Recent(string lobby, int count = 8)
     {
-        lock (_lock)
-            return _lobbies.TryGetValue(lobby, out var list)
-                ? list.AsEnumerable().Reverse().Take(count).Select(e => new LobbyEvent { At = e.At, Kind = e.Kind, Text = e.Text }).ToList()
-                : new List<LobbyEvent>();
+        lock (_lock) return (_lobbies.GetValueOrDefault(lobby) ?? new()).AsEnumerable().Reverse().Take(count).ToList();
     }
 
     public void Forget(Func<string, bool> which)
     {
-        lock (_lock) foreach (var k in _lobbies.Keys.Where(which).ToList()) _lobbies.Remove(k);
+        lock (_lock) _lobbies.RemoveKeys(which);
     }
 
-    private List<(string Kind, string Text)> Lines(string lobby, JsonElement m)
+    private IEnumerable<(string Kind, string Text)> Lines(LobbyLive l, JsonElement m)
     {
-        var lines = new List<(string, string)>();
-        string? Who(string prop) => m.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Object ? _tag(lobby, p) : null;
-        string In(string? room) => string.IsNullOrEmpty(room) ? "" : " in " + room;
-        switch (m.Str("kind") ?? "")
+        string? Who(string prop) => _board.Tag(l, m, prop);
+        switch (m.Str("kind"))
         {
             case "kill":
-                lines.Add(("kill", $"{Who("killer") ?? "Someone"} killed {Who("victim") ?? "someone"}{In(m.Str("room"))}{(m.Flag("winning") ? ": impostors win" : "")}"));
+                yield return ("kill", EventWords.Kill(m, Who));
                 break;
             case "meeting":
-                lines.Add(m.Flag("emergency") || !m.TryGetProperty("body", out var b) || b.ValueKind != JsonValueKind.Object
-                    ? ("meeting", $"{Who("caller") ?? "Someone"} called an emergency meeting")
-                    : ("body", $"{Who("caller") ?? "Someone"} reported {Who("body") ?? "a"}'s body"));
+                bool emergency = m.Flag("emergency") || m.Obj("body") == null;
+                yield return (emergency ? "meeting" : "body", EventWords.Meeting(emergency, Who));
                 break;
             case "eject":
-            {
-                if (Votes(lobby, m) is { } votes) lines.Add(("votes", votes));
-                string? who = Who("ejected");
-                lines.Add(("eject", who == null ? (m.Flag("tie") ? "Tied vote: nobody ejected" : "Vote skipped: nobody ejected")
-                    : $"{who} ejected: {(m.Flag("wasImpostor") ? "Impostor" : "not the Impostor")}"));
+                if (Votes(l, m) is { } votes) yield return ("votes", votes);
+                yield return ("eject", Who("ejected") is { } who ? EventWords.Ejected(m, who) : m.Flag("tie") ? "Tied vote: nobody ejected" : "Vote skipped: nobody ejected");
                 break;
-            }
-            case "sabotage":
-                if (m.Str("state") == "start" && m.Str("system") is { } sys)
-                    lines.Add(("sabotage", $"{sys} sabotaged{(m.Num("timeLeft") is { } left ? $" ({Math.Ceiling(left):0} s)" : "")}"));
+            case "sabotage" when m.Str("state") == "start" && m.Str("system") is { } system:
+                yield return ("sabotage", $"{system} sabotaged{(m.Num("timeLeft") is { } left ? $" ({Math.Ceiling(left):0} s)" : "")}");
                 break;
             case "gameStart":
-                lines.Add(("start", $"Game started{(m.Str("map") is { } map ? " on " + map : "")}"));
+                yield return ("start", $"Game started{(m.Str("map") is { } map ? " on " + map : "")}");
                 break;
             case "gameEnd":
-            {
-                string how = m.Str("how") switch { "tasks" => " on tasks", "vote" => " by vote", "kills" => " by kills", "sabotage" => " by sabotage", "disconnect" => " (someone left)", _ => "" };
-                string winner = m.Str("winner") ?? "";
-                lines.Add(("end", m.Flag("abandoned") ? "Game abandoned" : winner.Length > 0 ? $"{winner} win{how}" : "Game over"));
+                yield return ("end", EventWords.End(m));
                 break;
-            }
         }
-        return lines;
     }
 
     /// <summary>The meeting's votes in a line ("Votes: Ann 4, Bob 1, skipped 2"), or null when the lobby didn't send them.</summary>
-    private string? Votes(string lobby, JsonElement m)
+    private string? Votes(LobbyLive l, JsonElement m)
     {
-        if (!m.TryGetProperty("votes", out var votes) || votes.ValueKind != JsonValueKind.Array || votes.GetArrayLength() == 0) return null;
-        var counts = new Dictionary<int, int>();
-        int skipped = 0;
-        foreach (var v in votes.EnumerateArray())
-        {
-            if (v.ValueKind != JsonValueKind.Object) continue;
-            if (v.Int("target") is int target) counts[target] = counts.GetValueOrDefault(target) + 1;
-            else skipped++;
-        }
-        var parts = counts.OrderByDescending(kv => kv.Value).Select(kv => $"{_byId(lobby, kv.Key) ?? "someone"} {kv.Value}").ToList();
+        string Voted(int id) => l.People.TryGetValue(id, out var p) ? NameTag.Make(p.Color, _board.DisplayName(l, id, p.Name)) : "someone";
+        // A vote with no target is a skip (or none at all).
+        var targets = m.Items("votes").Where(v => v.ValueKind == JsonValueKind.Object).Select(v => v.Int("target")).ToList();
+        var parts = targets.Where(t => t != null).GroupBy(t => t!.Value).OrderByDescending(g => g.Count()).Select(g => $"{Voted(g.Key)} {g.Count()}").ToList();
+        int skipped = targets.Count(t => t == null);
         if (skipped > 0) parts.Add($"skipped {skipped}");
         return parts.Count == 0 ? null : "Votes: " + string.Join(", ", parts);
     }
