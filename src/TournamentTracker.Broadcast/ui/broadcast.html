@@ -3,7 +3,7 @@
 <style>
 @font-face{font-family:"Teko";src:url(/fonts/teko-700.woff2) format("woff2");font-weight:700}
 @font-face{font-family:"Rajdhani";src:url(/fonts/rajdhani-700.woff2) format("woff2");font-weight:700}
-:root{--primary:#1fa143;--accent:#ffc15a;--danger:#ff2d55;--text:#fff;--panel:rgba(8,10,14,.82);--font:"Rajdhani";--head:"Teko"}
+:root{--primary:#1fa143;--accent:#ffc15a;--danger:#ff2d55;--text:#fff;--panel:rgba(8,10,14,.82);--font:"Rajdhani";--head:"Teko";--big:var(--head),sans-serif;--txt:var(--font),sans-serif}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
 #stage{position:absolute;left:0;top:0;transform-origin:0 0;color:var(--text);font:700 26px/1.15 var(--font),"Segoe UI",system-ui,sans-serif}
 /* Only opacity is transitioned: a piece moving to a new place glides there with a transform (put() below),
@@ -14,22 +14,22 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .el.instant{transition:none}.el.instant>*{animation:none}
 /* Solid: the browser source can't blur the game picture under it, and a see-through cover let the code show. */
 .codehide{width:100%;height:100%;display:grid;place-items:center;background:#0b0d12;border:2px solid var(--danger);border-radius:6px}
-.codehide span{font:700 1em/1 var(--head),sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--text)}
+.codehide span{font:700 1em/1 var(--big);letter-spacing:.08em;text-transform:uppercase;color:var(--text)}
 @keyframes elin{from{opacity:0;transform:translateY(.5em)}}
 @media (prefers-reduced-motion:reduce){.el{transition:opacity .3s}.el.enter>*{animation:none}}
 .hide{opacity:0!important;pointer-events:none}
 img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-align:-.22em;filter:drop-shadow(0 .05em .08em rgba(0,0,0,.6))}
 /* Lobby label */
-.label{display:flex;align-items:center;gap:.4em;padding:.18em .55em .12em;border-radius:.3em;background:var(--panel);border-left:.22em solid var(--primary);font:700 1em/1 var(--head),sans-serif;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap}
+.label{display:flex;align-items:center;gap:.4em;padding:.18em .55em .12em;border-radius:.3em;background:var(--panel);border-left:.22em solid var(--primary);font:700 1em/1 var(--big);letter-spacing:.05em;text-transform:uppercase;white-space:nowrap}
 .label .num{color:var(--primary)}
 .label .twi,.t3h .twi{height:1em;width:1em;border-radius:.22em;flex:none}
 .label .tn{text-transform:none;letter-spacing:.02em}
-.label .ph{font:700 .62em/1 var(--font),sans-serif;padding:.22em .45em;border-radius:.3em;background:rgba(255,255,255,.14);letter-spacing:.06em}
+.label .ph{font:700 .62em/1 var(--txt);padding:.22em .45em;border-radius:.3em;background:rgba(255,255,255,.14);letter-spacing:.06em}
 .label .ph.meeting{background:var(--accent);color:#111}
 .label .ph.ended{background:rgba(255,255,255,.3)}
 /* Impostor tag */
 .imps{padding:.3em .6em;border-radius:.3em;background:var(--panel);border-right:.22em solid var(--danger);font-size:.78em;white-space:nowrap}
-.imps b{font:700 1.05em/1 var(--head),sans-serif;letter-spacing:.08em;color:var(--danger);margin-right:.4em}
+.imps b{font:700 1.05em/1 var(--big);letter-spacing:.08em;color:var(--danger);margin-right:.4em}
 .imps .p{margin-right:.55em}
 .imps .p.dead{text-decoration:line-through;text-decoration-thickness:.12em;opacity:.6}
 /* Sabotage countdown */
@@ -37,8 +37,8 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 /* The alarm pulse is a glow layer fading in and out (opacity only), not a box-shadow redrawn every frame. */
 .sab::after{content:"";position:absolute;inset:-.12em;border-radius:.35em;border:.12em solid #ff7a90;box-shadow:0 0 2.2em rgba(255,45,85,.9);opacity:0;animation:pulseop 1s infinite;pointer-events:none}
 @keyframes pulseop{50%{opacity:1}}
-.sab .what{font:700 .9em/1 var(--head),sans-serif;letter-spacing:.12em;color:#ffd0d8;text-transform:uppercase}
-.sab .left{font:700 3.6em/0.95 var(--head),sans-serif;color:#fff;text-shadow:0 0 .3em var(--danger);font-variant-numeric:tabular-nums}
+.sab .what{font:700 .9em/1 var(--big);letter-spacing:.12em;color:#ffd0d8;text-transform:uppercase}
+.sab .left{font:700 3.6em/0.95 var(--big);color:#fff;text-shadow:0 0 .3em var(--danger);font-variant-numeric:tabular-nums}
 .sab .fix{width:7em;height:.42em;border-radius:.21em;background:rgba(255,255,255,.18);overflow:hidden}
 .sab .fix i{display:block;height:100%;width:0;background:#fff;transition:width .3s}
 .sab .fixl{font-size:.55em;color:#ffd0d8;letter-spacing:.06em}
@@ -52,18 +52,18 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 .mini{display:flex;gap:.6em;align-items:center;padding:.18em .5em;border-radius:.3em;background:var(--panel);font-size:.72em;white-space:nowrap;font-variant-numeric:tabular-nums}
 .mini em{font-style:normal}
 .mini svg{width:.85em;height:.95em}
-.mini .ph{font:700 .9em/1 var(--head),sans-serif;letter-spacing:.08em}
+.mini .ph{font:700 .9em/1 var(--big);letter-spacing:.08em}
 .mini .ph.meeting{color:var(--accent)}
 .empty{display:flex;align-items:center;justify-content:center;box-sizing:border-box;border-radius:.25em;background:rgba(8,10,14,.55);border:.08em dashed rgba(255,255,255,.18)}
 .empty img{max-width:60%;max-height:60%;object-fit:contain;opacity:.9}
-.empty .tn{font:700 1.4em/1 var(--head),sans-serif;letter-spacing:.1em;opacity:.7;text-transform:uppercase}
+.empty .tn{font:700 1.4em/1 var(--big);letter-spacing:.1em;opacity:.7;text-transform:uppercase}
 /* Standings */
 .panel{background:var(--panel);border-radius:.35em;border-top:.2em solid var(--primary);padding:.5em .7em .6em;box-shadow:0 .6em 2em rgba(0,0,0,.45)}
-.panel h2{margin:0 0 .3em;font:700 1.35em/1 var(--head),sans-serif;letter-spacing:.08em;text-transform:uppercase}
-.panel h2 small{font:700 .5em/1 var(--font),sans-serif;opacity:.7;letter-spacing:.06em;margin-left:.6em}
+.panel h2{margin:0 0 .3em;font:700 1.35em/1 var(--big);letter-spacing:.08em;text-transform:uppercase}
+.panel h2 small{font:700 .5em/1 var(--txt);opacity:.7;letter-spacing:.06em;margin-left:.6em}
 .st{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .st td{padding:.18em .35em;font-size:.85em;white-space:nowrap}
-.st td.r{width:1.6em;text-align:right;color:var(--primary);font:700 1.05em/1 var(--head),sans-serif}
+.st td.r{width:1.6em;text-align:right;color:var(--primary);font:700 1.05em/1 var(--big)}
 .st td.p{text-align:right;font-weight:700}
 .st tr.adv td{background:rgba(31,161,67,.16)}
 .st .arrow{font-size:.8em;margin-left:.3em}
@@ -72,14 +72,14 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 .by img{height:1.6em}
 /* Points on the line */
 .line{background:var(--panel);border-radius:.3em;border-left:.2em solid var(--accent);padding:.3em .6em;font-size:.72em;display:grid;gap:.15em;white-space:nowrap}
-.line b{font:700 1.05em/1 var(--head),sans-serif;letter-spacing:.06em;color:var(--accent);text-transform:uppercase}
+.line b{font:700 1.05em/1 var(--big);letter-spacing:.06em;color:var(--accent);text-transform:uppercase}
 /* Storyline note */
 .note{display:flex;align-items:center;gap:.6em;background:var(--panel);border-radius:.3em;border-left:.25em solid var(--accent);padding:.4em .9em;font-size:.9em;max-width:1300px}
-.note b{font:700 1em/1 var(--head),sans-serif;letter-spacing:.08em;color:var(--accent);text-transform:uppercase}
+.note b{font:700 1em/1 var(--big);letter-spacing:.08em;color:var(--accent);text-transform:uppercase}
 /* Sponsor break */
 .brk{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5em;background:var(--panel);border-radius:.35em;border-top:.2em solid var(--accent);padding:1em;text-align:center}
-.brk .top{font:700 .7em/1 var(--font),sans-serif;letter-spacing:.2em;opacity:.75}
-.brk .nm{font:700 2em/1 var(--head),sans-serif;letter-spacing:.06em;text-transform:uppercase}
+.brk .top{font:700 .7em/1 var(--txt);letter-spacing:.2em;opacity:.75}
+.brk .nm{font:700 2em/1 var(--big);letter-spacing:.06em;text-transform:uppercase}
 .brk .tl{font-size:.8em;opacity:.85}
 .brk img{max-width:85%;max-height:9em;object-fit:contain}
 .brkv{box-sizing:border-box;border-radius:.3em;overflow:hidden;background:#000}
@@ -87,22 +87,22 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 .brkt{display:flex;align-items:center;gap:.6em;font-size:.7em;letter-spacing:.08em}
 .brkt .b{flex:1;height:.35em;border-radius:.2em;background:rgba(255,255,255,.18);overflow:hidden}
 .brkt .b i{display:block;height:100%;background:var(--accent)}
-.brklabel{font:700 1em/1 var(--head),sans-serif;letter-spacing:.12em;padding:.2em .6em .1em;border-radius:.3em;background:var(--accent);color:#111}
+.brklabel{font:700 1em/1 var(--big);letter-spacing:.12em;padding:.2em .6em .1em;border-radius:.3em;background:var(--accent);color:#111}
 /* Off-screen alerts */
 .alrt{display:flex;align-items:center;gap:.55em;padding:.3em .8em .3em .3em;border-radius:.35em;background:var(--panel);box-shadow:0 .4em 1.4em rgba(0,0,0,.5);white-space:nowrap;animation:alin .35s ease-out}
-.alrt .k{font:700 .8em/1 var(--head),sans-serif;letter-spacing:.1em;padding:.32em .5em .22em;border-radius:.25em;background:var(--danger);color:#fff}
+.alrt .k{font:700 .8em/1 var(--big);letter-spacing:.1em;padding:.32em .5em .22em;border-radius:.25em;background:var(--danger);color:#fff}
 .alrt.win .k{background:var(--accent);color:#111}.alrt.report .k{background:#ff8a3d}.alrt.button .k{background:#5aa9ff}
-.alrt .lb{font:700 1em/1 var(--head),sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--primary)}
+.alrt .lb{font:700 1em/1 var(--big);letter-spacing:.06em;text-transform:uppercase;color:var(--primary)}
 .alrt .x2{font-size:.7em;padding:.15em .4em;border-radius:.3em;background:rgba(255,255,255,.18)}
 @keyframes alin{from{opacity:0;transform:translateY(-.6em)}}
 /* Intermission */
 .inter{box-sizing:border-box;display:grid;grid-template-columns:1.25fr 1fr;gap:60px;padding:90px 110px 140px;background:radial-gradient(ellipse at 20% 10%,rgba(31,161,67,.28),transparent 60%),linear-gradient(160deg,rgba(6,9,13,.96),rgba(12,16,22,.96))}
-/* Part 23: Twitch predictions, polls, !sus and results */
+/* Twitch: predictions, polls, !sus and results */
 .tw{box-sizing:border-box;width:560px;padding:.55em .7em .6em;border-radius:.35em;background:var(--panel);border-left:.22em solid #9146ff;box-shadow:0 .4em 1.4em rgba(0,0,0,.35)}
-.tw .hd{display:flex;align-items:center;gap:.5em;font:700 .62em/1 var(--font),sans-serif;letter-spacing:.16em;color:#bf94ff}
+.tw .hd{display:flex;align-items:center;gap:.5em;font:700 .62em/1 var(--txt);letter-spacing:.16em;color:#bf94ff}
 .tw .hd .k{background:#9146ff;color:#fff;padding:.25em .45em;border-radius:.25em}
 .tw .hd .cd{margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums;letter-spacing:.04em;font-size:1.2em}
-.tw h3{margin:.3em 0 .35em;font:700 1.05em/1.05 var(--head),sans-serif;letter-spacing:.03em}
+.tw h3{margin:.3em 0 .35em;font:700 1.05em/1.05 var(--big);letter-spacing:.03em}
 .tw .row{position:relative;display:flex;align-items:center;gap:.4em;height:1.45em;margin-top:.22em;padding:0 .4em;border-radius:.25em;background:rgba(255,255,255,.06);overflow:hidden;font-size:.82em}
 .tw .row i{position:absolute;left:0;top:0;bottom:0;background:rgba(145,70,255,.45);transition:width .6s ease}
 .tw .row.win i{background:rgba(31,161,67,.6)}.tw .row.top i{background:rgba(145,70,255,.7)}
@@ -113,24 +113,24 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 .tw .ok{color:#46c28b}.tw .no{color:var(--danger)}
 .tw.res{border-left-color:var(--accent)}
 .inter .det{margin-top:.6em}
-/* Part 22: a lobby that dropped (frozen graphics, covered picture) and the be-right-back slate */
+/* A lobby that dropped (frozen graphics, covered picture) and the be-right-back slate */
 .ph.rc{background:var(--danger)!important;color:#fff!important;animation:rcblink 1.2s ease-in-out infinite}
 @keyframes rcblink{50%{opacity:.55}}
 .frozen{filter:grayscale(1);opacity:.6}
 .rcbox{box-sizing:border-box;display:grid;place-items:center;background:repeating-linear-gradient(135deg,rgba(10,12,16,.94) 0 26px,rgba(18,21,27,.94) 26px 52px);border:4px solid var(--danger)}
 .rcbox div{display:grid;gap:.25em;text-align:center}
-.rcbox b{font:700 1.5em/1 var(--head),sans-serif;letter-spacing:.06em}
-.rcbox span{font:700 .8em/1 var(--font),sans-serif;letter-spacing:.32em;color:var(--danger)}
+.rcbox b{font:700 1.5em/1 var(--big);letter-spacing:.06em}
+.rcbox span{font:700 .8em/1 var(--txt);letter-spacing:.32em;color:var(--danger)}
 .rcbox i{font-style:normal;animation:rcdot 1.4s infinite}.rcbox i:nth-child(2){animation-delay:.2s}.rcbox i:nth-child(3){animation-delay:.4s}
 @keyframes rcdot{0%,60%,100%{opacity:.2}30%{opacity:1}}
-.inter .td{margin-top:.4em;font:700 1em/1 var(--font),sans-serif;letter-spacing:.3em;color:var(--danger)}
-.inter .tn{font:700 1.1em/1 var(--font),sans-serif;letter-spacing:.18em;text-transform:uppercase;color:var(--primary)}
-.inter h1{margin:.1em 0 .2em;font:700 4.6em/.9 var(--head),sans-serif;letter-spacing:.04em;text-transform:uppercase}
+.inter .td{margin-top:.4em;font:700 1em/1 var(--txt);letter-spacing:.3em;color:var(--danger)}
+.inter .tn{font:700 1.1em/1 var(--txt);letter-spacing:.18em;text-transform:uppercase;color:var(--primary)}
+.inter h1{margin:.1em 0 .2em;font:700 4.6em/.9 var(--big);letter-spacing:.04em;text-transform:uppercase}
 .inter .cd{margin-top:.6em;display:grid;gap:.1em}
-.inter .cd small{font:700 .9em/1 var(--font),sans-serif;letter-spacing:.14em;color:var(--accent);text-transform:uppercase}
-.inter .cd b{font:700 6.4em/.9 var(--head),sans-serif;font-variant-numeric:tabular-nums}
+.inter .cd small{font:700 .9em/1 var(--txt);letter-spacing:.14em;color:var(--accent);text-transform:uppercase}
+.inter .cd b{font:700 6.4em/.9 var(--big);font-variant-numeric:tabular-nums}
 .inter .nt{margin-top:1.2em;display:flex;gap:.6em;align-items:flex-start;font-size:1.05em;line-height:1.3;animation:fadein .6s}
-.inter .nt b{font:700 .85em/1.5 var(--head),sans-serif;letter-spacing:.08em;color:var(--accent);text-transform:uppercase;white-space:nowrap}
+.inter .nt b{font:700 .85em/1.5 var(--big);letter-spacing:.08em;color:var(--accent);text-transform:uppercase;white-space:nowrap}
 .inter .nx{margin-top:1.2em;display:inline-flex;gap:.5em;align-items:center;padding:.3em .7em;border-radius:.3em;background:rgba(255,193,90,.16);border-left:.2em solid var(--accent);font-size:.9em}
 .inter .side{display:grid;gap:30px;align-content:start}
 @keyframes fadein{from{opacity:0}}
@@ -138,21 +138,21 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 .soon{box-sizing:border-box;display:grid;place-items:center;text-align:center;padding:90px 110px;background:radial-gradient(ellipse at 50% 0%,rgba(31,161,67,.32),transparent 62%),linear-gradient(160deg,rgba(6,9,13,.97),rgba(12,16,22,.97))}
 .soon .in{display:grid;justify-items:center;gap:.25em;max-width:100%}
 .soon .lg{max-height:230px;max-width:640px;object-fit:contain;margin-bottom:.4em;filter:drop-shadow(0 .2em .6em rgba(0,0,0,.5))}
-.soon .tn{font:700 1.15em/1 var(--font),sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--primary)}
-.soon h1{margin:.05em 0 0;font:700 4.4em/.9 var(--head),sans-serif;letter-spacing:.05em;text-transform:uppercase}
+.soon .tn{font:700 1.15em/1 var(--txt);letter-spacing:.22em;text-transform:uppercase;color:var(--primary)}
+.soon h1{margin:.05em 0 0;font:700 4.4em/.9 var(--big);letter-spacing:.05em;text-transform:uppercase}
 .soon.now h1{color:var(--accent);animation:soonpulse 1.6s ease-in-out infinite}
 @keyframes soonpulse{50%{opacity:.7}}
-.soon .cd{font:700 6.6em/.9 var(--head),sans-serif;font-variant-numeric:tabular-nums}
+.soon .cd{font:700 6.6em/.9 var(--big);font-variant-numeric:tabular-nums}
 .soon .tx{margin-top:.5em;max-width:1300px;font-size:1.15em;line-height:1.3}
-.soon .by{margin-top:1.4em;display:inline-flex;align-items:center;gap:.6em;padding:.35em .9em;border-radius:.35em;background:var(--panel);font:700 .8em/1 var(--font),sans-serif;letter-spacing:.18em;color:#cfd3da;animation:fadein .6s}
+.soon .by{margin-top:1.4em;display:inline-flex;align-items:center;gap:.6em;padding:.35em .9em;border-radius:.35em;background:var(--panel);font:700 .8em/1 var(--txt);letter-spacing:.18em;color:#cfd3da;animation:fadein .6s}
 .soon .by img{max-height:2.6em;max-width:320px;object-fit:contain}
-.soon .by b{font:700 1.5em/1 var(--head),sans-serif;letter-spacing:.04em;color:var(--text)}
+.soon .by b{font:700 1.5em/1 var(--big);letter-spacing:.04em;color:var(--text)}
 /* Player card */
 .pcard{display:grid;gap:.25em;padding:.5em 1em .55em .9em;border-radius:.35em;background:var(--panel);border-left:.3em solid var(--primary);box-shadow:0 .5em 1.6em rgba(0,0,0,.5);animation:pcin .45s ease-out;min-width:12em}
-.pcard .nm{font:700 1.7em/1 var(--head),sans-serif;letter-spacing:.04em;display:flex;align-items:center;gap:.15em}
-.pcard .say{font:700 .5em/1 var(--font),sans-serif;opacity:.6;letter-spacing:.04em;margin-left:.6em}
+.pcard .nm{font:700 1.7em/1 var(--big);letter-spacing:.04em;display:flex;align-items:center;gap:.15em}
+.pcard .say{font:700 .5em/1 var(--txt);opacity:.6;letter-spacing:.04em;margin-left:.6em}
 .pcard .rk{font-size:.8em;display:flex;gap:.8em;align-items:center}
-.pcard .rk .big{font:700 1.4em/1 var(--head),sans-serif;color:var(--primary)}
+.pcard .rk .big{font:700 1.4em/1 var(--big);color:var(--primary)}
 .pcard .rec{display:flex;gap:.5em;font-size:.68em;letter-spacing:.06em}
 .pcard .rec span{padding:.2em .45em;border-radius:.25em;background:rgba(255,255,255,.1)}
 .pcard .rec .i{color:#ff7a90}.pcard .rec .c{color:#7fd3ff}
@@ -160,32 +160,31 @@ img.sw{display:inline-block;height:1.1em;width:auto;margin-right:.25em;vertical-
 /* Top 3 of a lobby's round, top left, taking turns through the lobbies */
 .t3{min-width:11.5em;background:var(--panel);border-radius:.3em;border-left:.22em solid var(--primary);padding:.4em .6em .45em;box-shadow:0 .4em 1.4em rgba(0,0,0,.4);animation:t3in .6s cubic-bezier(.22,.8,.24,1)}
 @keyframes t3in{from{opacity:0;transform:translateX(-.8em)}}
-.t3h{display:flex;align-items:center;gap:.35em;font:700 .95em/1 var(--head),sans-serif;letter-spacing:.04em;margin-bottom:.3em;white-space:nowrap}
-.t3h small{margin-left:auto;padding-left:.8em;font:700 .55em/1 var(--font),sans-serif;letter-spacing:.14em;opacity:.7}
+.t3h{display:flex;align-items:center;gap:.35em;font:700 .95em/1 var(--big);letter-spacing:.04em;margin-bottom:.3em;white-space:nowrap}
+.t3h small{margin-left:auto;padding-left:.8em;font:700 .55em/1 var(--txt);letter-spacing:.14em;opacity:.7}
 .t3 .r{display:flex;align-items:center;gap:.4em;font-size:.82em;padding:.12em 0;font-variant-numeric:tabular-nums;white-space:nowrap}
-.t3 .r .n{font:700 1.15em/1 var(--head),sans-serif;color:var(--primary);width:.9em;text-align:center}
+.t3 .r .n{font:700 1.15em/1 var(--big);color:var(--primary);width:.9em;text-align:center}
 .t3 .r .p{margin-left:auto;padding-left:1em;font-weight:700}
 .t3 .dots{display:flex;gap:.25em;margin-top:.35em}.t3 .dots i{width:.35em;height:.35em;border-radius:50%;background:rgba(255,255,255,.25)}.t3 .dots i.on{background:var(--primary)}
 /* Stats ticker along the bottom: leader boards taking turns, five names at a time */
 .tk{box-sizing:border-box;display:flex;align-items:stretch;height:2.5em;background:linear-gradient(180deg,rgba(14,16,20,.94),rgba(4,5,7,.97));border-top:.1em solid var(--primary);overflow:hidden}
 .tk-l{display:flex;flex-direction:column;justify-content:center;gap:.12em;padding:0 1.6em 0 1.1em;background:var(--primary);color:#fff;clip-path:polygon(0 0,100% 0,calc(100% - .9em) 100%,0 100%);min-width:9.5em}
-.tk-l b{font:700 1.05em/1 var(--head),sans-serif;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
-.tk-l small{font:700 .5em/1 var(--font),sans-serif;letter-spacing:.18em;opacity:.85}
+.tk-l b{font:700 1.05em/1 var(--big);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.tk-l small{font:700 .5em/1 var(--txt);letter-spacing:.18em;opacity:.85}
 .tk-r{flex:1;display:flex;align-items:center;gap:1.6em;padding:0 1.2em;animation:tkin .55s cubic-bezier(.22,.8,.24,1);min-width:0}
 @keyframes tkin{from{opacity:0;transform:translateY(60%)}}
 .tk-it{display:flex;align-items:center;gap:.35em;white-space:nowrap;font-size:.86em}
-.tk-it b{font:700 1.15em/1 var(--head),sans-serif;color:var(--primary)}
+.tk-it b{font:700 1.15em/1 var(--big);color:var(--primary)}
 .tk-it i{font-style:normal;font-weight:700;color:var(--accent);margin-left:.2em;font-variant-numeric:tabular-nums}
-.tk-brand{display:flex;align-items:center;padding:0 1.1em;font:700 .7em/1 var(--head),sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.65;white-space:nowrap}
+.tk-brand{display:flex;align-items:center;padding:0 1.1em;font:700 .7em/1 var(--big);letter-spacing:.14em;text-transform:uppercase;opacity:.65;white-space:nowrap}
 /* Multiview presented by */
 .mvs{display:flex;align-items:center;gap:.5em;padding:.35em .8em;border-radius:.3em;background:var(--panel);border:.08em solid rgba(255,255,255,.18);box-shadow:0 .4em 1.6em rgba(0,0,0,.55);white-space:nowrap}
-.mvs small{font:700 .55em/1 var(--font),sans-serif;letter-spacing:.16em;opacity:.75}
-.mvs b{font:700 1em/1 var(--head),sans-serif;letter-spacing:.05em;text-transform:uppercase}
+.mvs small{font:700 .55em/1 var(--txt);letter-spacing:.16em;opacity:.75}
+.mvs b{font:700 1em/1 var(--big);letter-spacing:.05em;text-transform:uppercase}
 .mvs img{height:1.4em;max-width:6em;object-fit:contain}
 </style></head><body>
 <div id="stage"></div>
 <script>
-const CREW = ['#c51111','#132ed1','#117f2d','#ed54ba','#ef7d0d','#f5f557','#3f474e','#d6e0f0','#6b2fbb','#71491e','#38fedc','#50ef39','#5f1d2e','#ecc0d3','#f0e7a8','#758593','#918877','#d76464'];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // A player's colour is their crewmate head (the same pictures as The Button), never a plain swatch.
 const head = c => `/crew/${c >= 0 && c < 18 ? c : 15}.png`;
@@ -201,7 +200,11 @@ const ICON = {
 // Twitch's logo, beside a host's channel name (so viewers can find their stream).
 const TWI = '<img class="twi" src="data:image/png;base64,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" alt="Twitch">';
 const CNT = { crew: `<img class="sw" src="/crew/7.png" alt="crew">`, imp: `<img class="sw" src="/crew/0.png" alt="impostors">` };
-const sabIcon = s => ({ Reactor: ICON.reactor, 'Seismic stabilizers': ICON.reactor, 'Crash course': ICON.reactor, O2: ICON.o2, Lights: ICON.lights, Comms: ICON.comms }[s] || ICON.other);
+const sabIcon = s => ICON[{ Reactor: 'reactor', 'Seismic stabilizers': 'reactor', 'Crash course': 'reactor', O2: 'o2', Lights: 'lights', Comms: 'comms' }[s] || 'other'];
+const logoImg = (src, cls) => src ? `<img${cls ? ` class="${cls}"` : ''} src="${esc(src)}" alt="">` : '';
+const presentedBy = (sp, words = 'Presented by') => sp ? `<div class="by">${words} ${logoImg(sp.logo)}<b>${esc(sp.name)}</b></div>` : '';
+// A table of the standings, with what changed beside a name.
+const tablePanel = (title, rows, change = () => '', below = '') => `<div class="panel"><h2>${title}</h2><table class="st">${rows.map(r => `<tr class="${r.advancing ? 'adv' : ''}"><td class="r">${r.rank}</td><td>${sw(r.color)}${esc(r.name)}${change(r)}</td><td class="p">${r.points}</td></tr>`).join('')}</table>${below}</div>`;
 const PH = { ingame: 'In game', meeting: 'Meeting', ended: 'Game over', lobby: 'Lobby', menu: 'Offline' };
 
 // Each piece of the overlay is kept by id and only rewritten when it changes, so animations don't restart.
@@ -211,33 +214,35 @@ const shown = {};
 // Where a piece sits: when one of these changes on a piece that's showing, it glides to its new place.
 const POS = ['left', 'top', 'right', 'bottom', 'width', 'fontSize', 'transform'];
 let GEN = 0, SCALE = 1;
-const STILL = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// css: numbers are px.
 function put(id, html, css) {
   let el = shown[id], fresh = false;
-  if (!el) { el = document.createElement('div'); el.className = 'el enter'; el.dataset.id = id; stage.appendChild(el); shown[id] = el; el._html = null; fresh = true; setTimeout(() => el.classList.remove('enter'), 700); }
+  if (!el) { el = shown[id] = document.createElement('div'); el.className = 'el enter'; el.dataset.id = id; stage.appendChild(el); fresh = true; setTimeout(() => el.classList.remove('enter'), 700); }
   if (el._html !== html) { el.innerHTML = html; el._html = html; }
-  css = css || {};
   const pos = POS.map(k => css[k] ?? '').join('|');
   // Moved (a new layout): the inner box starts where it was and slides over with a transform, which the
   // compositor animates; animating left/top/font-size laid out and redrew the text every frame instead.
   const inner = el.firstElementChild;
-  const before = !fresh && !STILL && el._pos != null && el._pos !== pos && !el.classList.contains('hide') && !el.classList.contains('instant') && inner ? inner.getBoundingClientRect() : null;
-  Object.assign(el.style, css);
+  const before = !fresh && !STILL && el._pos !== pos && !el.classList.contains('hide') && !el.classList.contains('instant') && inner ? inner.getBoundingClientRect() : null;
+  for (const [k, v] of Object.entries(css)) el.style[k] = typeof v === 'number' ? v + 'px' : v;
   el._pos = pos;
-  if (before && before.width) {
+  if (before?.width) {
     const after = inner.getBoundingClientRect();
     if (after.width && (Math.abs(before.left - after.left) > 1 || Math.abs(before.top - after.top) > 1 || Math.abs(before.width - after.width) > 1))
       inner.animate([{ transformOrigin: '0 0', transform: `translate(${(before.left - after.left) / SCALE}px,${(before.top - after.top) / SCALE}px) scale(${before.width / after.width})` },
         { transformOrigin: '0 0', transform: 'none' }], { duration: 600, easing: 'cubic-bezier(.22,.8,.24,1)' });
   }
-  if (el.classList.contains('hide')) el.classList.remove('hide');
+  el.classList.remove('hide');
   el._gen = GEN;
   return el;
 }
-const setT = (el, sel, t) => { const x = el && el.querySelector(sel); if (x && x.textContent !== t) x.textContent = t; };
-const setW = (el, sel, pct) => { const x = el && el.querySelector(sel); if (x && x.style.width !== pct + '%') x.style.width = pct + '%'; };
+const setT = (el, sel, t) => { const x = el.querySelector(sel); if (x && x.textContent !== String(t)) x.textContent = t; };
+const setW = (el, sel, pct) => { const x = el.querySelector(sel); if (x && x.style.width !== pct + '%') x.style.width = pct + '%'; };
 const stage = document.getElementById('stage');
 let S = null;
+// Between rounds or be right back: a whole screen of its own.
+const BETWEEN = () => S.layout === 'intermission' || S.layout === 'slate';
 
 // ---- Elements ----------------------------------------------------------------------------------
 // Each draws into its slot (where that lobby's picture is on the canvas). k scales with the slot.
@@ -250,37 +255,36 @@ const ELEMENTS = {
     // The game picture inside the slot (OBS fits it in, keeping 16:9).
     const pw = Math.min(slot.w, slot.h * 16 / 9), ph = pw * 9 / 16, px = slot.x + (slot.w - pw) / 2, py = slot.y + (slot.h - ph) / 2;
     const w = b.w * pw, h = b.h * ph;
-    put(`code-${slot.slot}`, `<div class="codehide"><span>Room code hidden</span></div>`,
-      { left: px + b.x * pw + 'px', top: py + b.y * ph + 'px', width: w + 'px', height: h + 'px', fontSize: Math.max(12, h * 0.32) + 'px' });
-    const el = shown[`code-${slot.slot}`]; el.classList.remove('enter'); el.classList.add('instant');
+    const el = put(`code-${slot.slot}`, `<div class="codehide"><span>Room code hidden</span></div>`,
+      { left: px + b.x * pw, top: py + b.y * ph, width: w, height: h, fontSize: Math.max(12, h * 0.32) });
+    el.classList.remove('enter'); el.classList.add('instant');
   },
   lobbyLabels(slot, l, k) {
     if (!l) return;
     put(`label-${slot.slot}`, `<div class="label">${l.number != null ? `<span class="num">#${l.number}</span>` : ''}${l.twitch ? `${TWI}<span class="tn">${esc(l.twitch)}</span>` : esc(slot.lobby)}${l.reconnecting ? '<span class="ph rc">RECONNECTING</span>' : `<span class="ph ${l.phase}">${PH[l.phase] || l.phase}</span>`}</div>`,
-      { left: slot.x + 18 * k + 'px', top: slot.y + 14 * k + 'px', fontSize: 34 * k + 'px' });
+      { left: slot.x + 18 * k, top: slot.y + 14 * k, fontSize: 34 * k });
   },
   impostorTags(slot, l, k) {
     if (!l) return;
-    const live = (l.phase === 'ingame' || l.phase === 'meeting') && l.impostors.length;
-    if (!live) return;                      // fades out (after the game ends)
+    if ((l.phase !== 'ingame' && l.phase !== 'meeting') || !l.impostors.length) return;   // fades out (after the game ends)
     put(`imps-${slot.slot}`, `<div class="imps${l.reconnecting ? ' frozen' : ''}"><b>Impostors</b>${l.impostors.map(p => `<span class="p${p.dead ? ' dead' : ''}">${sw(p.color)}${esc(p.name)}</span>`).join('')}</div>`,
-      { right: (S.canvas.w - slot.x - slot.w) + 18 * k + 'px', top: slot.y + 14 * k + 'px', fontSize: 30 * k + 'px' });
+      { right: (S.canvas.w - slot.x - slot.w) + 18 * k, top: slot.y + 14 * k, fontSize: 30 * k });
   },
   sabotage(slot, l, k) {
-    if (!l || !l.sabotage || !(l.phase === 'ingame')) return;
+    if (!l?.sabotage || l.phase !== 'ingame') return;
     const s = l.sabotage;
     if (s.critical && s.left != null) {
       const fixing = s.fixing != null && !l.reconnecting;
       const el = put(`sab-${slot.slot}`, `<div class="sab${l.reconnecting ? ' frozen' : ''}"><div class="what">${esc(s.system)}</div><div class="left"></div>${l.reconnecting ? '<div class="fixl">RECONNECTING</div>' : fixing ? '<div class="fix"><i></i></div><div class="fixl"></div>' : ''}</div>`,
-        { left: slot.x + slot.w / 2 + 'px', top: slot.y + slot.h * 0.2 + 'px', transform: 'translateX(-50%)', fontSize: 30 * Math.max(k, 0.55) + 'px' });
-      setT(el, '.left', String(Math.max(0, Math.ceil(s.left))));
+        { left: slot.x + slot.w / 2, top: slot.y + slot.h * 0.2, transform: 'translateX(-50%)', fontSize: 30 * Math.max(k, 0.55) });
+      setT(el, '.left', Math.max(0, Math.ceil(s.left)));
       if (fixing) {
         setW(el, '.fix i', Math.round(s.fixing * 100));
         setT(el, '.fixl', s.fixing >= 1 ? 'FIXED' : s.fixing > 0 ? 'FIXING ' + Math.round(s.fixing * 2) + '/2' : 'NOBODY FIXING');
       }
     } else {
       put(`sabi-${slot.slot}`, `<div class="sabicon">${sabIcon(s.system)}${esc(s.system)}</div>`,
-        { left: slot.x + 18 * k + 'px', top: slot.y + 62 * k + 'px', fontSize: 34 * k + 'px' });
+        { left: slot.x + 18 * k, top: slot.y + 62 * k, fontSize: 34 * k });
     }
   },
 };
@@ -290,29 +294,28 @@ ELEMENTS.gridTiles = (slot, l, k) => {
   if (S.layout !== 'grid' || !l) return;
   const hot = l.tier === 'must' || l.tier === 'veryHigh', high = l.tier === 'high';
   const bottom = tileBottom(slot);
-  put(`tile-${slot.slot}`, `<div class="tile${hot ? ' hot' : high ? ' high' : ''}" style="width:${slot.w}px;height:${bottom - slot.y}px"></div>`, { left: slot.x + 'px', top: slot.y + 'px', fontSize: 30 + 'px' });
+  put(`tile-${slot.slot}`, `<div class="tile${hot ? ' hot' : high ? ' high' : ''}" style="width:${slot.w}px;height:${bottom - slot.y}px"></div>`, { left: slot.x, top: slot.y, fontSize: 30 });
   const playing = l.phase === 'ingame' || l.phase === 'meeting', counts = playing && l.crew != null;
   const el = put(`mini-${slot.slot}`, `<div class="mini${l.reconnecting ? ' frozen' : ''}">${l.reconnecting ? '<span class="ph rc">RECONNECTING</span>' : `<span class="ph ${l.phase}">${(PH[l.phase] || l.phase).toUpperCase()}</span>`}${counts ? `<span>${CNT.crew} <em class="c"></em></span><span>${CNT.imp} <em class="m"></em></span><span>tasks <em class="t"></em>%</span>` : ''}${l.sabotage ? `<span style="color:var(--danger)">${esc(l.sabotage.system)}<em class="s"></em></span>` : ''}</div>`,
-    { left: slot.x + 14 * k + 'px', top: bottom - 52 * k + 'px', fontSize: 34 * k + 'px' });
-  if (counts) { setT(el, '.c', String(l.crew)); setT(el, '.m', String(l.imps)); setT(el, '.t', String(l.tasks ?? 0)); }
+    { left: slot.x + 14 * k, top: bottom - 52 * k, fontSize: 34 * k });
+  if (counts) { setT(el, '.c', l.crew); setT(el, '.m', l.imps); setT(el, '.t', l.tasks ?? 0); }
   if (l.sabotage) setT(el, '.s', l.sabotage.left != null ? ' ' + Math.ceil(l.sabotage.left) + 's' : '');
 };
 function emptyTile(slot) {
   if (S.layout !== 'grid' || !S.elements.gridTiles) return;
-  const sp = S.extras && S.extras.sponsorTiles && S.extras.sponsorTiles[slot.slot];
-  const inner = sp ? (sp.logo ? `<img src="${esc(sp.logo)}" alt="">` : `<span class="tn">${esc(sp.name)}</span>`)
-    : S.logo ? `<img src="${esc(S.logo)}" alt="">` : `<span class="tn">${esc((S.theme && S.theme.tournamentName) || '')}</span>`;
-  put(`empty-${slot.slot}`, `<div class="empty" style="width:${slot.w}px;height:${tileBottom(slot) - slot.y}px">${inner}</div>`, { left: slot.x + 'px', top: slot.y + 'px', fontSize: 40 * slot.w / S.canvas.w * 2 + 'px' });
+  const sp = S.extras.sponsorTiles?.[slot.slot];
+  const inner = logoImg(sp ? sp.logo : S.logo) || `<span class="tn">${esc(sp ? sp.name : S.theme.tournamentName)}</span>`;
+  put(`empty-${slot.slot}`, `<div class="empty" style="width:${slot.w}px;height:${tileBottom(slot) - slot.y}px">${inner}</div>`, { left: slot.x, top: slot.y, fontSize: 40 * slot.w / S.canvas.w * 2 });
 }
 
 // Top 3: each playing lobby's top three for its own round, top left, a different lobby every 8 s.
 // The top 3 steps aside while a big graphic (a table, a card, a note) is up.
-const LEFT_BUSY = () => S.big || S.layout === 'intermission' || S.layout === 'slate' || S.layout === 'replay';
+const LEFT_BUSY = () => S.big || BETWEEN() || S.layout === 'replay';
 // Where the top 3 goes (its box, a little bigger than it draws), or null when it would cover a picture: a tile
 // of the quad or the grid, the sponsor break's lobby or its SPONSOR BREAK label. Over the one picture that fills
 // the screen (full screen, a player cam's camera) it sits under that lobby's label, clear of its impostors.
 function top3At() {
-  if (!S.top3 || !S.top3.length || LEFT_BUSY()) return null;
+  if (!S.top3?.length || LEFT_BUSY()) return null;
   const box = { x: 24, y: S.slots.length > 1 ? 66 : 78, w: 400, h: 180 };
   const fills = s => s.w >= S.canvas.w * 0.95 && s.h >= S.canvas.h * 0.95;
   const pic = s => S.layout === 'break' ? { x: s.x, y: s.y - 70, w: s.w, h: s.h + 70 } : s;   // the label sits above the break's lobby
@@ -325,54 +328,51 @@ function top3() {
   const rows = x.rows.map(r => `<div class="r"><span class="n">${r.rank}</span>${sw(r.color)}<span>${esc(r.name)}</span><span class="p">${r.points}</span></div>`).join('');
   const dots = list.length > 1 ? `<div class="dots">${list.map((_, j) => `<i${j === i ? ' class="on"' : ''}></i>`).join('')}</div>` : '';
   put('top3', `<div class="t3" data-k="${esc(x.lobby)}"><div class="t3h">${x.twitch ? TWI + esc(x.twitch) : esc(x.lobby)}<small>TOP 3 · ROUND ${x.round}</small></div>${rows}${dots}</div>`,
-    { left: at.x + 'px', top: at.y + 'px', fontSize: '26px' });
+    { left: at.x, top: at.y, fontSize: 26 });
 }
 // The stats ticker: leader boards along the bottom, five names at a time, a new page every 7 s.
 function ticker() {
-  const boards = S.ticker; if (!boards || !boards.length || S.layout === 'intermission' || S.layout === 'slate') return;
+  const boards = S.ticker; if (!boards?.length || BETWEEN()) return;
   const pages = boards.flatMap(b => b.rows.length > 5 ? [[b, 0], [b, 1]] : [[b, 0]]);
   const [b, p] = pages[Math.floor(Date.now() / 7000) % pages.length];
   const items = b.rows.slice(p * 5, p * 5 + 5).map(r => `<span class="tk-it"><b>${r.rank}</b>${sw(r.color)}${esc(r.name)}<i>${esc(r.value)}</i></span>`).join('');
-  put('ticker', `<div class="tk" style="width:${S.canvas.w}px"><div class="tk-l"><b>${esc(b.title)}</b><small>TOP ${b.rows.length} · ${p ? '6–' + b.rows.length : '1–' + Math.min(5, b.rows.length)}</small></div><div class="tk-r">${items}</div><div class="tk-brand">${esc((S.theme && S.theme.tournamentName) || '')}</div></div>`,
-    { left: '0px', bottom: '0px', fontSize: '26px' });
+  put('ticker', `<div class="tk" style="width:${S.canvas.w}px"><div class="tk-l"><b>${esc(b.title)}</b><small>TOP ${b.rows.length} · ${p ? '6–' + b.rows.length : '1–' + Math.min(5, b.rows.length)}</small></div><div class="tk-r">${items}</div><div class="tk-brand">${esc(S.theme.tournamentName)}</div></div>`,
+    { left: 0, bottom: 0, fontSize: 26 });
 }
-const BOTTOM = () => S.ticker && S.ticker.length && S.layout !== 'intermission' && S.layout !== 'slate' ? 66 : 0;
+const BOTTOM = () => S.ticker?.length && !BETWEEN() ? 66 : 0;
 // Where a grid tile's frame and status line end: above the stats ticker when the tile reaches down to it.
 const tileBottom = slot => Math.min(slot.y + slot.h, S.canvas.h - (BOTTOM() ? BOTTOM() + 8 : 0));
 // A multiview with 4 or more lobbies, presented by a sponsor: a badge where the pictures meet.
 function multiviewSponsor() {
-  const m = S.extras && S.extras.multiviewSponsor; if (!m || (S.layout !== '4up' && S.layout !== 'grid')) return;
-  put('mvsp', `<div class="mvs"><small>MULTIVIEW PRESENTED BY</small>${m.logo ? `<img src="${esc(m.logo)}" alt="">` : ''}<b>${esc(m.name)}</b></div>`,
-    { left: S.canvas.w / 2 + 'px', top: S.canvas.h / 2 - 10 + 'px', transform: 'translate(-50%,-100%)', fontSize: '24px' });   // just above the seam, clear of the lower pictures' labels
+  const m = S.extras.multiviewSponsor; if (!m || (S.layout !== '4up' && S.layout !== 'grid')) return;
+  put('mvsp', `<div class="mvs"><small>MULTIVIEW PRESENTED BY</small>${logoImg(m.logo)}<b>${esc(m.name)}</b></div>`,
+    { left: S.canvas.w / 2, top: S.canvas.h / 2 - 10, transform: 'translate(-50%,-100%)', fontSize: 24 });   // just above the seam, clear of the lower pictures' labels
 }
 
 // Standings: the round's (or the tournament's) top ten, from the tournament's own scoring.
 function standings() {
-  const st = S.standings; if (!st || !st.rows.length || S.layout === 'intermission' || S.layout === 'slate') return;
-  const sp = S.extras && S.extras.standingsSponsor;
-  put('standings', `<div class="panel"><h2>${esc(st.title)}</h2><table class="st">${st.rows.map(r => `<tr class="${r.advancing ? 'adv' : ''}"><td class="r">${r.rank}</td><td>${sw(r.color)}${esc(r.name)}</td><td class="p">${r.points}</td></tr>`).join('')}</table>${sp ? `<div class="by">Presented by ${sp.logo ? `<img src="${esc(sp.logo)}" alt="">` : ''}<b>${esc(sp.name)}</b></div>` : ''}</div>`,
-    { right: '40px', top: '120px', width: '520px', fontSize: '32px' });
+  const st = S.standings; if (!st?.rows.length || BETWEEN()) return;
+  put('standings', tablePanel(esc(st.title), st.rows, undefined, presentedBy(S.extras.standingsSponsor)),
+    { right: 40, top: 120, width: 520, fontSize: 32 });
 }
 // After a game: the lobby's table with arrows for who went up and down. One big graphic at a time
 // (the graphics queue): on that lobby's tile in a multi-view, on the left full screen, beside intermission.
 function standingsChange() {
-  const sc = S.standingsChange; if (!sc || !sc.change) return;
-  const ch = sc.change, at = sc.at || { full: true };
-  const brk = S.layout === 'intermission' || S.layout === 'slate';
-  const html = `<div class="panel"><h2>${esc(ch.lobby)} <small>after the game</small></h2><table class="st">${ch.rows.slice(0, 10).map(r => {
+  const { change: ch, at } = S.standingsChange || {}; if (!ch) return;
+  const html = tablePanel(`${esc(ch.lobby)} <small>after the game</small>`, ch.rows.slice(0, 10), r => {
     const d = r.was == null ? 0 : r.was - r.rank;
-    return `<tr class="${r.advancing ? 'adv' : ''}"><td class="r">${r.rank}</td><td>${sw(r.color)}${esc(r.name)}${d > 0 ? `<span class="arrow up">▲${d}</span>` : d < 0 ? `<span class="arrow down">▼${-d}</span>` : ''}</td><td class="p">${r.points}</td></tr>`;
-  }).join('')}</table></div>`;
-  if (brk) { put('stchange', html, { right: '110px', left: 'auto', top: '120px', width: '560px', fontSize: '32px', zIndex: '1' }); return; }
-  if (at.full) { put('stchange', html, { left: '40px', right: 'auto', top: '120px', width: '480px', fontSize: '30px' }); return; }
+    return d > 0 ? `<span class="arrow up">▲${d}</span>` : d < 0 ? `<span class="arrow down">▼${-d}</span>` : '';
+  });
+  if (BETWEEN()) { put('stchange', html, { right: 110, left: 'auto', top: 120, width: 560, fontSize: 32, zIndex: '1' }); return; }
+  if (!at || at.full) { put('stchange', html, { left: 40, right: 'auto', top: 120, width: 480, fontSize: 30 }); return; }
   // Inside the lobby's own tile, scaled to it.
   const k = Math.max(at.w / S.canvas.w, 0.42) * 1.25;
-  put('stchange', html, { left: at.x + 16 * k + 'px', right: 'auto', top: at.y + 56 * k + 'px', width: 480 * k + 'px', fontSize: 30 * k + 'px' });
+  put('stchange', html, { left: at.x + 16 * k, right: 'auto', top: at.y + 56 * k, width: 480 * k, fontSize: 30 * k });
 }
 // A storyline note the caster put up, as a lower third.
 function storyline() {
   if (!S.storyline) return;
-  put('storyline', `<div class="note"><b>Storyline</b><span>${rich(S.storyline)}</span></div>`, { left: '60px', bottom: BOTTOM() + 30 + 'px', fontSize: '34px' });
+  put('storyline', `<div class="note"><b>Storyline</b><span>${rich(S.storyline)}</span></div>`, { left: 60, bottom: BOTTOM() + 30, fontSize: 34 });
 }
 // Points on the line: what each ending does to the lobby's table, near the end of a game.
 ELEMENTS.pointsOnTheLine = (slot, l, k) => {
@@ -380,22 +380,21 @@ ELEMENTS.pointsOnTheLine = (slot, l, k) => {
   const lines = l.onTheLine.filter(x => x.moves.length);
   if (!lines.length) return;
   put(`line-${slot.slot}`, `<div class="line">${lines.map(x => `<div><b>${esc(x.title)}:</b> ${x.moves.map(rich).join(' · ')}</div>`).join('')}</div>`,
-    { left: slot.x + slot.w / 2 + 'px', top: slot.y + slot.h - 150 * k + 'px', transform: 'translateX(-50%)', fontSize: 34 * k + 'px' });
+    { left: slot.x + slot.w / 2, top: slot.y + slot.h - 150 * k, transform: 'translateX(-50%)', fontSize: 34 * k });
 };
 
 // A split-screen sponsor break: the lobby on the left, the sponsor on the right with a countdown.
 function sponsorBreak() {
-  const b = S.extras && S.extras.sponsorBreak; if (!b || S.layout !== 'break') return;
-  const slot = S.slots[0]; if (!slot) return;
+  const b = S.extras.sponsorBreak, slot = S.slots[0]; if (!b || S.layout !== 'break' || !slot) return;
   const x = slot.x + slot.w + 40, w = S.canvas.w - x - 48;
   const vh = b.video ? w * 9 / 16 : 0;
   const top = slot.y;
-  put('brk-label', `<div class="brklabel">SPONSOR BREAK</div>`, { left: slot.x + 'px', top: slot.y - 60 + 'px', fontSize: '36px' });
-  if (b.video) put('brk-video', `<div class="brkv" style="width:${w}px;height:${vh}px"><video src="${esc(b.video)}" autoplay playsinline></video></div>`, { left: x + 'px', top: top + 'px' });
-  put('brk-panel', `<div class="brk" style="width:${w}px;height:${slot.h - vh - (b.video ? 16 : 0) - 50}px"><div class="top">PRESENTED BY</div>${b.logo ? `<img src="${esc(b.logo)}" alt="">` : ''}<div class="nm">${esc(b.name)}</div>${b.tagline ? `<div class="tl">${esc(b.tagline)}</div>` : ''}</div>`,
-    { left: x + 'px', top: top + vh + (b.video ? 16 : 0) + 'px', fontSize: '30px' });
+  put('brk-label', `<div class="brklabel">SPONSOR BREAK</div>`, { left: slot.x, top: slot.y - 60, fontSize: 36 });
+  if (b.video) put('brk-video', `<div class="brkv" style="width:${w}px;height:${vh}px"><video src="${esc(b.video)}" autoplay playsinline></video></div>`, { left: x, top });
+  put('brk-panel', `<div class="brk" style="width:${w}px;height:${slot.h - vh - (b.video ? 16 : 0) - 50}px"><div class="top">PRESENTED BY</div>${logoImg(b.logo)}<div class="nm">${esc(b.name)}</div>${b.tagline ? `<div class="tl">${esc(b.tagline)}</div>` : ''}</div>`,
+    { left: x, top: top + vh + (b.video ? 16 : 0), fontSize: 30 });
   const bt = put('brk-time', `<div class="brkt" style="width:${w}px"><span class="t"></span><span class="b"><i style="transition:width 1s linear"></i></span></div>`,
-    { left: x + 'px', top: slot.y + slot.h - 30 + 'px', fontSize: '30px' });
+    { left: x, top: slot.y + slot.h - 30, fontSize: 30 });
   setT(bt, '.t', `BACK IN ${b.left}s`);
   setW(bt, '.b i', Math.round(100 * b.left / b.total));
 }
@@ -404,44 +403,43 @@ function sponsorBreak() {
 const ALERT_KIND = { kill: 'KILL', win: 'GAME OVER', report: 'BODY REPORTED', button: 'EMERGENCY' };
 function alerts() {
   (S.alerts || []).forEach((a, i) => put(`alert-${a.id}`, `<div class="alrt ${a.kind}"><span class="k">${ALERT_KIND[a.kind] || a.kind}</span><span class="lb">${a.number != null ? '#' + a.number + ' ' : ''}${esc(a.lobby)}</span><span>${rich(a.text)}</span>${a.count > 1 ? `<span class="x2">×${a.count}</span>` : ''}</div>`,
-    { left: '50%', top: 22 + i * 64 + 'px', transform: 'translateX(-50%)', fontSize: '30px' }));
+    { left: '50%', top: 22 + i * 64, transform: 'translateX(-50%)', fontSize: 30 }));
 }
 
 // Intermission: the whole screen between rounds (the status bar stays along the bottom).
 const mmss = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 function intermission() {
-  const it = S.intermission; if (!it || (S.layout !== 'intermission' && S.layout !== 'slate')) return;
+  const it = S.intermission; if (!it || !BETWEEN()) return;
   // Chat Detectives in the space under the notes, unless a Twitch poll or result is showing there.
-  const tw = S.extras && S.extras.twitch, det = tw && !tw.active && !tw.result ? tw.detectives : null;
+  const tw = S.extras.twitch, det = tw && !tw.active && !tw.result ? tw.detectives : null;
   const st = S.standingsChange ? null : it.standings;      // a saved after-game table takes the table's place
-  const table = st && st.rows.length ? `<div class="panel"><h2>${esc(st.title)}</h2><table class="st">${st.rows.map(r => `<tr class="${r.advancing ? 'adv' : ''}"><td class="r">${r.rank}</td><td>${sw(r.color)}${esc(r.name)}</td><td class="p">${r.points}</td></tr>`).join('')}</table></div>` : '';
-  const sp = S.extras && S.extras.standingsSponsor;
+  const table = st?.rows.length ? tablePanel(esc(st.title), st.rows) : '';
   // The storyline note takes turns every few seconds: only its own line is replaced (and fades in), not the whole screen.
   const el = put('inter-bg', `<div class="inter" style="width:${S.canvas.w}px;height:${S.canvas.h}px"><div>
-      <div class="tn">${esc(it.title || '')}</div>${it.slate ? '<div class="td">TECHNICAL DIFFICULTIES</div><h1>Be right back</h1>' : '<h1>Intermission</h1>'}
+      <div class="tn">${esc(it.title)}</div>${it.slate ? '<div class="td">TECHNICAL DIFFICULTIES</div><h1>Be right back</h1>' : '<h1>Intermission</h1>'}
       ${it.nextRoundIn != null && !it.slate ? `<div class="cd"><small>Round ${(it.round || 0) + 1} starts in</small><b id="inter-cd"></b></div>` : ''}
       <div class="ntslot"></div>
       ${it.montage ? `<div class="nx"><b style="color:var(--accent)">UP NEXT</b> ${rich(it.montage)}</div>` : ''}
-      ${det && det.length ? `<div class="panel det"><h2>Chat Detectives</h2><table class="st">${det.map((d, i) => `<tr><td class="r">${i + 1}</td><td>${esc(d.name)}</td><td class="p">${d.n}</td></tr>`).join('')}</table></div>` : ''}
-    </div><div class="side">${table}${sp ? `<div class="by">Presented by ${sp.logo ? `<img src="${esc(sp.logo)}" alt="">` : ''}<b>${esc(sp.name)}</b></div>` : ''}</div></div>`,
-    { left: '0px', top: '0px', fontSize: '34px', zIndex: '-1' });
-  const ns = el.querySelector('.ntslot');
-  if (ns && ns._note !== (it.note || '')) { ns._note = it.note || ''; ns.innerHTML = it.note ? `<div class="nt"><b>Storyline</b><span>${rich(it.note)}</span></div>` : ''; }
-  const cd = document.getElementById('inter-cd'); if (cd && it.nextRoundIn != null) setT(el, '#inter-cd', mmss(it.nextRoundIn));
+      ${det?.length ? `<div class="panel det"><h2>Chat Detectives</h2><table class="st">${det.map((d, i) => `<tr><td class="r">${i + 1}</td><td>${esc(d.name)}</td><td class="p">${d.n}</td></tr>`).join('')}</table></div>` : ''}
+    </div><div class="side">${table}${presentedBy(S.extras.standingsSponsor)}</div></div>`,
+    { left: 0, top: 0, fontSize: 34, zIndex: '-1' });
+  line(el.querySelector('.ntslot'), it.note ? `<div class="nt"><b>Storyline</b><span>${rich(it.note)}</span></div>` : '');
+  if (it.nextRoundIn != null) setT(el, '#inter-cd', mmss(it.nextRoundIn));
 }
+// A line of a whole screen, replaced on its own when it changes.
+function line(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 // Starting soon: the whole screen before the show. The countdown ticks in place; at zero it says "Starting now"
 // and stays (the caster takes a lobby). The sponsors take turns; only the sponsor's own line is replaced.
 function startingSoon() {
   const so = S.soon; if (!so || S.layout !== 'soon') return;
   const now = !!so.now;
   const el = put('soon-bg', `<div class="soon${now ? ' now' : ''}" style="width:${S.canvas.w}px;height:${S.canvas.h}px"><div class="in">
-      ${S.logo ? `<img class="lg" src="${esc(S.logo)}" alt="">` : ''}<div class="tn">${esc(so.title || '')}</div>
+      ${logoImg(S.logo, 'lg')}<div class="tn">${esc(so.title)}</div>
       <h1>${now ? 'Starting now' : 'Starting soon'}</h1>${so.left > 0 ? '<div class="cd" id="soon-cd"></div>' : ''}
       ${so.text ? `<div class="tx">${esc(so.text)}</div>` : ''}<div class="spslot"></div></div></div>`,
-    { left: '0px', top: '0px', fontSize: '34px', zIndex: '-1' });
+    { left: 0, top: 0, fontSize: 34, zIndex: '-1' });
   if (so.left > 0) setT(el, '#soon-cd', mmss(so.left));
-  const sp = so.sponsor, slot = el.querySelector('.spslot'), key = sp ? sp.name : '';
-  if (slot && slot._sp !== key) { slot._sp = key; slot.innerHTML = sp ? `<div class="by">PRESENTED BY ${sp.logo ? `<img src="${esc(sp.logo)}" alt="">` : ''}<b>${esc(sp.name)}</b></div>` : ''; }
+  line(el.querySelector('.spslot'), presentedBy(so.sponsor, 'PRESENTED BY'));
 }
 // A player's card: on their lobby's tile in a multi-view, else bottom left.
 function playerCard() {
@@ -452,29 +450,28 @@ function playerCard() {
       <div class="rk">${rank}</div>
       <div class="rec"><span class="i">IMPOSTOR ${d.imp.w}–${d.imp.l}</span><span class="c">CREW ${d.crew.w}–${d.crew.l}</span><span>${d.kills} KILL${d.kills === 1 ? '' : 'S'} TODAY</span></div></div>`,
     // Above the status bar when the tile reaches down to it.
-    { left: c.x + 40 * k + 'px', top: Math.min(c.y + c.h - (c.full ? 330 : 250 * k), S.canvas.h - BOTTOM() - 60 - 190 * k) + 'px', fontSize: 34 * k + 'px' });
+    { left: c.x + 40 * k, top: Math.min(c.y + c.h - (c.full ? 330 : 250 * k), S.canvas.h - BOTTOM() - 60 - 190 * k), fontSize: 34 * k });
 }
 
-// Part 22: a lobby that dropped: its picture is covered (it would be frozen or black) until it's back.
+// A lobby that dropped: its picture is covered (it would be frozen or black) until it's back.
 function reconnecting(slot, l, k) {
-  if (!l || !l.reconnecting) return;
+  if (!l?.reconnecting) return;
   put(`rc-${slot.slot}`, `<div class="rcbox" style="width:${slot.w}px;height:${slot.h}px"><div><b>${l.number != null ? 'LOBBY ' + l.number + ' · ' : ''}${esc(slot.lobby)}</b><span>RECONNECTING<i>.</i><i>.</i><i>.</i></span></div></div>`,
-    { left: slot.x + 'px', top: slot.y + 'px', fontSize: 46 * k + 'px', zIndex: '-1' });
+    { left: slot.x, top: slot.y, fontSize: 46 * k, zIndex: '-1' });
 }
 
-// Part 23: what's running on Twitch (a meeting vote first), then the result for a few seconds.
+// What's running on Twitch (a meeting vote first), then the result for a few seconds.
 const TWK = { prediction: 'PREDICTION', poll: 'POLL', chat: 'CHAT VOTE' };
-function twIcon(o) { return o.icon ? (o.icon === 'imp' ? CNT.imp : CNT.crew) : o.color != null ? sw(o.color) : ''; }
+const twIcon = o => o.icon ? CNT[o.icon === 'imp' ? 'imp' : 'crew'] : o.color != null ? sw(o.color) : '';
 function twitch() {
-  const t = S.extras && S.extras.twitch; if (!t || S.layout === 'replay') return;
-  const pos = S.standings && S.layout !== 'intermission' && S.layout !== 'slate' ? { left: '40px', right: 'auto', top: top3At() ? '300px' : '120px' } : { right: '40px', left: 'auto' };
+  const t = S.extras.twitch; if (!t || S.layout === 'replay') return;
   // Between rounds: under the storyline on the left, clear of the standings.
-  const css = S.layout === 'intermission' || S.layout === 'slate' ? { left: '110px', right: 'auto', top: '430px', fontSize: '34px' } : Object.assign({ top: '120px', fontSize: '34px' }, pos);
+  const css = { fontSize: 34, ...BETWEEN() ? { left: 110, right: 'auto', top: 430 } : S.standings ? { left: 40, right: 'auto', top: top3At() ? 300 : 120 } : { left: 'auto', right: 40, top: 120 } };
   const a = t.active, r = t.result;
   if (r) {
     const lines = (r.lines || []).map(l => `<div class="row${l.win ? ' win' : ''}">${l.pct != null ? `<i style="width:${l.pct}%"></i>` : ''}${twIcon(l)}<span>${esc(l.name)}</span><b>${l.right === true ? '<span class="ok">IMPOSTOR ✓</span>' : l.right === false ? '<span class="no">CREWMATE ✗</span>' : l.n != null ? l.n + ' right' : l.pct != null ? l.pct + '%' : ''}</b></div>`).join('');
     const verdict = r.right === true ? '<span class="ok">CHAT WAS RIGHT</span>' : r.right === false ? '<span class="no">CHAT WAS WRONG</span>' : '';
-    put('twitch', `<div class="tw res"><div class="hd"><span class="k">TWITCH</span>${esc(r.lobby || '')}</div><h3>${esc(r.title)}</h3>${lines}${r.text || verdict ? `<div class="ft">${esc(r.text || '')} ${verdict}</div>` : ''}</div>`, css);
+    put('twitch', `<div class="tw res"><div class="hd"><span class="k">TWITCH</span>${esc(r.lobby)}</div><h3>${esc(r.title)}</h3>${lines}${r.text || verdict ? `<div class="ft">${esc(r.text)} ${verdict}</div>` : ''}</div>`, css);
     return;
   }
   if (!a) return;
@@ -483,14 +480,14 @@ function twitch() {
   const opts = a.type === 'chat' ? a.options.slice().sort((x, y) => y.pct - x.pct).slice(0, 5) : a.options;
   const rows = opts.map(o => `<div class="row"><i></i>${twIcon(o)}<span>${esc(o.title)}</span><b></b></div>`).join('');
   const foot = a.type === 'chat' ? 'TYPE <b>!sus NAME</b> IN CHAT · <span class="n"></span> VOTED' : a.type === 'prediction' ? '<span class="n"></span> PREDICTED · <span class="pts"></span> CHANNEL POINTS' : '<span class="n"></span> VOTES';
-  const el = put('twitch', `<div class="tw"><div class="hd"><span class="k">${TWK[a.type] || 'TWITCH'}</span>${a.lobby ? esc(a.lobby) : ''}<span class="cd"></span></div><h3>${esc(a.type === 'chat' ? 'Chat thinks…' : a.title)}</h3>${rows}<div class="ft">${foot}</div></div>`, css);
+  const el = put('twitch', `<div class="tw"><div class="hd"><span class="k">${TWK[a.type] || 'TWITCH'}</span>${esc(a.lobby)}<span class="cd"></span></div><h3>${esc(a.type === 'chat' ? 'Chat thinks…' : a.title)}</h3>${rows}<div class="ft">${foot}</div></div>`, css);
   setT(el, '.cd', a.status === 'locked' ? 'LOCKED' : mmss(a.left));
   el.querySelectorAll('.row').forEach((r, i) => {
     const o = opts[i]; if (!o) return;
     setW(r, 'i', o.pct); setT(r, 'b', o.pct + '%');
     r.classList.toggle('top', o.pct === max && max > 0);
   });
-  setT(el, '.ft .n', String(a.type === 'poll' ? a.total : a.voters));
+  setT(el, '.ft .n', a.type === 'poll' ? a.total : a.voters);
   if (a.type === 'prediction') setT(el, '.ft .pts', Number(a.total).toLocaleString());
 }
 
@@ -499,11 +496,9 @@ const GLOBAL = { intermission, top3, ticker, standings, standingsChange, storyli
 const ALWAYS = new Set(['sponsorBreak', 'multiviewSponsor', 'intermission', 'playerCard', 'twitch', 'standingsChange', 'storyline', 'standings']);
 
 function render() {
-  const th = S.theme || {};
-  const root = document.documentElement.style;
-  root.setProperty('--primary', th.primary || '#1fa143'); root.setProperty('--accent', th.accent || '#ffc15a');
-  root.setProperty('--danger', th.danger || '#ff2d55'); root.setProperty('--text', th.text || '#fff'); root.setProperty('--panel', th.panel || 'rgba(8,10,14,.82)');
-  root.setProperty('--font', `"${th.font || 'Rajdhani'}"`); root.setProperty('--head', `"${th.headingFont || 'Teko'}"`);
+  const th = S.theme, set = (name, value) => document.documentElement.style.setProperty('--' + name, value || '');
+  for (const k of ['primary', 'accent', 'danger', 'text', 'panel']) set(k, th[k]);      // none: the style sheet's own
+  set('font', th.font && `"${th.font}"`); set('head', th.headingFont && `"${th.headingFont}"`);
   loadFonts(th);
   stage.style.width = S.canvas.w + 'px'; stage.style.height = S.canvas.h + 'px';
   SCALE = Math.min(innerWidth / S.canvas.w, innerHeight / S.canvas.h) || 1;

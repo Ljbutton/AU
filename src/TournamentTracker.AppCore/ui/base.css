@@ -1,11 +1,12 @@
-/* The look both apps share: The Button (ui/index.html) and Red Alert (ui/caster.html) load this first,
-   then their own <style>. Fonts, colours, the page layout and title bar, cards, buttons, inputs, notes, the toast. */
+/* The look the apps' pages share: The Button (ui/index.html), Red Alert (ui/caster.html) and its Watch page
+   (ui/watch.html) load this first, then their own <style>. Fonts, colours, the page layout and title bar, cards, buttons, inputs, notes, the toast. */
 @font-face{font-family:"Teko";font-weight:700;font-display:swap;src:url(/fonts/teko-700.woff2) format("woff2")}
 @font-face{font-family:"Rajdhani";font-weight:700;font-display:swap;src:url(/fonts/rajdhani-700.woff2) format("woff2")}
 :root{
   --bg:#000;--panel:rgba(14,17,24,.78);--panel-solid:#0e1118;--sunk:rgba(255,255,255,.07);--fg:#f2f4f7;--muted:#9aa4b2;--line:rgba(255,255,255,.16);--edge:rgba(255,255,255,.75);
   --accent:#1fa143;--accent-2:#147a2c;--accent-fg:#03140a;--accent-soft:rgba(22,128,46,.16);--hi:#ff2d55;--hi-soft:rgba(255,45,85,.14);--good:#46c28b;--good-soft:rgba(70,194,139,.16);--warn:#ffc15a;--warn-soft:rgba(255,193,90,.14);
   --danger:#ff6b61;--danger-soft:rgba(255,107,97,.15);color-scheme:dark;
+  --mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -47,7 +48,8 @@ button.b.danger{border-color:var(--danger);color:var(--danger)}
 button.b.on{border-color:var(--hi);color:var(--hi);background:var(--hi-soft)}
 button.b:disabled{opacity:.4;cursor:default}
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-input,textarea{font:14px var(--round);color:var(--fg);background:var(--sunk);border:1.5px solid var(--line);border-radius:9px;padding:6px 10px;min-width:0}
+input,textarea,select{font:14px var(--round);color:var(--fg);background:var(--sunk);border:1.5px solid var(--line);border-radius:9px;padding:6px 10px}
+input,textarea{min-width:0}
 textarea{width:100%;font:12px var(--mono);resize:vertical}
 .note{padding:9px 12px;border-radius:10px;margin:0}
 .note.bad{background:var(--danger-soft);color:var(--danger)}
@@ -57,7 +59,43 @@ textarea{width:100%;font:12px var(--mono);resize:vertical}
 table{border-collapse:collapse;width:100%}
 td{padding:6px 4px;border-bottom:1px solid var(--line)}
 tr:last-child td{border-bottom:0}
+/* A table of points. */
+.pts{font-variant-numeric:tabular-nums;font-size:13.5px}
+.pts th{font-weight:400;color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;text-align:right;padding:4px;border-bottom:1px solid var(--line);white-space:nowrap}
+.pts th.l,.pts td.l{text-align:left}
+.pts td{text-align:right;white-space:nowrap}
+.pts td.big{font-weight:700;color:var(--fg);font-size:14.5px}
+.pts tr.up td{background:var(--good-soft)}
+.pts .rk{color:var(--muted);width:2.2em}
+.cast-card{display:grid;gap:4px;font-size:13.5px}
 .empty{padding:26px;text-align:center;color:var(--muted)}
 #toast{position:fixed;right:18px;bottom:18px;max-width:420px;background:var(--panel-solid);color:var(--fg);border:2px solid var(--edge);padding:10px 14px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;z-index:5}
 #toast.show{opacity:1;transform:none}
 [hidden]{display:none!important}
+/* Red Alert's look (the desk and its Watch page, <html class="red">): Teko and square corners, red on near black. */
+:root.red{
+  --hand:"Teko","Rajdhani","Arial Narrow",sans-serif;--round:"Segoe UI","Rajdhani",system-ui,sans-serif;--ui:"Segoe UI",sans-serif;
+  --bg:#08080a;--panel:#141417;--panel-solid:#141417;--sunk:#1d1d22;--fg:#f4f4f6;--muted:#9a9aa4;--line:#2c2c33;--edge:#4a4a54;
+  --red:#e10600;--accent:var(--red);--accent-fg:#fff;--accent-soft:rgba(225,6,0,.14);--hi:var(--red);--hi-soft:rgba(225,6,0,.16);
+}
+:where(.red) body{background:radial-gradient(1200px 500px at 70% -10%,rgba(225,6,0,.10),transparent 60%),var(--bg)}
+:where(.red) button.b{font:600 18px/1 var(--hand);letter-spacing:.07em;text-transform:uppercase;padding:6px 12px 3px;border-radius:2px;border:1px solid var(--edge);background:#18181c}
+:where(.red) button.b:hover{background:#24242a;border-color:#6a6a75}
+:where(.red) button.b.primary{background:var(--red);border-color:var(--red)}
+:where(.red) button.b.primary:hover{background:#ff1a12}
+:where(.red) :is(input,textarea,select){border-radius:2px;background:#0f0f12;border:1px solid var(--line)}
+:where(.red) .note{border-radius:2px}
+:where(.red) #toast{border-radius:2px;border:1px solid var(--edge);border-left:4px solid var(--red);background:#111114}
+.who{white-space:nowrap}
+/* Small steps used all over the pages. */
+.split{justify-content:space-between}
+.grow{flex:1}
+.nowrap{flex-wrap:nowrap}
+.fs12{font-size:12px}
+.fs125{font-size:12.5px}
+.fs13{font-size:13px}
+.m0{margin:0}
+.mb8{margin:0 0 8px}
+.mt6{margin-top:6px}
+.mt8{margin-top:8px}
+.mt10{margin-top:10px}
