@@ -1,6 +1,6 @@
 namespace TournamentTracker.App.Broadcast;
 
-/// <summary>Part 23: what the Twitch side does, in twitch.json next to The Button's other files.</summary>
+/// <summary>What the Twitch side does, in twitch.json next to The Button's other files.</summary>
 public sealed class TwitchSettings
 {
     public const string FileName = "twitch.json";
@@ -34,21 +34,11 @@ public sealed class TwitchSettings
     public List<string> BannedWords { get; set; } = new();
 
     /// <summary>Each feature on or off.</summary>
-    public Dictionary<string, bool> Features { get; set; } = DefaultFeatures();
+    public Dictionary<string, bool> Features { get; set; } = new();
     /// <summary>Which start by themselves (the rest from the caster tab).</summary>
-    public Dictionary<string, bool> Auto { get; set; } = DefaultAuto();
+    public Dictionary<string, bool> Auto { get; set; } = new();
 
-    public static Dictionary<string, bool> DefaultFeatures() => new Dictionary<string, bool>
-    {
-        ["predictions"] = true, ["roundPredictions"] = true, ["meetingPolls"] = true, ["chatVote"] = true,
-        ["lobbyPoll"] = true, ["mvpPoll"] = true, ["replayReward"] = true, ["shoutoutReward"] = true, ["detectives"] = true,
-    };
-
-    public static Dictionary<string, bool> DefaultAuto() => new Dictionary<string, bool>
-    {
-        ["predictions"] = true, ["meetings"] = true, ["lobbyPoll"] = false, ["mvpPoll"] = true,
-    };
-
+    /// <summary>The features (all on unless switched off), as the caster tab names them.</summary>
     public static readonly Dictionary<string, string> FeatureNames = new()
     {
         ["predictions"] = "Game predictions", ["roundPredictions"] = "Round predictions", ["meetingPolls"] = "Who's the impostor? poll",
@@ -56,18 +46,18 @@ public sealed class TwitchSettings
         ["replayReward"] = "Request a replay (points)", ["shoutoutReward"] = "Shoutout a player (points)", ["detectives"] = "Chat Detective",
     };
 
-    public bool Feature(string name) => !Off && Features.TryGetValue(name, out var on) && on;
-    public bool AutoOn(string name) => !Off && Auto.TryGetValue(name, out var on) && on;
-
+    public bool Feature(string name) => !Off && Features.GetValueOrDefault(name);
+    public bool AutoOn(string name) => !Off && Auto.GetValueOrDefault(name);
 
     public static TwitchSettings Load(string? path)
     {
         var s = Files.ReadJson<TwitchSettings>(path, JsonAs.Edited) ?? new TwitchSettings();
-        s.Features ??= DefaultFeatures();
-        s.Auto ??= DefaultAuto();
-        foreach (var kv in DefaultFeatures()) if (!s.Features.ContainsKey(kv.Key)) s.Features[kv.Key] = kv.Value;
-        foreach (var kv in DefaultAuto()) if (!s.Auto.ContainsKey(kv.Key)) s.Auto[kv.Key] = kv.Value;
-        s.BannedWords ??= new List<string>();
+        // What the file doesn't have (a feature added since, a hand edit) is as it comes.
+        s.Features ??= new();
+        s.Auto ??= new();
+        s.BannedWords ??= new();
+        foreach (var name in FeatureNames.Keys) s.Features.TryAdd(name, true);
+        foreach (var (name, on) in new[] { ("predictions", true), ("meetings", true), ("lobbyPoll", false), ("mvpPoll", true) }) s.Auto.TryAdd(name, on);
         if (path != null && !File.Exists(path)) s.Save(path);
         return s;
     }

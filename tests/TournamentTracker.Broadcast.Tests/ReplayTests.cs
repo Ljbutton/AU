@@ -57,9 +57,8 @@ public class ReplayTests
         var full = Framing.At(clip, s, 27, 2);
         Assert.True(half.Zoom > 1 && half.Zoom < full.Zoom);
         Assert.Equal(2.5, full.Zoom, 3);
-        // Manual zoom and pan sit on top; "follow" off goes back to the whole screen.
+        // Manual zoom and pan sit on top.
         Assert.True(Framing.At(clip, s, 27, 5, zoomBy: 0.5).Zoom < full.Zoom);
-        Assert.Equal(1, Framing.At(clip, s, 27, 5, follow: false).Zoom);
     }
 
     [Fact]
@@ -178,8 +177,8 @@ public class ReplayObsTests : IAsyncLifetime
             .GetProperty("cards").EnumerateArray().Single(c => c.GetProperty("rule").GetString() == "kill");
         string cardId = card.GetProperty("id").GetString()!;
         await Until(() => _desk.Find(cardId)!.ClipState == "ready");
-        Assert.Equal("/clips/TT_Lobby_LJ-1.mp4", _replays.Find(_desk.Find(cardId)!.ClipId!)!.File);
-        var clip = _replays.ForCard(cardId)!;
+        var clip = _replays.Find(_desk.Find(cardId)!.ClipId!)!;
+        Assert.Equal("/clips/TT_Lobby_LJ-1.mp4", clip.File);
         Assert.Equal(new[] { 1, 2 }, clip.Focus);
         Assert.NotEmpty(clip.Samples);
 

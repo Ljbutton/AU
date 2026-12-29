@@ -128,7 +128,7 @@ public class SponsorBreakTests : IDisposable
         using var replays = new ReplayManager(_desk, director, () => _clock.Now, loop: false);
         var clip = new Clip { Id = "r1", Lobby = "MAL", Rule = "kill", Title = "x", File = Path.Combine(_dir.Path, "r1.mp4"), State = "ready" };
         Assert.Equal("A sponsor break is on: 30 s left. End break first.", await replays.PlayAsync(clip).WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal("A sponsor break is on: 30 s left. End break first.", await replays.PlayVideoAsync("m1", Path.Combine(_dir.Path, "m1.mp4"), "Round 1").WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("A sponsor break is on: 30 s left. End break first.", await replays.PlayVideoAsync("m1", Path.Combine(_dir.Path, "m1.mp4"), "Round 1", null, new()).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Null(replays.Now);
         Assert.Equal(("break", "LJ"), (_desk.OnAir.Layout, _desk.OnAir.Slots[0]));
     }

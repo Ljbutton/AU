@@ -3,8 +3,6 @@ namespace TournamentTracker.App.Broadcast;
 /// <summary>Finding a clip Source Record has just written, by its file (when it sends no event).</summary>
 public static class ClipFiles
 {
-    public static TimeSpan Poll { get; set; } = TimeSpan.FromMilliseconds(200);
-
     /// <summary>
     /// The first file in <paramref name="folder"/> named <paramref name="prefix"/>… written after
     /// <paramref name="since"/> (UTC), once its size has stopped changing; null if none by <paramref name="timeout"/>.
@@ -14,8 +12,7 @@ public static class ClipFiles
         var until = DateTime.UtcNow + timeout;
         // File times can be a little behind the clock that stamped the request.
         var after = since.AddSeconds(-2);
-        string? seen = null;
-        long size = -1;
+        (string Path, long Size) seen = default;
         while (DateTime.UtcNow < until && !ct.IsCancellationRequested)
         {
             try
@@ -28,14 +25,13 @@ public static class ClipFiles
                 if (newest != null)
                 {
                     newest.Refresh();
-                    if (newest.FullName == seen && newest.Length > 0 && newest.Length == size) return newest.FullName;
-                    seen = newest.FullName;
-                    size = newest.Length;
+                    if (newest.Length > 0 && seen == (newest.FullName, newest.Length)) return newest.FullName;
+                    seen = (newest.FullName, newest.Length);
                 }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            try { await Task.Delay(Poll, ct).ConfigureAwait(false); }
+            try { await Task.Delay(200, ct).ConfigureAwait(false); }
             catch (TaskCanceledException) { break; }
         }
         return null;

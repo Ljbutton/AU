@@ -84,9 +84,9 @@ public class MontageTests : IDisposable
         Assert.True((await b.PlaceholderAsync(a, "LJ · [[4|Jake]] killed [[1|Maria]]", 6)).Ok);
         Assert.True((await b.PlaceholderAsync(c, "LJ · [[2|Sam]] ejected", 6)).Ok);
         var now = DateTime.UtcNow;
-        var clipA = new Clip { Id = "a", File = a, Rule = "kill", Title = Kill("Jake", 4, "Maria", 1, "Electrical"), Room = "Electrical", EventAt = now, SavedAt = now.AddSeconds(2) };
-        var clipC = new Clip { Id = "c", File = c, Rule = "eject", Title = "[[2|Sam]] ejected: Impostor", EventAt = now, SavedAt = now.AddSeconds(2) };
-        var segs = new List<Segment> { new() { CardTop = "PRESENTED BY", Card = "Acme", Length = 2 }, b.Cut(clipA, 6), b.Cut(clipC, 6) };
+        var clipA = new Clip { Id = "a", File = a, Rule = "kill", Title = Kill("Jake", 4, "Maria", 1, "Electrical"), Room = "Electrical", EventAt = now, SavedAt = now.AddSeconds(2), Duration = 6 };
+        var clipC = new Clip { Id = "c", File = c, Rule = "eject", Title = "[[2|Sam]] ejected: Impostor", EventAt = now, SavedAt = now.AddSeconds(2), Duration = 6 };
+        var segs = new List<Segment> { new() { CardTop = "PRESENTED BY", Card = "Acme", Length = 2 }, b.Cut(clipA), b.Cut(clipC) };
         var m = await b.BuildAsync(new Montage { Id = "m1", Kind = "game", Title = "LJ · game 1" }, segs);
         Assert.Equal("ready", m.State);
         Assert.True(File.Exists(m.File));

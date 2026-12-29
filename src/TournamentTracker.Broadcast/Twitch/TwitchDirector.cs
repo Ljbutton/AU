@@ -27,19 +27,23 @@ public sealed class TwitchItem
     public string Title { get; set; } = "";
     public List<TwitchOption> Options { get; set; } = new();
     public string Status { get; set; } = "open";      // open, locked, ended, canceled
-    public DateTime Started { get; set; }
     public DateTime EndsAt { get; set; }
     public string? Lobby { get; set; }
     public string? Game { get; set; }
     public int Round { get; set; }
-    public List<string> Lobbies { get; set; } = new();
-    /// <summary>More wins this round: each lobby's first ending since it opened.</summary>
-    public Dictionary<string, string> Endings { get; set; } = new();
+    /// <summary>More wins this round: each lobby's first ending since it opened (null until then).</summary>
+    public Dictionary<string, string?> Endings { get; set; } = new();
     /// <summary>!sus: each viewer's latest vote (viewer id → (login, option)).</summary>
-    public Dictionary<string, (string Login, string Option)> Voters { get; set; } = new Dictionary<string, (string, string)>();
-    public string? Ejected { get; set; }
+    public Dictionary<string, (string Login, string Option)> Voters { get; set; } = new();
     /// <summary>A meeting vote whose ejection has been shown.</summary>
     public bool Done { get; set; }
+
+    /// <summary>What counts for an option: channel points in a prediction, else votes.</summary>
+    private long Count(TwitchOption o) => Type == "prediction" ? o.Points : o.Votes;
+    public long Total => Options.Sum(Count);
+    public int Pct(TwitchOption o) => Total > 0 ? (int)Math.Round(100.0 * Count(o) / Total) : 0;
+    /// <summary>The option with the most votes, or null when nobody voted.</summary>
+    public TwitchOption? Top => Options.Where(o => o.Votes > 0).MaxBy(o => o.Votes);
 }
 
 /// <summary>A Chat Detective: how many of their !sus votes picked an impostor.</summary>
@@ -58,17 +62,17 @@ public sealed class Redemption
     public string Id { get; set; } = "";
     public string RewardId { get; set; } = "";
     public string Kind { get; set; } = "";             // replay, shoutout
+    public string What => Kind == "replay" ? "Replay request" : "Shoutout";
     public string User { get; set; } = "";
     public string Input { get; set; } = "";
     public string? PlayerKey { get; set; }
     public string? PlayerName { get; set; }
     public string? Flag { get; set; }
     public string Status { get; set; } = "waiting";    // waiting, approved, denied
-    public DateTime At { get; set; }
 }
 
 /// <summary>
-/// Part 23: Twitch. Predictions on the featured lobby's game (opened at its start, locked after a
+/// Twitch. Predictions on the featured lobby's game (opened at its start, locked after a
 /// while, resolved at its end, refunded if it's interrupted) and on the round; "who's the
 /// impostor?" polls and a !sus chat vote in meetings on stream; Chat Detective; "which lobby
 /// next?" (the caster approves the switch) and the round MVP; channel point rewards for replays
@@ -84,16 +88,16 @@ public sealed class TwitchDirector : IDisposable
     private readonly Func<DateTime> _clock;
     private readonly Random _random;
     private readonly object _lock = new();
-    private readonly List<(DateTime Due, string What, Func<Task> Act)> _due = new List<(DateTime, string, Func<Task>)>();
-    private readonly List<(DateTime At, string Text)> _log = new List<(DateTime, string)>();
-    private readonly Dictionary<string, Detective> _detectives = new();
+    private readonly List<(DateTime Due, string What, Func<Task> Act)> _due = new();
+    private readonly List<(DateTime At, string Text)> _log = new();
+    private readonly Dictionary<string, Detective> _detectives;
     private readonly List<Redemption> _redemptions = new();
     private readonly Dictionary<string, string> _rewards = new();     // reward id → kind
-    private readonly List<(string Game, TwitchItem Item)> _toReveal = new List<(string, TwitchItem)>();
+    private readonly List<TwitchItem> _toReveal = new();
     private readonly HashSet<int> _roundsDone = new();
     private readonly List<TwitchItem> _meetings = new();
     private TwitchEventSub? _events;
-    private DateTime _lastLobbyPoll = DateTime.MinValue, _lastHot = DateTime.MinValue, _nextFake;
+    private DateTime _lastLobbyPoll, _lastHot, _nextFake;
 
     public TwitchSettings Settings { get; }
     public TwitchAuth Auth { get; }
@@ -123,11 +127,12 @@ public sealed class TwitchDirector : IDisposable
         _http = http;
         _clock = clock ?? (() => DateTime.UtcNow);
         _random = random ?? new Random();
-        _settingsPath = folder == null ? null : Path.Combine(folder, TwitchSettings.FileName);
-        _detectivesPath = folder == null ? null : Path.Combine(folder, "twitch-detectives.json");
+        string? In(string file) => folder == null ? null : Path.Combine(folder, file);
+        _settingsPath = In(TwitchSettings.FileName);
+        _detectivesPath = In("twitch-detectives.json");
         Settings = TwitchSettings.Load(_settingsPath);
-        Auth = new TwitchAuth(http, () => Settings.ClientId, folder == null ? null : Path.Combine(folder, "twitch-token.json"), _clock);
-        foreach (var kv in Files.ReadJson<Dictionary<string, Detective>>(_detectivesPath) ?? new Dictionary<string, Detective>()) _detectives[kv.Key] = kv.Value;
+        Auth = new TwitchAuth(http, () => Settings.ClientId, In("twitch-token.json"), _clock);
+        _detectives = Files.ReadJson<Dictionary<string, Detective>>(_detectivesPath) ?? new();
         desk.Fed += OnFed;
         desk.Interrupted += it => Later("interrupted " + it.Game, () => GameOverAsync(it.Lobby, it.Game, null, true, new HashSet<string>()));
     }
@@ -142,6 +147,15 @@ public sealed class TwitchDirector : IDisposable
             if (_log.Count > 120) _log.RemoveAt(_log.Count - 1);
         }
     }
+
+    /// <summary>Something that mustn't stop the rest: when it fails, the log says why.</summary>
+    private async Task TryAsync(string what, Func<Task> act)
+    {
+        try { await act().ConfigureAwait(false); }
+        catch (Exception e) { Log($"{what}: {e.Message}"); }
+    }
+
+    private Task SayAsync(string text) => TryAsync("Chat", () => Api!.SendChatAsync(text));
 
     /// <summary>Polls, predictions and channel points need Affiliate or Partner.</summary>
     public bool CanPoll => Api != null && User?.BroadcasterType is "affiliate" or "partner";
@@ -177,8 +191,8 @@ public sealed class TwitchDirector : IDisposable
             Problem = notes.Count == 0 ? null : string.Join(" ", notes);
             if (StartEvents)
             {
-                _events = new TwitchEventSub(api, () => User!.Id);
-                _events.Event += (type, ev) => Handle(type, ev);
+                _events = new TwitchEventSub(api);
+                _events.Event += Handle;
                 _events.Start();
             }
             await EnsureRewardsAsync().ConfigureAwait(false);
@@ -230,24 +244,20 @@ public sealed class TwitchDirector : IDisposable
     public void SignOut() { Disconnect(); Auth.SignOut(); Log("Signed out of Twitch."); }
 
     /// <summary>The two rewards (made by The Button, so it may manage their redemptions).</summary>
-    private async Task EnsureRewardsAsync()
+    private Task EnsureRewardsAsync() => !CanPoll ? Task.CompletedTask : TryAsync("Channel point rewards", async () =>
     {
-        if (!CanPoll || Api == null) return;
-        try
+        var have = await Api!.RewardsAsync().ConfigureAwait(false);
+        foreach (var (kind, title, cost, prompt) in new[]
         {
-            var have = await Api.RewardsAsync().ConfigureAwait(false);
-            async Task One(string kind, string feature, string title, int cost, string prompt, bool input)
-            {
-                var r = have.FirstOrDefault(x => x.Title == title);
-                string? id = r?.Id;
-                if (id == null && Settings.Feature(feature)) id = await Api.CreateRewardAsync(title, cost, prompt, input).ConfigureAwait(false);
-                if (id != null) lock (_lock) _rewards[id] = kind;
-            }
-            await One("replay", "replayReward", "Request a replay", Settings.ReplayCost, "Which moment? The caster picks what plays.", false).ConfigureAwait(false);
-            await One("shoutout", "shoutoutReward", "Shoutout a player", Settings.ShoutoutCost, "Which player? Their name as on the tournament list.", true).ConfigureAwait(false);
+            ("replay", "Request a replay", Settings.ReplayCost, "Which moment? The caster picks what plays."),
+            ("shoutout", "Shoutout a player", Settings.ShoutoutCost, "Which player? Their name as on the tournament list."),
+        })
+        {
+            string? id = have.FirstOrDefault(x => x.Title == title)?.Id;
+            if (id == null && Settings.Feature(kind + "Reward")) id = await Api.CreateRewardAsync(title, cost, prompt, inputRequired: kind == "shoutout").ConfigureAwait(false);
+            if (id != null) lock (_lock) _rewards[id] = kind;
         }
-        catch (Exception e) { Log("Channel point rewards: " + e.Message); }
-    }
+    });
 
     // ---- Timing --------------------------------------------------------------------------------
 
@@ -264,15 +274,10 @@ public sealed class TwitchDirector : IDisposable
         var now = _clock();
         List<(DateTime Due, string What, Func<Task> Act)> ready;
         lock (_lock) { ready = _due.Where(d => d.Due <= now).ToList(); _due.RemoveAll(d => d.Due <= now); }
-        foreach (var d in ready)
-        {
-            try { await d.Act().ConfigureAwait(false); }
-            catch (Exception e) { Log($"{d.What}: {e.Message}"); }
-        }
+        foreach (var d in ready) await TryAsync(d.What, d.Act).ConfigureAwait(false);
         if (Settings.Off || Api == null) return;
-        // Polls and chat votes run out; a prediction's window closes.
         if (Vote is { Status: "open" } v && now >= v.EndsAt) v.Status = "ended";
-        if (Api is FakeTwitchApi && FakeAudience) await FakeTrafficAsync().ConfigureAwait(false);
+        if (Api is FakeTwitchApi && FakeAudience) FakeTraffic();
         if (Prediction is { Status: "open" } p && now >= p.EndsAt) p.Status = "locked";
         if (Poll is { Status: "open" } pl && now >= pl.EndsAt.AddSeconds(3)) await PollEndedAsync(pl).ConfigureAwait(false);
 
@@ -304,12 +309,13 @@ public sealed class TwitchDirector : IDisposable
         return _desk.Board.Ranking().FirstOrDefault(r => r.Online)?.Lobby;
     }
 
+    private static string KeyOf(LobbyPlayer p) => p.Key.Length > 0 ? p.Key : "id:" + p.Id;
+
     private string? KeyOf(string lobby, JsonElement player)
     {
         if (player.ValueKind != JsonValueKind.Object) return null;
         int id = player.Int("id") ?? -1;
-        var l = _desk.Board.Lobby(lobby);
-        if (l != null && l.People.TryGetValue(id, out var p) && p.Key.Length > 0) return p.Key;
+        if (_desk.Board.Lobby(lobby)?.People.GetValueOrDefault(id) is { Key.Length: > 0 } p) return p.Key;
         return player.Str("key") ?? (id >= 0 ? "id:" + id : null);
     }
 
@@ -321,12 +327,11 @@ public sealed class TwitchDirector : IDisposable
         if (Settings.Off || SimHold && CasterDesk.IsSimLobby(lobby)) return;
         string kind = m.Str("kind") ?? "";
         string game = m.Str("game") ?? "";
-        int round = m.Int("round") ?? 0;
         switch (kind)
         {
             case "gameStart":
                 if (Settings.AutoOn("predictions") && lobby.Same(Featured()))
-                    Later("prediction " + game, () => StartGamePredictionAsync(lobby, game, round));
+                    Later("prediction " + game, () => StartGamePredictionAsync(lobby, game));
                 break;
             case "meeting":
             {
@@ -334,13 +339,14 @@ public sealed class TwitchDirector : IDisposable
                 if (!Settings.AutoOn("meetings") || !air.Has(lobby) || air.Layout == "replay") break;
                 // Who's alive now, as the meeting screen shows everyone.
                 var people = Alive(lobby);
+                int round = m.Int("round") ?? 0;
                 Later("meeting " + game, () => StartMeetingAsync(lobby, game, round, people));
                 break;
             }
             case "eject":
             {
-                string? ejected = m.TryGetProperty("ejected", out var e) && e.ValueKind == JsonValueKind.Object ? KeyOf(lobby, e) : null;
-                bool? was = m.TryGetProperty("wasImpostor", out var w) && w.ValueKind is JsonValueKind.True or JsonValueKind.False ? w.GetBoolean() : null;
+                string? ejected = m.TryGetProperty("ejected", out var e) ? KeyOf(lobby, e) : null;
+                bool? was = m.Bool("wasImpostor");
                 Later("eject " + game, () => EjectAsync(lobby, game, ejected, was));
                 break;
             }
@@ -348,8 +354,8 @@ public sealed class TwitchDirector : IDisposable
             {
                 bool abandoned = m.Flag("abandoned");
                 var imps = m.TryGetProperty("impostors", out var ip) && ip.ValueKind == JsonValueKind.Array
-                    ? ip.EnumerateArray().Select(x => KeyOf(lobby, x)).Where(x => x != null).Select(x => x!).ToHashSet()
-                    : new HashSet<string>();
+                    ? ip.EnumerateArray().Select(x => KeyOf(lobby, x)).OfType<string>().ToHashSet()
+                    : new();
                 if (imps.Count == 0 && _desk.Board.Lobby(lobby) is { } l) imps = l.People.Values.Where(p => p.Imp == true).Select(p => p.Key).ToHashSet();
                 string? winner = m.Str("winner");
                 Later("game end " + game, () => GameOverAsync(lobby, game, winner, abandoned, imps));
@@ -362,82 +368,103 @@ public sealed class TwitchDirector : IDisposable
     private List<TwitchOption> Alive(string lobby)
     {
         var l = _desk.Board.Lobby(lobby);
-        if (l == null) return new List<TwitchOption>();
-        var list = l.People.Values.Where(p => p.Dead != true).OrderBy(p => p.Id)
-            .Select(p => new TwitchOption { Title = _desk.Board.DisplayName(l, p.Id, p.Name), Color = p.Color, Value = p.Key.Length > 0 ? p.Key : "id:" + p.Id }).ToList();
-        return Shuffle(list);
+        if (l == null) return new();
+        return Shuffle(l.People.Values.Where(p => p.Dead != true).OrderBy(p => p.Id)
+            .Select(p => new TwitchOption { Title = _desk.Board.DisplayName(l, p.Id, p.Name), Color = p.Color, Value = KeyOf(p) }));
     }
 
-    private List<T> Shuffle<T>(List<T> list)
+    private List<TwitchOption> Shuffle(IEnumerable<TwitchOption> options)
     {
+        var list = options.ToList();
         for (int i = list.Count - 1; i > 0; i--) { int j = _random.Next(i + 1); (list[i], list[j]) = (list[j], list[i]); }
         return list;
     }
 
-    // ---- Predictions ------------------------------------------------------------------------------
+    private List<TwitchOption> Teams(string imp, string crew) => Shuffle(new TwitchOption[] { new() { Title = imp, Icon = "imp", Value = "Impostors" }, new() { Title = crew, Icon = "crew", Value = "Crewmates" } });
+    private List<TwitchOption> Lobbies(IEnumerable<string> lobbies, int most) => Shuffle(lobbies.Take(most).Select(l => new TwitchOption { Title = l, Value = l }));
 
-    private bool Ready(string what, string feature, bool needsPartner = true)
+    // ---- Starting things -------------------------------------------------------------------------
+
+    /// <summary>Null when something can be started now; else that it can't (the log says why).</summary>
+    private string? Refused(string what, string feature, string starting, bool needsPartner = true)
     {
-        if (Settings.Off) { Log($"{what}: Twitch is off."); return false; }
-        if (!Settings.Feature(feature)) { Log($"{what}: switched off."); return false; }
-        if (Api == null) { Log($"{what}: not connected to Twitch."); return false; }
-        if (needsPartner && !CanPoll) { Log($"{what}: needs Affiliate or Partner."); return false; }
-        return true;
+        string? why = null;
+        if (Settings.Off) why = "Twitch is off.";
+        else if (!Settings.Feature(feature)) why = "switched off.";
+        else if (Api == null) why = "not connected to Twitch.";
+        else if (needsPartner && !CanPoll) why = "needs Affiliate or Partner.";
+        if (why == null) return null;
+        Log($"{what}: {why}");
+        return $"Can't start a {starting} now: see the log.";
     }
 
-    private async Task<bool> OpenPredictionAsync(TwitchItem item)
+    /// <summary>
+    /// A poll, a prediction or a !sus chat vote, running from now: made on Twitch (a chat vote is
+    /// only counted here), its options as Twitch has them.
+    /// </summary>
+    private async Task OpenAsync(TwitchItem item, int seconds)
     {
-        if (Prediction is { Status: "open" or "locked" } busy) { Log($"\"{item.Title}\" not started: \"{busy.Title}\" is still running (Twitch allows one at a time)."); return false; }
-        var (id, outcomes) = await Api!.CreatePredictionAsync(item.Title, item.Options.Select(o => o.Title).ToList(), Settings.PredictionSeconds).ConfigureAwait(false);
-        item.Id = id;
-        for (int i = 0; i < item.Options.Count && i < outcomes.Count; i++) item.Options[i].Id = outcomes[i].Id;
-        item.Started = _clock();
-        item.EndsAt = _clock().AddSeconds(TwitchLimits.Clamp(Settings.PredictionSeconds, TwitchLimits.PredictionMinSeconds, TwitchLimits.PredictionMaxSeconds));
-        Prediction = item;
-        Log("Prediction: " + item.Title);
-        return true;
+        var titles = item.Options.Select(o => o.Title).ToList();
+        seconds = item.Type == "prediction" ? TwitchLimits.PredictionSeconds(seconds) : TwitchLimits.PollSeconds(seconds);
+        List<TwitchChoice> made = new();
+        if (item.Type == "poll") (item.Id, made) = await Api!.CreatePollAsync(item.Title, titles, seconds).ConfigureAwait(false);
+        if (item.Type == "prediction") (item.Id, made) = await Api!.CreatePredictionAsync(item.Title, titles, seconds).ConfigureAwait(false);
+        foreach (var (o, twitch) in item.Options.Zip(made)) (o.Id, o.Title) = (twitch.Id, twitch.Title);
+        item.EndsAt = _clock().AddSeconds(seconds);
+        switch (item.Type)
+        {
+            case "poll": Poll = item; Log("Poll: " + item.Title); break;
+            case "prediction": Prediction = item; Log("Prediction: " + item.Title); break;
+            default: Vote = item; Log("Chat vote: " + item.Title); break;
+        }
+    }
+
+    // ---- Predictions ------------------------------------------------------------------------------
+
+    private async Task<string> OpenPredictionAsync(TwitchItem item)
+    {
+        if (Prediction is { Status: "open" or "locked" } busy)
+        {
+            Log($"\"{item.Title}\" not started: \"{busy.Title}\" is still running (Twitch allows one at a time).");
+            return "A prediction is already running.";
+        }
+        await OpenAsync(item, Settings.PredictionSeconds).ConfigureAwait(false);
+        return "Prediction open: " + item.Title;
     }
 
     /// <summary>"LJ: Impostors or Crewmates?" for a lobby's game (the featured lobby's, or the one given).</summary>
-    public async Task<string> StartGamePredictionAsync(string? lobby = null, string? game = null, int round = 0)
+    public async Task<string> StartGamePredictionAsync(string? lobby = null, string? game = null)
     {
         lobby ??= Featured();
         if (lobby == null) return "No lobby to predict on.";
-        if (!Ready("Prediction", "predictions")) return "Can't start a prediction now: see the log.";
+        if (Refused("Prediction", "predictions", "prediction") is { } why) return why;
         var l = _desk.Board.Lobby(lobby);
         // From the tab: the game it's playing now. At a game's start the lobby says so before its first snapshot.
         if (game == null && l?.Phase is not ("ingame" or "meeting")) return $"{lobby} isn't in a game.";
         game ??= l?.Game;
         if (game == null) return $"{lobby} isn't in a game.";
-        var item = new TwitchItem
+        return await OpenPredictionAsync(new()
         {
-            Type = "prediction", Kind = "game", Lobby = lobby, Game = game, Round = round > 0 ? round : l?.Round ?? 0,
-            Title = TwitchLimits.Cut($"{lobby}: Impostors or Crewmates?", TwitchLimits.PredictionTitle),
-            Options = Shuffle(new List<TwitchOption> { new() { Title = "Impostors", Icon = "imp", Value = "Impostors" }, new() { Title = "Crewmates", Icon = "crew", Value = "Crewmates" } }),
-        };
-        return await OpenPredictionAsync(item).ConfigureAwait(false) ? $"Prediction open: {item.Title}" : "A prediction is already running.";
+            Type = "prediction", Kind = "game", Lobby = lobby, Game = game,
+            Title = TwitchLimits.Cut($"{lobby}: Impostors or Crewmates?", TwitchLimits.PredictionTitle), Options = Teams("Impostors", "Crewmates"),
+        }).ConfigureAwait(false);
     }
 
     /// <summary>Round predictions: "first" (which lobby finishes first) or "moreWins" (more impostor or crew wins).</summary>
     public async Task<string> StartRoundPredictionAsync(string kind)
     {
-        if (!Ready("Round prediction", "roundPredictions")) return "Can't start a prediction now: see the log.";
+        if (Refused("Round prediction", "roundPredictions", "prediction") is { } why) return why;
         var playing = _desk.Board.Ranking().Where(r => r.Online && r.Phase is "ingame" or "meeting").Select(r => r.Lobby).ToList();
-        int round = _desk.Tables.CurrentRound;
-        TwitchItem item;
-        if (kind == "first")
+        bool first = kind == "first";
+        if (first && playing.Count < 2) return "It needs two lobbies mid-game.";
+        if (playing.Count < 1) return "No lobby is mid-game.";
+        return await OpenPredictionAsync(new()
         {
-            if (playing.Count < 2) return "It needs two lobbies mid-game.";
-            item = new TwitchItem { Type = "prediction", Kind = "first", Round = round, Lobbies = playing.Take(TwitchLimits.MaxOutcomes).ToList(), Title = "Which lobby finishes first?",
-                Options = Shuffle(playing.Take(TwitchLimits.MaxOutcomes).Select(l => new TwitchOption { Title = l, Value = l }).ToList()) };
-        }
-        else
-        {
-            if (playing.Count < 1) return "No lobby is mid-game.";
-            item = new TwitchItem { Type = "prediction", Kind = "moreWins", Round = round, Lobbies = playing, Title = "This round: more impostor or crew wins?",
-                Options = Shuffle(new List<TwitchOption> { new() { Title = "More impostor wins", Icon = "imp", Value = "Impostors" }, new() { Title = "More crew wins", Icon = "crew", Value = "Crewmates" } }) };
-        }
-        return await OpenPredictionAsync(item).ConfigureAwait(false) ? "Prediction open: " + item.Title : "A prediction is already running.";
+            Type = "prediction", Kind = first ? "first" : "moreWins",
+            Title = first ? "Which lobby finishes first?" : "This round: more impostor or crew wins?",
+            Options = first ? Lobbies(playing, TwitchLimits.MaxOutcomes) : Teams("More impostor wins", "More crew wins"),
+            Endings = first ? new() : playing.ToDictionary(l => l, _ => (string?)null),
+        }).ConfigureAwait(false);
     }
 
     /// <summary>The caster's buttons: lock, cancel (refund), or resolve with an outcome.</summary>
@@ -467,11 +494,10 @@ public sealed class TwitchDirector : IDisposable
         if (p.Status == "open") await Api!.EndPredictionAsync(p.Id, "LOCKED").ConfigureAwait(false);
         await Api!.EndPredictionAsync(p.Id, "RESOLVED", winner.Id).ConfigureAwait(false);
         p.Status = "ended";
-        long total = p.Options.Sum(o => o.Points);
         ShowResult(new
         {
             type = "prediction", title = p.Title,
-            lines = p.Options.Select(o => new { name = o.Title, color = o.Color, icon = o.Icon, pct = Pct(o.Points, total), win = o == winner }).ToList(),
+            lines = p.Options.Select(o => new { name = o.Title, color = o.Color, icon = o.Icon, pct = p.Pct(o), win = o == winner }).ToList(),
             text = $"{winner.Title}!",
         });
         Log($"Prediction resolved: {winner.Title}.");
@@ -480,22 +506,21 @@ public sealed class TwitchDirector : IDisposable
     /// <summary>Simulation stopped: anything running about its fake lobbies is cancelled (points refunded) or ended.</summary>
     public async Task ForgetAsync(Func<string, bool> which)
     {
-        bool About(TwitchItem? x) => x != null && (x.Lobby != null && which(x.Lobby) || x.Lobbies.Any(which) || x.Options.Any(o => o.Value != null && which(o.Value)));
-        try
+        bool About(TwitchItem? x) => x != null && (x.Lobby != null && which(x.Lobby) || x.Endings.Keys.Any(which) || x.Options.Any(o => which(o.Value)));
+        await TryAsync("Stopping simulation", async () =>
         {
             if (Prediction is { Status: "open" or "locked" } p && About(p) && Api != null) await CancelPredictionAsync(p, "simulation stopped").ConfigureAwait(false);
             if (About(Prediction)) Prediction = null;
             if (Poll is { } pl && About(pl)) { if (Api != null) await Api.EndPollAsync(pl.Id).ConfigureAwait(false); Poll = null; }
             if (About(Vote)) Vote = null;
-        }
-        catch (Exception e) { Log("Stopping simulation: " + e.Message); }
+        }).ConfigureAwait(false);
         lock (_lock)
         {
-            _meetings.RemoveAll(x => About(x));
-            _toReveal.RemoveAll(x => About(x.Item));
+            _meetings.RemoveAll(About);
+            _toReveal.RemoveAll(About);
             _due.RemoveAll(d => d.What.Split(' ').Any(which));
         }
-        if (Result != null) Result = null;
+        Result = null;
     }
 
     private async Task CancelPredictionAsync(TwitchItem p, string why)
@@ -524,42 +549,32 @@ public sealed class TwitchDirector : IDisposable
         var l = lobby == null ? null : _desk.Board.Lobby(lobby);
         if (l == null || l.Phase != "meeting") return "The lobby on stream isn't in a meeting.";
         bool poll = type == "poll";
-        if (poll && !Ready("Who's the impostor? poll", "meetingPolls")) return "Can't start a poll now: see the log.";
-        if (!poll && !Ready("!sus vote", "chatVote", false)) return "Can't start a chat vote now: see the log.";
+        if ((poll ? Refused("Who's the impostor? poll", "meetingPolls", "poll") : Refused("!sus vote", "chatVote", "chat vote", needsPartner: false)) is { } why) return why;
         await StartMeetingVoteAsync(lobby!, l.Game ?? "", l.Round, Alive(lobby!), poll, !poll).ConfigureAwait(false);
         return poll ? "Poll open: who's the impostor?" : "Chat vote open: !sus <name>.";
     }
 
     private async Task StartMeetingVoteAsync(string lobby, string game, int round, List<TwitchOption> people, bool poll, bool chat)
     {
-        string title = TwitchLimits.Cut($"Who's the impostor? ({lobby})", TwitchLimits.PollTitle);
-        int seconds = TwitchLimits.Clamp(Settings.MeetingSeconds, TwitchLimits.PollMinSeconds, TwitchLimits.PollMaxSeconds);
+        async Task Open(string type, List<TwitchOption> options)
+        {
+            var item = new TwitchItem { Type = type, Kind = "meeting", Title = TwitchLimits.Cut($"Who's the impostor? ({lobby})", TwitchLimits.PollTitle), Options = options, Lobby = lobby, Game = game, Round = round };
+            await OpenAsync(item, Settings.MeetingSeconds).ConfigureAwait(false);
+            lock (_lock) { _meetings.Add(item); if (_meetings.Count > 20) _meetings.RemoveAt(0); }
+        }
+        // Up to five: a random five when more are alive (never picked by who they are).
         if (poll && Poll == null)
-        {
-            // Up to five: a random five when more are alive (never picked by who they are).
-            var choices = people.Take(TwitchLimits.PollMaxChoices).Select(o => new TwitchOption { Title = o.Title, Color = o.Color, Value = o.Value }).ToList();
-            var (id, created) = await Api!.CreatePollAsync(title, choices.Select(c => c.Title).ToList(), seconds).ConfigureAwait(false);
-            for (int i = 0; i < choices.Count && i < created.Count; i++) { choices[i].Id = created[i].Id; choices[i].Title = created[i].Title; }
-            Poll = new TwitchItem { Type = "poll", Kind = "meeting", Id = id, Title = title, Options = choices, Lobby = lobby, Game = game, Round = round, Started = _clock(), EndsAt = _clock().AddSeconds(seconds) };
-            lock (_lock) _meetings.Add(Poll);
-            Log("Poll: " + title);
-        }
-        if (chat)
-        {
-            Vote = new TwitchItem { Type = "chat", Kind = "meeting", Id = "sus" + _clock().Ticks, Title = title, Options = people.Select(o => new TwitchOption { Id = o.Value, Title = o.Title, Color = o.Color, Value = o.Value }).ToList(),
-                Lobby = lobby, Game = game, Round = round, Started = _clock(), EndsAt = _clock().AddSeconds(seconds) };
-            lock (_lock) { _meetings.Add(Vote); if (_meetings.Count > 20) _meetings.RemoveAt(0); }
-            Log("Chat vote: " + title);
-            try { await Api!.SendChatAsync(TwitchLimits.Cut($"Who's the impostor in {lobby}? Type !sus and a name: {string.Join(", ", people.Select(p => p.Title))}", TwitchLimits.ChatMessage)).ConfigureAwait(false); }
-            catch (Exception e) { Log("Chat: " + e.Message); }
-        }
+            await Open("poll", people.Take(TwitchLimits.PollMaxChoices).Select(o => new TwitchOption { Title = o.Title, Color = o.Color, Value = o.Value }).ToList()).ConfigureAwait(false);
+        if (!chat) return;
+        foreach (var o in people) o.Id = o.Value;
+        await Open("chat", people).ConfigureAwait(false);
+        await SayAsync($"Who's the impostor in {lobby}? Type !sus and a name: {string.Join(", ", people.Select(p => p.Title))}").ConfigureAwait(false);
     }
 
     /// <summary>A chat message: "!sus jake" (a name, a first name, an in-game name or a colour) counts once per viewer.</summary>
     public void Chat(string userId, string login, string text)
     {
-        var v = Vote;
-        if (v == null || v.Status != "open" || Settings.Off) return;
+        if (Vote is not { Status: "open" } v || Settings.Off) return;
         var m = Regex.Match(text.Trim(), @"^!sus\s+(.+)$", RegexOptions.IgnoreCase);
         if (!m.Success) return;
         var pick = MatchPlayer(m.Groups[1].Value, v);
@@ -582,71 +597,69 @@ public sealed class TwitchDirector : IDisposable
             var p = l?.People.Values.FirstOrDefault(x => x.Key == o.Value || "id:" + x.Id == o.Value);
             if (p != null) { yield return p.Name; yield return Colors.Name(p.Color); }
         }
-        return v.Options.FirstOrDefault(o => Names(o).Any(x => Norm(x) == n))
-            ?? (n.Length >= 3 ? v.Options.Where(o => Names(o).Any(x => Norm(x).StartsWith(n, StringComparison.Ordinal))).Take(2).ToList() is { Count: 1 } one ? one[0] : null : null);
+        if (v.Options.FirstOrDefault(o => Names(o).Any(x => Norm(x) == n)) is { } exact) return exact;
+        // Three letters or more, when only one player's name starts with them.
+        var starts = v.Options.Where(o => Names(o).Any(x => Norm(x).StartsWith(n, StringComparison.Ordinal))).ToList();
+        return n.Length >= 3 && starts.Count == 1 ? starts[0] : null;
     }
-
-    private TwitchOption? Top(TwitchItem item) => item.Options.Where(o => o.Votes > 0).OrderByDescending(o => o.Votes).FirstOrDefault();
 
     private async Task EjectAsync(string lobby, string game, string? ejected, bool? wasImpostor)
     {
         List<TwitchItem> open;
-        lock (_lock) open = _meetings.Where(x => !x.Done && x.Lobby == lobby && x.Game == game && x.Status != "canceled").ToList();
+        lock (_lock) open = _meetings.Where(x => !x.Done && x.Lobby == lobby && x.Game == game).ToList();
         foreach (var item in open)
         {
             item.Done = true;
-            if (item.Type == "poll" && item.Status == "open") { try { await Api!.EndPollAsync(item.Id).ConfigureAwait(false); } catch (Exception e) { Log("Ending the poll: " + e.Message); } }
+            if (item.Type == "poll" && item.Status == "open") await TryAsync("Ending the poll", () => Api!.EndPollAsync(item.Id)).ConfigureAwait(false);
             item.Status = "ended";
-            item.Ejected = ejected;
-            var top = Top(item);
-            long total = item.Options.Sum(o => o.Votes);
+            var top = item.Top;
             string? ejName = ejected == null ? null : item.Options.FirstOrDefault(o => o.Value == ejected)?.Title ?? Alive(lobby).FirstOrDefault(o => o.Value == ejected)?.Title;
             ShowResult(new
             {
                 type = "chatThinks", title = "CHAT THINKS", lobby,
-                lines = item.Options.OrderByDescending(o => o.Votes).Take(3).Select(o => new { name = o.Title, color = o.Color, pct = Pct(o.Votes, total) }).ToList(),
+                lines = item.Options.OrderByDescending(o => o.Votes).Take(3).Select(o => new { name = o.Title, color = o.Color, pct = item.Pct(o) }).ToList(),
                 text = ejName != null ? $"{ejName} was ejected" : "Nobody was ejected",
                 // Whether chat was right only when the game itself shows it (confirm ejects on).
-                right = Settings.RevealAtEject && top != null && wasImpostor != null && top.Value == ejected ? wasImpostor : null,
+                right = Settings.RevealAtEject && top != null && top.Value == ejected ? wasImpostor : null,
             });
-            if (top != null) lock (_lock) _toReveal.Add((game, item));
+            if (top != null) lock (_lock) _toReveal.Add(item);
             if (item == Poll) Poll = null;
         }
     }
 
     private async Task GameOverAsync(string lobby, string game, string? winner, bool interrupted, HashSet<string> impostors)
     {
+        if (interrupted) winner = null;
         // Predictions.
-        var p = Prediction;
-        if (p != null && p.Status is "open" or "locked" && Api != null)
+        if (Prediction is { Status: "open" or "locked" } p && Api != null)
         {
             if (p.Kind == "game" && p.Lobby == lobby && p.Game == game)
             {
-                if (interrupted || winner == null) await CancelPredictionAsync(p, $"{game} was interrupted").ConfigureAwait(false);
+                if (winner == null) await CancelPredictionAsync(p, $"{game} was interrupted").ConfigureAwait(false);
                 else if (p.Options.FirstOrDefault(o => o.Value == winner) is { } o) await ResolveAsync(p, o).ConfigureAwait(false);
             }
-            else if (p.Kind == "first" && !interrupted && p.Lobbies.Contains(lobby) && p.Options.FirstOrDefault(o => o.Value == lobby) is { } first)
+            else if (p.Kind == "first" && !interrupted && p.Options.FirstOrDefault(o => o.Value == lobby) is { } first)
                 await ResolveAsync(p, first).ConfigureAwait(false);
-            else if (p.Kind == "moreWins" && p.Lobbies.Contains(lobby) && !p.Endings.ContainsKey(lobby))
+            else if (p.Endings.TryGetValue(lobby, out var ended) && ended == null)
             {
-                if (interrupted || winner == null) p.Lobbies.Remove(lobby); else p.Endings[lobby] = winner;
-                if (p.Lobbies.Count > 0 && p.Lobbies.All(p.Endings.ContainsKey))
+                if (winner == null) p.Endings.Remove(lobby); else p.Endings[lobby] = winner;
+                if (p.Endings.Count == 0) await CancelPredictionAsync(p, "no game finished").ConfigureAwait(false);
+                else if (!p.Endings.ContainsValue(null))
                 {
                     int imp = p.Endings.Values.Count(x => x == "Impostors"), crew = p.Endings.Values.Count(x => x == "Crewmates");
                     if (imp == crew) await CancelPredictionAsync(p, "a tie").ConfigureAwait(false);
                     else await ResolveAsync(p, p.Options.First(o => o.Value == (imp > crew ? "Impostors" : "Crewmates"))).ConfigureAwait(false);
                 }
-                else if (p.Lobbies.Count == 0) await CancelPredictionAsync(p, "no game finished").ConfigureAwait(false);
             }
         }
-        if (interrupted) { lock (_lock) _toReveal.RemoveAll(x => x.Game == game); return; }
         // Was chat right? Said now the game has shown the impostors; Chat Detective scores.
         List<TwitchItem> votes;
-        lock (_lock) { votes = _toReveal.Where(x => x.Game == game).Select(x => x.Item).ToList(); _toReveal.RemoveAll(x => x.Game == game); }
+        lock (_lock) { votes = _toReveal.Where(x => x.Game == game).ToList(); _toReveal.RemoveAll(votes.Contains); }
+        if (interrupted) return;
         var lines = new List<object>();
         foreach (var v in votes)
         {
-            if (Top(v) is { } top) lines.Add(new { name = top.Title, color = top.Color, right = impostors.Contains(top.Value) });
+            if (v.Top is { } top) lines.Add(new { name = top.Title, color = top.Color, right = impostors.Contains(top.Value) });
             if (v.Type != "chat" || !Settings.Feature("detectives")) continue;
             lock (_lock)
                 foreach (var (viewer, (login, pick)) in v.Voters)
@@ -658,27 +671,16 @@ public sealed class TwitchDirector : IDisposable
                     d.RoundCorrect[v.Round] = d.RoundCorrect.GetValueOrDefault(v.Round) + 1;
                 }
         }
-        if (votes.Any(v => v.Type == "chat")) SaveDetectives();
+        // (Only changed here, one game at a time: no lock to save them.)
+        if (votes.Any(v => v.Type == "chat")) Files.SaveJson(_detectivesPath, _detectives);
         if (lines.Count > 0) ShowResult(new { type = "reveal", title = $"{lobby}: WAS CHAT RIGHT?", lines });
     }
 
-    private void SaveDetectives()
-    {
-        try
-        {
-            if (_detectivesPath == null) return;
-            string json;
-            lock (_lock) json = JsonSerializer.Serialize(_detectives);
-            SafeFile.WriteAllText(_detectivesPath, json);
-        }
-        catch (Exception) { }
-    }
-
+    /// <summary>The best detectives (of a round, or so far), those with the fewest guesses first when level.</summary>
     public List<Detective> Detectives(int? round = null, int take = 10)
     {
-        lock (_lock)
-            return _detectives.Values.Where(d => round == null ? d.Correct > 0 : d.RoundCorrect.GetValueOrDefault(round.Value) > 0)
-                .OrderByDescending(d => round == null ? d.Correct : d.RoundCorrect.GetValueOrDefault(round.Value)).ThenBy(d => d.Guesses).Take(take).ToList();
+        int Correct(Detective d) => round is { } r ? d.RoundCorrect.GetValueOrDefault(r) : d.Correct;
+        lock (_lock) return _detectives.Values.Where(d => Correct(d) > 0).OrderByDescending(Correct).ThenBy(d => d.Guesses).Take(take).ToList();
     }
 
     private async Task DetectiveShoutoutAsync(int round)
@@ -686,43 +688,39 @@ public sealed class TwitchDirector : IDisposable
         var top = Detectives(round, 3);
         if (top.Count == 0) return;
         ShowResult(new { type = "detectives", title = $"ROUND {round} CHAT DETECTIVES", lines = top.Select(d => new { name = d.Name, n = d.RoundCorrect.GetValueOrDefault(round) }).ToList() }, 15);
-        try { await Api!.SendChatAsync($"Round {round} Chat Detectives: " + string.Join(", ", top.Select(d => $"@{d.Login} ({d.RoundCorrect.GetValueOrDefault(round)})")) + ". Nice sleuthing!").ConfigureAwait(false); }
-        catch (Exception e) { Log("Chat: " + e.Message); }
+        await SayAsync($"Round {round} Chat Detectives: " + string.Join(", ", top.Select(d => $"@{d.Login} ({d.RoundCorrect.GetValueOrDefault(round)})")) + ". Nice sleuthing!").ConfigureAwait(false);
     }
 
     // ---- Lobby and MVP polls --------------------------------------------------------------------
 
+    /// <summary>Why a poll can't be started now, or null.</summary>
+    private string? NoPoll(string what, string feature) =>
+        Refused(what, feature, "poll") ?? (Poll != null ? "A poll is already running (Twitch allows one at a time)." : null);
+
     public async Task<string> StartLobbyPollAsync()
     {
         _lastLobbyPoll = _clock();
-        if (!Ready("Which lobby next?", "lobbyPoll")) return "Can't start a poll now: see the log.";
-        if (Poll != null) return "A poll is already running (Twitch allows one at a time).";
+        if (NoPoll("Which lobby next?", "lobbyPoll") is { } why) return why;
         var air = _desk.OnAir;
         string? on = air.Layout == "full" ? air.Slots.FirstOrDefault() : null;
         var lobbies = _desk.Board.Ranking().Where(r => r.Online && r.Phase != "menu" && !_desk.IsDown(r.Lobby) && !r.Lobby.Same(on)).Select(r => r.Lobby).ToList();
         if (lobbies.Count < 2) return "It needs two lobbies to choose from.";
-        var opts = Shuffle(lobbies.Take(TwitchLimits.PollMaxChoices).Select(l => new TwitchOption { Title = l, Value = l }).ToList());
-        return await OpenPollAsync("lobby", "Which lobby should we watch next?", opts, Settings.LobbyPollSeconds).ConfigureAwait(false);
+        return await OpenPollAsync("lobby", "Which lobby should we watch next?", Lobbies(lobbies, TwitchLimits.PollMaxChoices), Settings.LobbyPollSeconds).ConfigureAwait(false);
     }
 
     public async Task<string> StartMvpPollAsync()
     {
-        if (!Ready("Round MVP", "mvpPoll")) return "Can't start a poll now: see the log.";
-        if (Poll != null) return "A poll is already running (Twitch allows one at a time).";
+        if (NoPoll("Round MVP", "mvpPoll") is { } why) return why;
         int round = _desk.Tables.CurrentRound;
         var rows = (round > 0 ? _desk.Tables.Round(round) : _desk.Tables.Overall()).Take(TwitchLimits.PollMaxChoices).ToList();
         if (rows.Count < 2) return "Not enough results for an MVP poll yet.";
-        var opts = Shuffle(rows.Select(r => new TwitchOption { Title = r.Name, Color = r.Color, Value = r.Key }).ToList());
-        return await OpenPollAsync("mvp", round > 0 ? $"Round {round} MVP?" : "Tournament MVP so far?", opts, Settings.MvpPollSeconds, round).ConfigureAwait(false);
+        var opts = Shuffle(rows.Select(r => new TwitchOption { Title = r.Name, Color = r.Color, Value = r.Key }));
+        return await OpenPollAsync("mvp", round > 0 ? $"Round {round} MVP?" : "Tournament MVP so far?", opts, Settings.MvpPollSeconds).ConfigureAwait(false);
     }
 
-    private async Task<string> OpenPollAsync(string kind, string title, List<TwitchOption> opts, int seconds, int round = 0)
+    private async Task<string> OpenPollAsync(string kind, string title, List<TwitchOption> options, int seconds)
     {
-        seconds = TwitchLimits.Clamp(seconds, TwitchLimits.PollMinSeconds, TwitchLimits.PollMaxSeconds);
-        var (id, created) = await Api!.CreatePollAsync(title, opts.Select(o => o.Title).ToList(), seconds).ConfigureAwait(false);
-        for (int i = 0; i < opts.Count && i < created.Count; i++) { opts[i].Id = created[i].Id; opts[i].Title = created[i].Title; }
-        Poll = new TwitchItem { Type = "poll", Kind = kind, Id = id, Title = TwitchLimits.Cut(title, TwitchLimits.PollTitle), Options = opts, Round = round, Started = _clock(), EndsAt = _clock().AddSeconds(seconds) };
-        Log("Poll: " + title);
+        await OpenAsync(new() { Type = "poll", Kind = kind, Title = title, Options = options }, seconds).ConfigureAwait(false);
         return "Poll open: " + title;
     }
 
@@ -740,23 +738,20 @@ public sealed class TwitchDirector : IDisposable
         if (Poll != p) return;
         Poll = null;
         p.Status = "ended";
-        var top = Top(p);
-        long total = p.Options.Sum(o => o.Votes);
-        var lines = p.Options.OrderByDescending(o => o.Votes).Select(o => new { name = o.Title, color = o.Color, pct = Pct(o.Votes, total), win = o == top }).ToList();
-        switch (p.Kind)
+        if (p.Top is not { } top) return;
+        var lines = p.Options.OrderByDescending(o => o.Votes).Select(o => new { name = o.Title, color = o.Color, pct = p.Pct(o), win = o == top }).ToList();
+        switch (p.Kind)                                                     // a meeting's is shown at the ejection
         {
-            case "lobby" when top != null:
+            case "lobby":
                 // The caster decides: a card with a button to put it on.
-                _desk.AddNotice(top.Value, "twitchLobby", "high", $"Chat picked {top.Value} next ({Pct(top.Votes, total)}% of {total} votes).", 72, 180, "show:" + top.Value);
+                _desk.AddNotice(top.Value, "twitchLobby", "high", $"Chat picked {top.Value} next ({p.Pct(top)}% of {p.Total} votes).", 72, 180, "show:" + top.Value);
                 ShowResult(new { type = "poll", title = "CHAT PICKED", lines });
                 Log($"Chat picked {top.Value} next: waiting for the caster.");
                 break;
-            case "mvp" when top != null:
+            case "mvp":
                 ShowResult(new { type = "poll", title = p.Title.ToUpperInvariant(), lines, text = $"Chat's MVP: {top.Title}" }, 15);
-                try { await Api!.SendChatAsync($"Chat's {p.Title.TrimEnd('?')}: {top.Title} with {Pct(top.Votes, total)}% of the vote!").ConfigureAwait(false); } catch (Exception e) { Log("Chat: " + e.Message); }
+                await SayAsync($"Chat's {p.Title.TrimEnd('?')}: {top.Title} with {p.Pct(top)}% of the vote!").ConfigureAwait(false);
                 break;
-            case "meeting":
-                break;                                                      // shown at the ejection
         }
     }
 
@@ -770,34 +765,34 @@ public sealed class TwitchDirector : IDisposable
     /// <summary>The shoutout filter: banned words, even spelled with numbers or symbols.</summary>
     public bool Profane(string text)
     {
-        string t = text.ToLowerInvariant().Replace('0', 'o').Replace('1', 'i').Replace('3', 'e').Replace('4', 'a').Replace('5', 's').Replace('7', 't').Replace('@', 'a').Replace('$', 's').Replace('!', 'i');
-        string squashed = Regex.Replace(t, @"[^a-z]", "");
-        return Banned.Concat(Settings.BannedWords.Select(w => w.ToLowerInvariant())).Any(w => w.Length > 0 && (squashed.Contains(Regex.Replace(w, @"[^a-z]", ""), StringComparison.Ordinal)));
+        const string written = "013457@$!", meant = "oieastasi";
+        string Letters(string s) => Regex.Replace(s.ToLowerInvariant(), "[^a-z]", "");
+        string said = Letters(string.Concat(text.Select(c => written.Contains(c) ? meant[written.IndexOf(c)] : c)));
+        return Banned.Concat(Settings.BannedWords).Any(w => w.Length > 0 && said.Contains(Letters(w), StringComparison.Ordinal));
     }
 
     private async Task RedeemedAsync(JsonElement ev)
     {
         string rewardId = ev.TryGetProperty("reward", out var rw) ? rw.Str("id") ?? "" : "";
         string? kind;
-        lock (_lock) kind = _rewards.TryGetValue(rewardId, out var k) ? k : null;
+        lock (_lock) kind = _rewards.GetValueOrDefault(rewardId);
         if (kind == null) return;                                           // someone else's reward
-        var r = new Redemption { Id = ev.Str("id") ?? "", RewardId = rewardId, Kind = kind, User = ev.Str("user_name") ?? ev.Str("user_login") ?? "?", Input = (ev.Str("user_input") ?? "").Trim(), At = _clock() };
+        var r = new Redemption { Id = ev.Str("id") ?? "", RewardId = rewardId, Kind = kind, User = ev.Str("user_name") ?? ev.Str("user_login") ?? "?", Input = (ev.Str("user_input") ?? "").Trim() };
+        if (!Settings.Feature(kind + "Reward")) return;
         if (kind == "shoutout")
         {
-            if (!Settings.Feature("shoutoutReward")) return;
             if (Profane(r.Input))
             {
                 r.Status = "denied";
                 r.Flag = "turned away by the filter";
-                try { await Api!.UpdateRedemptionAsync(rewardId, r.Id, false).ConfigureAwait(false); } catch (Exception e) { Log("Refund: " + e.Message); }
+                await TryAsync("Refund", () => Api!.UpdateRedemptionAsync(rewardId, r.Id, false)).ConfigureAwait(false);
                 Log($"Shoutout from {r.User} turned away by the filter (points refunded).");
             }
             else if (FindPlayer(r.Input) is { } p) { r.PlayerKey = p.Key; r.PlayerName = p.Name; }
             else r.Flag = "not on the tournament list";
         }
-        else if (!Settings.Feature("replayReward")) return;
         lock (_lock) { _redemptions.Insert(0, r); if (_redemptions.Count > 60) _redemptions.RemoveAt(_redemptions.Count - 1); }
-        if (r.Status == "waiting") Log($"{(kind == "replay" ? "Replay request" : "Shoutout")} from {r.User}{(r.Input.Length > 0 ? ": " + r.Input : "")} (waiting for you).");
+        if (r.Status == "waiting") Log($"{r.What} from {r.User}{(r.Input.Length > 0 ? ": " + r.Input : "")} (waiting for you).");
     }
 
     /// <summary>A roster player by name (full, first name or in-game name).</summary>
@@ -834,11 +829,11 @@ public sealed class TwitchDirector : IDisposable
         {
             if (r.PlayerKey == null) return "That isn't a player on the list: deny it, or pick the player in the Players card.";
             message = _desk.ShowPlayerCard(r.PlayerKey, null);
-            try { await Api.SendChatAsync($"Shoutout to {r.PlayerName}, requested by @{r.User}!").ConfigureAwait(false); } catch (Exception e) { Log("Chat: " + e.Message); }
+            await SayAsync($"Shoutout to {r.PlayerName}, requested by @{r.User}!").ConfigureAwait(false);
         }
         await Api.UpdateRedemptionAsync(r.RewardId, r.Id, approve).ConfigureAwait(false);
         r.Status = approve ? "approved" : "denied";
-        Log($"{(r.Kind == "replay" ? "Replay request" : "Shoutout")} from {r.User}: {(approve ? "approved" : "denied")}.");
+        Log($"{r.What} from {r.User}: {(approve ? "approved" : "denied")}.");
         return message;
     }
 
@@ -855,49 +850,44 @@ public sealed class TwitchDirector : IDisposable
                     Chat(ev.Str("chatter_user_id") ?? "", ev.Str("chatter_user_login") ?? "", ev.TryGetProperty("message", out var msg) ? msg.Str("text") ?? "" : "");
                     break;
                 case "channel.poll.progress" or "channel.poll.end":
-                {
-                    var p = Poll;
-                    if (p == null || ev.Str("id") != p.Id) break;
-                    foreach (var c in ev.GetProperty("choices").EnumerateArray())
-                        if (p.Options.FirstOrDefault(o => o.Id == c.Str("id")) is { } o) o.Votes = c.TryGetProperty("votes", out var v) ? v.GetInt64() : 0;
-                    if (type == "channel.poll.end") _ = PollEndedAsync(p);
+                    if (Poll is { } poll && Counted(poll, ev, "choices") && type == "channel.poll.end") _ = PollEndedAsync(poll);
                     break;
-                }
                 case "channel.prediction.progress" or "channel.prediction.lock" or "channel.prediction.end":
-                {
-                    var p = Prediction;
-                    if (p == null || ev.Str("id") != p.Id) break;
-                    foreach (var c in ev.GetProperty("outcomes").EnumerateArray())
-                        if (p.Options.FirstOrDefault(o => o.Id == c.Str("id")) is { } o)
-                        {
-                            o.Votes = c.Long("users") ?? o.Votes;
-                            o.Points = c.Long("channel_points") ?? o.Points;
-                        }
+                    if (Prediction is not { } p || !Counted(p, ev, "outcomes")) break;
                     if (type == "channel.prediction.lock" && p.Status == "open") p.Status = "locked";
                     if (type == "channel.prediction.end" && p.Status is "open" or "locked") p.Status = ev.Str("status") == "canceled" ? "canceled" : "ended";
                     break;
-                }
                 case "channel.channel_points_custom_reward_redemption.add":
-                    Later("redemption", () => RedeemedAsync(ev.Clone()));
+                    Later("redemption", () => RedeemedAsync(ev));
                     break;
             }
         }
         catch (Exception e) { Log($"{type}: {e.Message}"); }
     }
 
+    /// <summary>Takes the votes and points an event brings for a poll or prediction; false when it's about another one.</summary>
+    private static bool Counted(TwitchItem item, JsonElement ev, string options)
+    {
+        if (ev.Str("id") != item.Id) return false;
+        foreach (var c in ev.GetProperty(options).EnumerateArray())
+            if (item.Options.FirstOrDefault(o => o.Id == c.Str("id")) is { } o)
+            {
+                o.Votes = c.Long("votes") ?? c.Long("users") ?? o.Votes;
+                o.Points = c.Long("channel_points") ?? o.Points;
+            }
+        return true;
+    }
+
     // ---- Test mode: a pretend audience ----------------------------------------------------------
 
     private static readonly string[] FakeViewers = { "sus_hunter", "ventwatcher", "crewmate4life", "emergencybtn", "taskmaster99", "redwasvented", "skeldwalker", "o2fixer", "polusfan", "miramira", "cafeteriaguy", "cardswipe", "lightsoff", "admintable", "medscanner", "asteroidpro" };
 
-    private async Task FakeTrafficAsync()
+    private void FakeTraffic()
     {
         var now = _clock();
         // Votes trickle in on the poll, points on the prediction, !sus in chat (picked at random: test mode knows nothing either).
         if (Poll is { Status: "open" } p)
-        {
             foreach (var o in p.Options) o.Votes += _random.Next(0, 4);
-            Handle("channel.poll.progress", JsonSerializer.SerializeToElement(new { id = p.Id, choices = p.Options.Select(o => new { id = o.Id, votes = o.Votes }) }));
-        }
         if (Prediction is { Status: "open" } pr)
             foreach (var o in pr.Options) { int n = _random.Next(0, 3); o.Votes += n; o.Points += n * _random.Next(50, 2000); }
         if (Vote is { Status: "open" } v && v.Options.Count > 0)
@@ -916,43 +906,31 @@ public sealed class TwitchDirector : IDisposable
             var who = FakeViewers[_random.Next(FakeViewers.Length)];
             Handle("channel.channel_points_custom_reward_redemption.add", JsonSerializer.SerializeToElement(new { id = "fake" + now.Ticks, user_login = who, user_name = who, user_input = input, reward = new { id = rid, title = kind } }));
         }
-        await Task.CompletedTask;
     }
 
     // ---- What the tab and the stream show --------------------------------------------------------
 
     private void ShowResult(object data, double seconds = 10) => Result = (data, _clock().AddSeconds(seconds));
 
-    private static int Pct(long part, long total) => total > 0 ? (int)Math.Round(100.0 * part / total) : 0;
-
-    private object View(TwitchItem i)
+    private object View(TwitchItem i) => new
     {
-        long total = i.Type == "prediction" ? i.Options.Sum(o => o.Points) : i.Options.Sum(o => o.Votes);
-        return new
-        {
-            i.Type, i.Kind, i.Title, i.Status, i.Lobby, i.Game,
-            Left = Math.Max(0, (int)Math.Ceiling((i.EndsAt - _clock()).TotalSeconds)),
-            Total = total,
-            Voters = i.Type == "prediction" ? i.Options.Sum(o => o.Votes) : i.Type == "chat" ? i.Voters.Count : total,
-            Options = i.Options.Select(o => new
-            {
-                o.Id, o.Title, o.Color, o.Icon, o.Value, o.Votes, o.Points,
-                Pct = Pct(i.Type == "prediction" ? o.Points : o.Votes, total),
-            }).ToList(),
-        };
-    }
+        i.Type, i.Kind, i.Title, i.Status, i.Lobby, i.Game,
+        Left = Math.Max(0, (int)Math.Ceiling((i.EndsAt - _clock()).TotalSeconds)),
+        i.Total,
+        Voters = i.Type == "chat" ? i.Voters.Count : i.Options.Sum(o => o.Votes),
+        Options = i.Options.Select(o => new { o.Id, o.Title, o.Color, o.Icon, o.Value, o.Votes, o.Points, Pct = i.Pct(o) }).ToList(),
+    };
 
     /// <summary>The graphic on stream: what's running now (a meeting vote first), and the last result for a few seconds.</summary>
     public object? Overlay()
     {
         if (Settings.Off || Api == null) return null;
         var now = _clock();
-        // A meeting vote only while its lobby is on stream; between rounds the MVP poll comes first.
+        // A meeting's vote or poll only while its lobby is on stream (never between rounds).
         var air = _desk.OnAir;
         bool between = air.Layout is "intermission" or "slate";
-        var vote = Vote is { } mv && !between && air.Has(mv.Lobby ?? "") ? mv : null;
-        var poll = Poll is { Kind: "meeting" } mp && (between || !air.Has(mp.Lobby ?? "")) ? null : Poll;
-        var active = new[] { between ? poll : vote, between ? null : poll, Prediction }.FirstOrDefault(x => x != null && x.Status is "open" || x?.Type == "prediction" && x.Status == "locked");
+        bool Shown(TwitchItem? x) => (x is { Status: "open" } or { Type: "prediction", Status: "locked" }) && (x.Kind != "meeting" || !between && air.Has(x.Lobby ?? ""));
+        var active = new[] { Vote, Poll, Prediction }.FirstOrDefault(Shown);
         return new
         {
             active = active == null ? null : View(active),
@@ -967,24 +945,24 @@ public sealed class TwitchDirector : IDisposable
         lock (_lock)
         {
             log = _log.Take(40).Select(l => (object)new { At = l.At.ToString("o"), l.Text }).ToList();
-            reds = _redemptions.Take(20).Select(r => (object)new { r.Id, r.Kind, r.User, r.Input, r.PlayerName, r.Flag, r.Status, At = r.At.ToString("o") }).ToList();
+            reds = _redemptions.Take(20).Select(r => (object)new { r.Id, r.Kind, r.User, r.Input, r.PlayerName, r.Flag, r.Status }).ToList();
         }
         return new
         {
             Settings.Off, Settings.TestMode, Settings.ClientId, Settings.DelaySeconds, Settings.Featured, Settings.MeetingMode, Settings.RevealAtEject,
             Settings.PredictionSeconds, Settings.MeetingSeconds,
             Features = Settings.Features, Auto = Settings.Auto, Names = TwitchSettings.FeatureNames,
-            Connected, CanPoll, User = User == null ? null : new { User.Name, User.Login, Type = User.BroadcasterType },
+            Connected, User = User == null ? null : new { User.Name, Type = User.BroadcasterType },
             SignedIn = Auth.Token != null,
             SignIn = SignIn is { } s ? new { s.Code, s.Url } : null,
             Events = _events?.State, EventsProblem = _events?.Problem,
             Problem,
             FeaturedNow = Featured(),
             Prediction = Prediction is { Status: "open" or "locked" } p ? View(p) : null,
-            Poll = Poll == null ? null : View(Poll),
+            Poll = Poll is { } poll ? View(poll) : null,
             Vote = Vote is { Status: "open" } v ? View(v) : null,
             Redemptions = reds,
-            Clips = (Clips?.Invoke() ?? new List<(string, string, string)>()).Take(15).Select(c => new { c.Id, c.Title, c.Lobby }).ToList(),
+            Clips = (Clips?.Invoke() ?? new()).Take(15).Select(c => new { c.Id, c.Title, c.Lobby }).ToList(),
             Detectives = Detectives(null, 10).Select(d => new { d.Name, d.Correct, d.Guesses }).ToList(),
             Log = log,
         };
@@ -1002,22 +980,21 @@ public sealed class FakeTwitchApi : ITwitchApi
     public string BroadcasterType { get; set; } = "affiliate";
     private string Id(string kind) => $"{kind}-{++_n}";
 
-    public Task<TwitchUser> MeAsync() => Task.FromResult(new TwitchUser { Id = "1", Login = "test_channel", Name = "Test channel", BroadcasterType = BroadcasterType });
-    public Task<(string Id, List<TwitchChoice> Choices)> CreatePollAsync(string title, IList<string> choices, int seconds)
+    public Task<TwitchUser> MeAsync() => Task.FromResult(new TwitchUser("1", "test_channel", "Test channel", BroadcasterType));
+
+    private Task<(string, List<TwitchChoice>)> Create(string kind, string choice, string title, IList<string> choices, int most, int seconds)
     {
-        Calls.Add($"poll {title} [{string.Join("|", choices)}] {seconds}");
-        return Task.FromResult((Id("poll"), TwitchLimits.Choices(choices.Take(TwitchLimits.PollMaxChoices), TwitchLimits.PollChoice).Select(c => new TwitchChoice { Id = Id("choice"), Title = c }).ToList()));
+        Calls.Add($"{kind} {title} [{string.Join("|", choices)}] {seconds}");
+        return Task.FromResult((Id(kind), TwitchLimits.Choices(choices, most).Select(c => new TwitchChoice(Id(choice), c)).ToList()));
     }
+
+    public Task<(string Id, List<TwitchChoice> Choices)> CreatePollAsync(string title, IList<string> choices, int seconds) => Create("poll", "choice", title, choices, TwitchLimits.PollMaxChoices, seconds);
+    public Task<(string Id, List<TwitchChoice> Outcomes)> CreatePredictionAsync(string title, IList<string> outcomes, int seconds) => Create("prediction", "outcome", title, outcomes, TwitchLimits.MaxOutcomes, seconds);
     public Task EndPollAsync(string id) { Calls.Add("endpoll " + id); return Task.CompletedTask; }
-    public Task<(string Id, List<TwitchChoice> Outcomes)> CreatePredictionAsync(string title, IList<string> outcomes, int seconds)
-    {
-        Calls.Add($"prediction {title} [{string.Join("|", outcomes)}] {seconds}");
-        return Task.FromResult((Id("prediction"), TwitchLimits.Choices(outcomes.Take(TwitchLimits.MaxOutcomes), TwitchLimits.Outcome).Select(c => new TwitchChoice { Id = Id("outcome"), Title = c }).ToList()));
-    }
     public Task EndPredictionAsync(string id, string status, string? winningOutcomeId = null) { Calls.Add($"{status.ToLowerInvariant()} {id}{(winningOutcomeId != null ? " " + winningOutcomeId : "")}"); return Task.CompletedTask; }
     public Task<List<TwitchChoice>> RewardsAsync() => Task.FromResult(new List<TwitchChoice>());
     public Task<string> CreateRewardAsync(string title, int cost, string prompt, bool inputRequired) { Calls.Add($"reward {title} {cost}"); return Task.FromResult(Id("reward")); }
     public Task UpdateRedemptionAsync(string rewardId, string redemptionId, bool fulfilled) { Calls.Add($"{(fulfilled ? "fulfilled" : "refunded")} {redemptionId}"); return Task.CompletedTask; }
     public Task SendChatAsync(string text) { ChatSent.Add(text); return Task.CompletedTask; }
-    public Task SubscribeAsync(string type, string version, object condition, string sessionId) { Calls.Add("subscribe " + type); return Task.CompletedTask; }
+    public Task SubscribeAsync(string type, string sessionId) { Calls.Add("subscribe " + type); return Task.CompletedTask; }
 }
