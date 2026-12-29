@@ -52,6 +52,8 @@ public class WatchedFile<T> where T : class, new()
     public string? Path { get; }
     /// <summary>What it says, as last read without a mistake (replaced whole, never changed by reading).</summary>
     public T Current { get; private set; } = new();
+    /// <summary>Goes up each time what's read is in <see cref="Current"/>.</summary>
+    public int Reads { get; private set; }
     /// <summary>Why it couldn't be read, for the desk; null when it's fine.</summary>
     public string? Problem { get; private set; }
 
@@ -81,6 +83,7 @@ public class WatchedFile<T> where T : class, new()
             _stamp = stamp;
             _broken = false;
             Current = _parse(text);
+            Reads++;
             Problem = null;
         }
         catch (Exception e)

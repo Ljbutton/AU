@@ -41,7 +41,7 @@ public sealed class Roster
     /// Goes up whenever who's who could have changed (the file read again, a pick by hand, simulation's
     /// players added or taken away), so names worked out before are worked out again.
     /// </summary>
-    public int Version => _version + Extra.Count * 7919;
+    public int Version => _file.Reads + _version + Extra.Count * 7919;
     private int _version;
     /// <summary>Extra entries used in simulation mode (the fake players), never written to the file.</summary>
     public List<RosterEntry> Extra { get; } = new();
@@ -55,7 +55,6 @@ public sealed class Roster
             text =>
             {
                 (var entries, _skipped) = Parse(text);
-                lock (_lock) _version++;
                 return entries;
             }, "; using the last good copy");
         _overridesPath = path == null ? null : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path) ?? ".", OverridesName);
