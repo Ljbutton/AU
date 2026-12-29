@@ -16,7 +16,7 @@ public static class LocalServer
     {
         foreach (int port in ports)
         {
-            if (port <= 0 || port > 65535) continue;
+            if (port is <= 0 or > 65535) continue;
             var listener = new TcpListener(IPAddress.Loopback, port);
             try { listener.Start(); return listener; }
             catch (SocketException) { }
@@ -61,10 +61,6 @@ public static class LocalServer
         });
 
     /// <summary>A new random token (<paramref name="bytes"/> random bytes), safe in a link: base64 with - and _.</summary>
-    public static string NewToken(int bytes = 18)
-    {
-        var random = new byte[bytes];
-        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(random);
-        return Convert.ToBase64String(random).Replace('+', '-').Replace('/', '_');
-    }
+    public static string NewToken(int bytes = 18) =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).Replace('+', '-').Replace('/', '_');
 }

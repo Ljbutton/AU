@@ -52,37 +52,10 @@ public sealed class OverlayServer : IDisposable
                 while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync().ConfigureAwait(false))) { }
                 var parts = requestLine.Split(' ');
                 string path = parts.Length > 1 ? parts[1] : "/";
-                byte[] bytes;
-                string type, cache = "no-store";
-                int status = 200;
                 var crew = Regex.Match(path, @"^/crew/(\d{1,2})\.png$");
-                if (path.StartsWith("/state", StringComparison.Ordinal))
-                {
-                    bytes = Encoding.UTF8.GetBytes(path.Contains("full=1") ? FullJson : SafeJson);
-                    type = "application/json";
-                }
-                else if (path == "/" || path.StartsWith("/?", StringComparison.Ordinal) || path.StartsWith("/overlay", StringComparison.Ordinal))
-                {
-                    bytes = Encoding.UTF8.GetBytes(OverlayPage.Html);
-                    type = "text/html; charset=utf-8";
-                }
-                else if (crew.Success && CrewHead(int.Parse(crew.Groups[1].Value)) is byte[] png)
-                {
-                    bytes = png;
-                    type = "image/png";
-                    cache = "max-age=86400";
-                }
-                else if (Extra?.Invoke(path) is (string, byte[]) extra)
-                {
-                    (type, bytes) = extra;
-                }
-                else
-                {
-                    status = 404;
-                    bytes = Encoding.UTF8.GetBytes("Not found");
-                    type = "text/plain";
-                }
-                await HttpRequest.WriteAsync(stream, status, type, bytes, cache).ConfigureAwait(false);
+                byte[]? head = crew.Success ? CrewHead(int.Parse(crew.Groups[1].Value)) : null;
+                var (status, type, body) = head != null ? (200, "image/png", head) : Answer(path);
+                await HttpRequest.WriteAsync(stream, status, type, body, head != null ? "max-age=86400" : "no-store").ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -91,12 +64,21 @@ public sealed class OverlayServer : IDisposable
         }
     }
 
+    private (int Status, string Type, byte[] Body) Answer(string path)
+    {
+        if (path.StartsWith("/state", StringComparison.Ordinal))
+            return (200, "application/json", Encoding.UTF8.GetBytes(path.Contains("full=1") ? FullJson : SafeJson));
+        if (path == "/" || path.StartsWith("/?", StringComparison.Ordinal) || path.StartsWith("/overlay", StringComparison.Ordinal))
+            return (200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(OverlayPage.Html));
+        return Extra?.Invoke(path) is var (type, body) ? (200, type, body) : (404, "text/plain", Encoding.UTF8.GetBytes("Not found"));
+    }
+
     private static readonly Dictionary<int, byte[]?> Heads = new();
 
     /// <summary>A crewmate head in colour <paramref name="colorId"/> (0–17), built into the DLL.</summary>
     public static byte[]? CrewHead(int colorId)
     {
-        if (colorId < 0 || colorId > 17) return null;
+        if (colorId is < 0 or > 17) return null;
         lock (Heads)
         {
             if (Heads.TryGetValue(colorId, out var cached)) return cached;

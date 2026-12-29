@@ -7,6 +7,7 @@ public static class HttpRequest
 {
     /// <summary>The longest header taken (request line, headers and the blank line).</summary>
     private const int MaxHeader = 16 * 1024;
+    private static readonly byte[] BlankLine = Encoding.ASCII.GetBytes("\r\n\r\n");
 
     public static async Task<(string Method, string Path, Dictionary<string, string> Headers, string Body)> ReadAsync(NetworkStream stream)
     {
@@ -33,22 +34,20 @@ public static class HttpRequest
             if (n == 0) break;                                  // closed before the blank line: what came is the header
             int from = Math.Max(0, filled - 3);                 // the blank line can straddle two reads
             filled += n;
-            end = HeaderEnd(buffer, from, filled);
+            int blank = buffer.AsSpan(from, filled - from).IndexOf(BlankLine);
+            if (blank >= 0) end = from + blank + BlankLine.Length;
             if (end >= 0 || filled > MaxHeader) break;
         }
         if (end > MaxHeader || (end < 0 && filled > MaxHeader)) throw new IOException("header too long");
         int headLength = end >= 0 ? end : filled;
 
-        // Each byte is one character (the header is ASCII; anything else reads as Latin-1, as before).
-        var chars = new char[headLength];
-        for (int i = 0; i < headLength; i++) chars[i] = (char)buffer[i];
-        var lines = new string(chars).Split(new[] { "\r\n" }, StringSplitOptions.None);
+        var lines = Encoding.Latin1.GetString(buffer, 0, headLength).Split("\r\n");
         var first = lines[0].Split(' ');
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 1; i < lines.Length; i++)
+        foreach (string line in lines.Skip(1))
         {
-            int colon = lines[i].IndexOf(':');
-            if (colon > 0) headers[lines[i].Substring(0, colon).Trim().ToLowerInvariant()] = lines[i].Substring(colon + 1).Trim();
+            int colon = line.IndexOf(':');
+            if (colon > 0) headers[line.Substring(0, colon).Trim()] = line.Substring(colon + 1).Trim();
         }
         byte[] body = Array.Empty<byte>();
         if (headers.TryGetValue("content-length", out var len) && int.TryParse(len, out int length) && length > 0 && length < limit)
@@ -65,24 +64,15 @@ public static class HttpRequest
             }
             body = read == length ? data : data.AsSpan(0, read).ToArray();
         }
-        return (first.Length > 0 ? first[0] : "", first.Length > 1 ? first[1] : "/", headers, body);
-    }
-
-    /// <summary>Where the header ends (just past its blank line, "\r\n\r\n"), looking from <paramref name="from"/>; -1 if it hasn't yet.</summary>
-    private static int HeaderEnd(byte[] buffer, int from, int filled)
-    {
-        for (int i = from; i + 3 < filled; i++)
-            if (buffer[i] == '\r' && buffer[i + 1] == '\n' && buffer[i + 2] == '\r' && buffer[i + 3] == '\n') return i + 4;
-        return -1;
+        return (first[0], first.Length > 1 ? first[1] : "/", headers, body);
     }
 
     public static async Task WriteAsync(NetworkStream stream, int status, string type, byte[] body, string cache = "no-store")
     {
         string reason = status switch { 200 => "OK", 204 => "No Content", 401 => "Unauthorized", 404 => "Not Found", _ => "Error" };
         string head = $"HTTP/1.1 {status} {reason}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n";
-        var bytes = Encoding.ASCII.GetBytes(head);
-        await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
-        await stream.WriteAsync(body, 0, body.Length).ConfigureAwait(false);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(head)).ConfigureAwait(false);
+        await stream.WriteAsync(body).ConfigureAwait(false);
     }
 
     public static string Query(string query, string name)
