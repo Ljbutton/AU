@@ -14,7 +14,7 @@ internal static class HookCheck
     public static string? Mismatch(Type hook)
     {
         var info = HarmonyMethodExtensions.GetMergedFromType(hook);
-        if (info?.declaringType == null || info.methodName == null && info.methodType == null) return null;
+        if (info?.declaringType == null) return null;
         MethodBase? target = info.methodType switch
         {
             MethodType.Getter => AccessTools.PropertyGetter(info.declaringType, info.methodName),
@@ -24,12 +24,13 @@ internal static class HookCheck
         };
         if (target == null) return null;
         var real = target.GetParameters();
+        static Type Bare(ParameterInfo p) => p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
         foreach (var m in hook.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
         {
             if (m.Name is not ("Prefix" or "Postfix" or "Finalizer")) continue;
             foreach (var p in m.GetParameters())
             {
-                var mine = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
+                var mine = Bare(p);
                 if (p.Name == "__instance")
                 {
                     if (!mine.IsAssignableFrom(target.DeclaringType)) return $"{m.Name}'s __instance is {mine.Name}, the game's is {target.DeclaringType?.Name}.";
@@ -37,7 +38,7 @@ internal static class HookCheck
                 }
                 if (p.Name == null || !p.Name.StartsWith("__") || !int.TryParse(p.Name.Substring(2), out int i)) continue;
                 if (i >= real.Length) return $"{m.Name} reads argument {i}, but the game's {target.Name} has {real.Length}.";
-                var theirs = real[i].ParameterType.IsByRef ? real[i].ParameterType.GetElementType()! : real[i].ParameterType;
+                var theirs = Bare(real[i]);
                 if (mine != theirs && !(mine == typeof(object) && !theirs.IsValueType))
                     return $"{m.Name}'s argument {i} is {mine.Name}, the game's {target.Name} takes {theirs.Name}.";
             }
