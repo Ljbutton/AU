@@ -46,7 +46,6 @@ public sealed partial class Organizer : IDisposable
     /// <summary>How long a kill, meeting or ejection keeps a lobby marked.</summary>
     public static readonly TimeSpan HotFor = TimeSpan.FromSeconds(20);
     private SharedLoad? _load;
-    private DateTime _loadedUtc = DateTime.MinValue;
     /// <summary>
     /// Each lobby's live message and when it was last read on its own. A host's message is
     /// edited in place and only moved down after each game, so in a busy channel it can be
@@ -54,7 +53,6 @@ public sealed partial class Organizer : IDisposable
     /// </summary>
     private readonly Dictionary<string, (string MessageId, DateTime ReadUtc)> _liveMessages = new Dictionary<string, (string, DateTime)>(StringComparer.OrdinalIgnoreCase);
     private bool _readBack;
-    private readonly Random _random = new();
 
     /// <summary>After each read of the live lobbies (the broadcast app's caster pages follow).</summary>
     public event Action? LiveChanged;
@@ -120,9 +118,8 @@ public sealed partial class Organizer : IDisposable
             }
             catch (Exception e) { Problem = "Couldn't reach Discord: " + e.Message; _log.Error("Organiser poll failed: " + e); }
             // A little jitter: Red Alert and referees' Buttons poll the same channel with the same bot.
-            double jitter;
-            lock (_random) jitter = (_random.NextDouble() - 0.5) * 0.8;
-            try { await Task.Delay(LivePoll + TimeSpan.FromSeconds(jitter), _cts.Token).ConfigureAwait(false); }
+            var jitter = TimeSpan.FromSeconds((Random.Shared.NextDouble() - 0.5) * 0.8);
+            try { await Task.Delay(LivePoll + jitter, _cts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -146,29 +143,25 @@ public sealed partial class Organizer : IDisposable
             // Another bot's message that came back with nothing in it: the Message Content Intent is off.
             else if (m.Embeds == 0 && m.Content.Length == 0 && m.Attachments.Count == 0) blank++;
         }
-        if (!_readBack && messages.Count >= 100)
+        // Once, at the start: lobbies whose live message is already further up.
+        string? before = !_readBack && messages.Count >= 100 ? messages[^1].Id : null;
+        _readBack = true;
+        for (int page = 0; page < StartPages && before != null; page++)
         {
-            // Once, at the start: lobbies whose live message is already further up.
-            _readBack = true;
-            string? before = messages[messages.Count - 1].Id;
-            for (int page = 0; page < StartPages && before != null; page++)
+            var older = await _rest.GetMessagesAsync(_token, _code.ResultsChannelId!, before).ConfigureAwait(false);
+            if (older == null) break;
+            foreach (var m in older)
             {
-                var older = await _rest.GetMessagesAsync(_token, _code.ResultsChannelId!, before).ConfigureAwait(false);
-                if (older == null || older.Count == 0) break;
-                foreach (var m in older)
-                {
-                    seen.Add(m.Id);
-                    if (m.AuthorIsBot && TakeMessage(m)) read++;
-                }
-                before = older.Count >= 100 ? older[older.Count - 1].Id : null;
+                seen.Add(m.Id);
+                if (m.AuthorIsBot && TakeMessage(m)) read++;
             }
+            before = older.Count >= 100 ? older[^1].Id : null;
         }
-        else _readBack = true;
         read += await ReadOwnAsync(seen).ConfigureAwait(false);
         if (blank > 0 && read == 0)
         {
             _botName ??= await _rest.BotNameAsync(_token).ConfigureAwait(false);
-            Problem = $"The hosts' messages in the results channel come back empty: turn on Message Content Intent for {(_botName != null ? _botName : "the administration bot")} (Discord Developer Portal → your app → Bot → Privileged Gateway Intents), then restart Red Alert.";
+            Problem = $"The hosts' messages in the results channel come back empty: turn on Message Content Intent for {_botName ?? "the administration bot"} (Discord Developer Portal → your app → Bot → Privileged Gateway Intents), then restart Red Alert.";
         }
         else Problem = null;
         SaveCache();
@@ -176,18 +169,14 @@ public sealed partial class Organizer : IDisposable
     }
 
     /// <summary>Discord's refusal to read the results channel, in words that say what to do.</summary>
-    public static string ReadProblem(DiscordResult result, string channelId)
+    public static string ReadProblem(DiscordResult result, string channelId) => result switch
     {
-        if (result.Status == 401)
-            return "The bot token in the administration code is invalid (was it reset?). Make a new administration code with the bot's current token.";
-        if (result.Status == 403 || result.ErrorCode == 50001 || result.ErrorCode == 50013)
-            return "The administration bot can't see the results channel: in that channel's permissions, add the bot with View Channel and Read Message History.";
-        if (result.Status == 404 || result.ErrorCode == 10003)
-            return $"The results channel in the administration code doesn't exist (channel ID {channelId}). Check the ID and make a new administration code.";
-        if (result.Status == 0)
-            return "Couldn't reach Discord: " + (result.Body.Length > 0 ? result.Body : "no answer") + ".";
-        return $"Discord wouldn't let the administration bot read the results channel (HTTP {result.Status}{(result.ErrorCode != 0 ? ", code " + result.ErrorCode : "")}).";
-    }
+        { Status: 401 } => "The bot token in the administration code is invalid (was it reset?). Make a new administration code with the bot's current token.",
+        { Status: 403 } or { ErrorCode: 50001 or 50013 } => "The administration bot can't see the results channel: in that channel's permissions, add the bot with View Channel and Read Message History.",
+        { Status: 404 } or { ErrorCode: 10003 } => $"The results channel in the administration code doesn't exist (channel ID {channelId}). Check the ID and make a new administration code.",
+        { Status: 0 } => $"Couldn't reach Discord: {(result.Body.Length > 0 ? result.Body : "no answer")}.",
+        _ => $"Discord wouldn't let the administration bot read the results channel (HTTP {result.Status}{(result.ErrorCode != 0 ? ", code " + result.ErrorCode : "")}).",
+    };
 
     /// <summary>
     /// Lobbies whose live message wasn't among the messages just read: each is read by its ID
@@ -231,12 +220,10 @@ public sealed partial class Organizer : IDisposable
     }
 
     /// <summary>The lobby hasn't sent anything for a while (with <see cref="_lock"/> held).</summary>
-    private bool QuietLocked(string lobby, DateTime now)
-    {
-        if (!_lobbies.TryGetValue(lobby, out var l)) return true;
-        var sent = SentUtc(l.Sent);
-        return now - (sent == DateTime.MinValue ? l.SeenUtc : sent) > Stale;
-    }
+    private bool QuietLocked(string lobby, DateTime now) => !_lobbies.TryGetValue(lobby, out var l) || now - HeardUtc(l.Sent, l.SeenUtc) > Stale;
+
+    /// <summary>When a lobby last said something: when it sent its live data, or (when that doesn't say) when it was read.</summary>
+    private static DateTime HeardUtc(long sent, DateTime seen) => sent > 0 ? DateTimeOffset.FromUnixTimeSeconds(sent).UtcDateTime : seen;
 
     /// <summary>Takes one message read from the channel; a lobby's newest live message is remembered.</summary>
     private bool TakeMessage(ChannelMessage m)
@@ -266,9 +253,9 @@ public sealed partial class Organizer : IDisposable
         JsonElement data;
         try { data = JsonDocument.Parse(json).RootElement.Clone(); }
         catch (JsonException) { return ""; }
-        string lobby = data.TryGetProperty("lobby", out var l) ? l.GetString() ?? "" : "";
-        long sent = data.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetInt64() : 0;
+        string lobby = data.Str("lobby") ?? "";
         if (lobby.Length == 0) return "";
+        long sent = data.Get("t", JsonValueKind.Number)?.GetInt64() ?? 0;
         lock (_lock)
         {
             bool known = _lobbies.TryGetValue(lobby, out var have);
@@ -276,9 +263,9 @@ public sealed partial class Organizer : IDisposable
             bool cached = _cached.Contains(lobby);
             newest = !known || sent >= have.Sent;
             if (known && (have.Sent > sent || have.Sent == sent && !cached)) return lobby;
-            if (cached) { _cached.Remove(lobby); known = false; }
+            if (_cached.Remove(lobby)) known = false;
             _lobbies[lobby] = (data, _clock(), sent);
-            if (data.TryGetProperty("f", out var f) && f.ValueKind == JsonValueKind.Array && f.GetArrayLength() > 0)
+            if (data.Get("f", JsonValueKind.Array) is { } f && f.GetArrayLength() > 0)
             {
                 var last = f[f.GetArrayLength() - 1];
                 string key = last.GetRawText();
@@ -294,10 +281,8 @@ public sealed partial class Organizer : IDisposable
     {
         var load = await _shared.LoadAsync(_code.TournamentId, _code.TournamentName).ConfigureAwait(false);
         if (load == null) return;
-        lock (_lock) { _load = load; _loadedUtc = DateTime.UtcNow; }
+        lock (_lock) _load = load;
     }
-
-    private DateTime SentUtc(long sent) => sent > 0 ? DateTimeOffset.FromUnixTimeSeconds(sent).UtcDateTime : DateTime.MinValue;
 
     /// <summary>Every lobby's newest live data (label, data, when it was sent), in the order they were first seen.</summary>
     public List<(string Label, JsonElement Data, long Sent)> LiveLobbies()
@@ -321,7 +306,7 @@ public sealed partial class Organizer : IDisposable
         lock (_lock)
         {
             if (!_lobbies.TryGetValue(lobby, out var l) || _cached.Contains(lobby)) return null;
-            if (l.Data.TryGetProperty("phase", out var ph) && ph.GetString() == "Meeting") return "Meeting";
+            if (l.Data.Str("phase") == "Meeting") return "Meeting";
             if (!_lastEvent.TryGetValue(lobby, out var e) || _clock() - e.At > HotFor) return null;
             if (!full && !PublicEvents.Contains(e.Kind)) return null;
             return HotNames.TryGetValue(e.Kind, out var name) ? name : null;
@@ -329,106 +314,91 @@ public sealed partial class Organizer : IDisposable
     }
 
     /// <summary>The VDO.Ninja page showing a host's game, or null when they aren't sending it. Public for tests.</summary>
-    public static string? VideoUrl(JsonElement d)
-    {
-        if (!d.TryGetProperty("vdo", out var v) || v.ValueKind != JsonValueKind.String) return null;
-        var parts = (v.GetString() ?? "").Split(':');
-        if (parts.Length != 2 || !System.Text.RegularExpressions.Regex.IsMatch(parts[0] + parts[1], "^[a-z0-9]+$")) return null;
-        return $"{TournamentSession.VdoNinja}?view={parts[0]}&password={parts[1]}&noaudio&cleanoutput";
-    }
+    public static string? VideoUrl(JsonElement d) => VdoUrl(d, "", "noaudio");
 
     /// <summary>A lobby's player camera link (the host's second picture, following one player). Public for tests.</summary>
-    public static string? CamUrl(JsonElement d)
-    {
-        var video = VideoUrl(d);
-        if (video == null) return null;
-        var m = System.Text.RegularExpressions.Regex.Match(video, @"view=([a-z0-9]+)&");
-        return m.Success ? video.Replace("view=" + m.Groups[1].Value + "&", "view=" + m.Groups[1].Value + "c&") : null;
-    }
+    public static string? CamUrl(JsonElement d) => VdoUrl(d, "c", "noaudio");
 
     /// <summary>A lobby's voice stream link. Public for tests.</summary>
-    public static string? VoiceUrl(JsonElement d)
-    {
-        var video = VideoUrl(d);
-        if (video == null) return null;
-        var m = System.Text.RegularExpressions.Regex.Match(video, @"view=([a-z0-9]+)&");
-        return m.Success ? video.Replace("view=" + m.Groups[1].Value + "&", "view=" + m.Groups[1].Value + "v&").Replace("&noaudio&cleanoutput", "&novideo&cleanoutput") : null;
-    }
+    public static string? VoiceUrl(JsonElement d) => VdoUrl(d, "v", "novideo");
 
     /// <summary>
     /// The same host's game sound on its own (no picture). The caster's video page plays only
     /// the lobby on air: the pictures stay connected silently, and this moves with the cast,
     /// so two lobbies' sound can never play at once. Public for tests.
     /// </summary>
-    public static string? SoundUrl(JsonElement d) =>
-        VideoUrl(d)?.Replace("&noaudio&cleanoutput", "&novideo&cleanoutput");
+    public static string? SoundUrl(JsonElement d) => VdoUrl(d, "", "novideo");
+
+    /// <summary>One of a host's streams ("" their game, "c" the player camera, "v" the lobby voice), from the "stream:password" in their live data.</summary>
+    private static string? VdoUrl(JsonElement d, string stream, string without)
+    {
+        var vdo = Regex.Match(d.Str("vdo") ?? "", "^([a-z0-9]+):([a-z0-9]+)$");
+        return vdo.Success ? $"{TournamentSession.VdoNinja}?view={vdo.Groups[1].Value}{stream}&password={vdo.Groups[2].Value}&{without}&cleanoutput" : null;
+    }
 
     /// <summary>Everything the organiser tab shows.</summary>
     public object State()
     {
         var now = _clock();
-        List<(string Label, JsonElement Data, DateTime Seen, long Sent)> lobbies;
-        SharedLoad? load;
-        HashSet<string> cached;
+        List<(string Label, JsonElement Data, DateTime Heard, bool Cached)> lobbies;
+        List<GameRecord>? games;
         lock (_lock)
         {
-            lobbies = _lobbies.Select(kv => (kv.Key, kv.Value.Data, kv.Value.SeenUtc, kv.Value.Sent)).ToList();
-            load = _load;
-            cached = new HashSet<string>(_cached, StringComparer.OrdinalIgnoreCase);
+            lobbies = _lobbies.Select(kv => (kv.Key, kv.Value.Data, HeardUtc(kv.Value.Sent, kv.Value.SeenUtc), _cached.Contains(kv.Key))).ToList();
+            games = _load?.GameRecords;
         }
-        int adv = _code.AdvanceCount ?? 5, per = _code.GamesPerRound ?? 3;
+        int adv = Advance, per = GamesPerRound;
         int round = lobbies.Select(l => l.Data.TryGetProperty("round", out var r) ? r.GetInt32() : 0).DefaultIfEmpty(0).Max();
-        if (load != null && round == 0) round = load.GameRecords.Select(g => g.Round).DefaultIfEmpty(0).Max();
+        if (games != null && round == 0) round = games.Select(g => g.Round).DefaultIfEmpty(0).Max();
         // A round that hasn't had a game yet would show empty tables: keep the last round with games (its final standings) until then.
         int shown = round;
-        if (load != null && !load.GameRecords.Any(g => g.Counted && g.Round == round))
-            shown = load.GameRecords.Where(g => g.Counted && g.Round > 0).Select(g => g.Round).DefaultIfEmpty(round).Max();
+        if (games != null && !games.Any(g => g.Counted && g.Round == round))
+            shown = games.Where(g => g.Counted && g.Round > 0).Select(g => g.Round).DefaultIfEmpty(round).Max();
+        var counted = games?.Where(g => g.Counted && g.Round == shown).ToList();
         return new
         {
             Tournament = _code.TournamentName,
             Problem,
             Round = round,
             StandingsRound = shown,
-            StandingsFinal = shown != round || (load != null && per > 0 && load.GameRecords.Where(g => g.Counted && g.Round == shown).GroupBy(g => g.Host).All(g => g.Count() >= per)),
-            StandingsAt = load == null ? null : _loadedUtc.ToString("o"),
+            StandingsFinal = shown != round || (counted != null && per > 0 && counted.GroupBy(g => g.Host).All(g => g.Count() >= per)),
             Lobbies = lobbies
                 .OrderBy(l => l.Label, StringComparer.OrdinalIgnoreCase)
                 .Select(l =>
                 {
-                    var sent = SentUtc(l.Sent);
-                    double age = Math.Max(0, (now - (sent == DateTime.MinValue ? l.Seen : sent)).TotalSeconds);
+                    double age = Math.Max(0, (now - l.Heard).TotalSeconds);
                     return new
                     {
-                        Label = l.Label,
+                        l.Label,
                         Age = Math.Round(age),
                         Quiet = age > Stale.TotalSeconds,
                         Video = VideoUrl(l.Data) != null,
                         Hot = Hot(l.Label, full: false),
                         HotFull = Hot(l.Label, full: true),
                         // Remembered from before a restart: not confirmed by the results channel yet.
-                        Cached = cached.Contains(l.Label),
-                        Data = l.Data,
+                        l.Cached,
+                        l.Data,
                     };
                 }).ToList(),
-            Standings = load == null || shown == 0 ? null : new
+            Standings = games == null || shown == 0 ? null : new
             {
-                Games = load.GameRecords.Count(g => g.Counted && g.Round == shown),
-                Lobbies = load.GameRecords.Where(g => g.Round == shown).Select(g => g.Host).Distinct(StringComparer.OrdinalIgnoreCase)
+                Games = counted!.Count,
+                Lobbies = games.Where(g => g.Round == shown).Select(g => g.Host).Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(h => h, StringComparer.OrdinalIgnoreCase)
                     .Select(h => new
                     {
                         Lobby = h,
-                        Played = Stats.Standings.GamesPlayed(load.GameRecords, h, shown),
-                        Rows = Rows(Stats.Standings.Lobby(load.GameRecords, h, shown, adv, per)),
+                        Played = Stats.Standings.GamesPlayed(games, h, shown),
+                        Rows = Rows(Stats.Standings.Lobby(games, h, shown, adv, per)),
                     }).ToList(),
-                All = Rows(Stats.Standings.Round(load.GameRecords, shown, adv, per)),
+                All = Rows(Stats.Standings.Round(games, shown, adv, per)),
             },
             Advance = adv,
             PerRound = per,
-            Awards = load == null ? null : new
+            Awards = games == null ? null : new
             {
-                Round = shown == 0 ? null : Awards(load.GameRecords.Where(g => g.Round == shown)),
-                All = Awards(load.GameRecords),
+                Round = shown == 0 ? null : Awards(counted!),
+                All = Awards(games),
             },
         };
     }
@@ -447,7 +417,7 @@ public sealed partial class Organizer : IDisposable
                 .OrderByDescending(score).ThenByDescending(p => p.Points).Take(3)
                 .Select(p => new { p.Name, Color = p.LastColorId, Value = value(p) }).ToList(),
         };
-        static string N(double v) => Math.Round(v, 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        static string N(double v) => Math.Round(v, 2).ToString(CultureInfo.InvariantCulture);
         return new List<object>
         {
             Category("Top score", "Most points", p => p.Points, p => $"{N(p.Points)} pts"),
@@ -478,15 +448,15 @@ public sealed partial class Organizer : IDisposable
     public static readonly string OrganiserReset = SharedResults.ResetMessage("the organiser");
     private static readonly Regex[] CommandShapes =
     {
-        new Regex(@"^!adjust \S+ \S.*? [+-]\d+(?:\.\d+)?(?: \S.*)?$", RegexOptions.CultureInvariant),
-        new Regex(@"^!void \S+(?: \S.*)?$", RegexOptions.CultureInvariant),
-        new Regex(@"^!unvoid \S+$", RegexOptions.CultureInvariant),
-        new Regex(@"^!start \d{1,2}(?: in \d{1,3})?$", RegexOptions.CultureInvariant),
-        new Regex(@"^!lobbies \d{1,2}$", RegexOptions.CultureInvariant),
-        new Regex(@"^!(?:move|add) \S.* \S+$", RegexOptions.CultureInvariant),
-        new Regex(@"^!swap \S+ \S+$", RegexOptions.CultureInvariant),
-        new Regex(@"^!drop \S.*$", RegexOptions.CultureInvariant),
-        new Regex(@"^!host \S+ \S.*$", RegexOptions.CultureInvariant),
+        new(@"^!adjust \S+ \S.*? [+-]\d+(?:\.\d+)?(?: \S.*)?$"),
+        new(@"^!void \S+(?: \S.*)?$"),
+        new(@"^!unvoid \S+$"),
+        new(@"^!start \d{1,2}(?: in \d{1,3})?$"),
+        new(@"^!lobbies \d{1,2}$"),
+        new(@"^!(?:move|add) \S.* \S+$"),
+        new(@"^!swap \S+ \S+$"),
+        new(@"^!drop \S.*$"),
+        new(@"^!host \S+ \S.*$"),
     };
 
     /// <summary>One of the commands The Button builds (one line, a known shape, or the reset). Public for tests.</summary>
@@ -501,9 +471,7 @@ public sealed partial class Organizer : IDisposable
     /// </summary>
     public static string? BuildChange(string kind, Func<string, string> field, out string problem)
     {
-        string F(string name) => Regex.Replace(field(name) ?? "", @"\s+", " ").Trim();
-        var (text, why) = Build(kind, F);
-        problem = why;
+        (string? text, problem) = Build(kind, name => Regex.Replace(field(name) ?? "", @"\s+", " ").Trim());
         if (text != null && !IsChange(text)) { problem = "That's too long to post. Shorten the names or the reason."; return null; }
         return text;
     }
@@ -519,7 +487,7 @@ public sealed partial class Organizer : IDisposable
             case "adjust":
             {
                 if (!OneWord(game)) return Fail("Pick the lobby (LJ) or the game (LJ-3).");
-                if (player.Length == 0 || player.Length > MaxField) return Fail("Pick the player (colour or name) and the points.");
+                if (!Fits(player)) return Fail("Pick the player (colour or name) and the points.");
                 string raw = f("points").Replace(',', '.');
                 if (!double.TryParse(raw, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double points)
                     || points == 0 || Math.Abs(points) > 1000 || !TournamentSession.ThreeSigFigs(points))
@@ -554,7 +522,7 @@ public sealed partial class Organizer : IDisposable
             case "add":
             {
                 string lobby = PlanLobby(f("lobby"));
-                if (player.Length == 0 || player.Length > MaxField) return Fail("Which player?");
+                if (!Fits(player)) return Fail("Which player?");
                 if (!OneWord(lobby)) return Fail("Which lobby? A, B… or Final (or its host's lobby label).");
                 return Done($"!{kind} {player} {lobby}");
             }
@@ -566,12 +534,12 @@ public sealed partial class Organizer : IDisposable
                 return Done($"!swap {player} {other}");
             }
             case "drop":
-                return player.Length > 0 && player.Length <= MaxField ? Done($"!drop {player}") : Fail("Which player?");
+                return Fits(player) ? Done($"!drop {player}") : Fail("Which player?");
             case "host":
             {
                 string lobby = PlanLobby(f("lobby")), host = f("host");
                 if (!OneWord(lobby)) return Fail("Which lobby? A, B… or Final.");
-                if (host.Length == 0 || host.Length > MaxField) return Fail("Who hosts it? Their lobby label (LJ).");
+                if (!Fits(host)) return Fail("Who hosts it? Their lobby label (LJ).");
                 return Done($"!host {lobby} {host}");
             }
             case "reset":
@@ -581,7 +549,8 @@ public sealed partial class Organizer : IDisposable
         }
     }
 
-    private static bool OneWord(string s) => s.Length > 0 && s.Length <= MaxField && s.IndexOf(' ') < 0;
+    private static bool Fits(string s) => s.Length is > 0 and <= MaxField;
+    private static bool OneWord(string s) => Fits(s) && !s.Contains(' ');
 
     private static bool Number(string s, int min, int max, out int n) =>
         int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= min && n <= max;

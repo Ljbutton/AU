@@ -137,13 +137,10 @@ public sealed partial class Organizer
             if (file == null || !File.Exists(file)) return links;
             var data = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(file), JsonAs.Camel);
             foreach (var l in data?.Lobbies ?? new List<CachedLobby>())
-            {
-                if (l.Data.ValueKind != JsonValueKind.Object) continue;
                 if (VideoUrl(l.Data) is { } url) links.Add(url);
                 // One that isn't a well-formed link still has its password after the colon.
-                else if (l.Data.TryGetProperty("vdo", out var v) && v.ValueKind == JsonValueKind.String && (v.GetString() ?? "").Split(':') is { Length: 2 } parts)
+                else if (l.Data.Str("vdo")?.Split(':') is { Length: 2 } parts)
                     links.Add("https://vdo.ninja/?view=x&password=" + Uri.EscapeDataString(parts[1]));
-            }
         }
         catch (Exception) { }
         return links;
