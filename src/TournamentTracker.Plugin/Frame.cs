@@ -35,14 +35,11 @@ internal static class Frame
         return ById.TryGetValue(id, out var p) ? p : null;
     }
 
-    public static PlayerControl? Control(byte id) => Get(id)?.Pc;
-
     private static void Refresh()
     {
         int now = Time.frameCount;
         if (now == _frame) return;
         _frame = now;
-        _posFrame = now;
         List.Clear();
         ById.Clear();
         var all = PlayerControl.AllPlayerControls;
@@ -64,8 +61,7 @@ internal static class Frame
             p.InVent = pc.inVent;
             var role = data.Role;
             p.Impostor = role != null && role.IsImpostor;
-            var pos = pc.transform.position;
-            p.Pos = new Vector2(pos.x, pos.y);
+            p.Pos = pc.transform.position;
             List.Add(p);
             ById[p.Id] = p;
         }
@@ -76,8 +72,8 @@ internal static class Frame
     {
         Refresh();
         int now = Time.frameCount;
-        if (_posFrame == -2 - now) return;
-        _posFrame = -2 - now;
+        if (now == _posFrame) return;
+        _posFrame = now;
         foreach (var p in List)
         {
             // A player who left since Refresh: their PlayerControl is destroyed (or its native object
@@ -86,11 +82,10 @@ internal static class Frame
             if (pc == null || pc.WasCollected) continue;
             try
             {
-                var pos = pc.transform.position;
-                p.Pos = new Vector2(pos.x, pos.y);
+                p.Pos = pc.transform.position;
                 p.InVent = pc.inVent;
             }
-            catch (System.Exception) { }
+            catch (Exception) { }
         }
     }
 }

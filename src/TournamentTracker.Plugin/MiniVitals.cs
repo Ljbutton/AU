@@ -1,6 +1,5 @@
 using TMPro;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace TournamentTracker.Plugin;
 
@@ -28,22 +27,12 @@ internal static class MiniVitals
     /// </summary>
     public static void Hide(bool hide)
     {
-        if (_text == null) return;
-        var t = _text.transform;
-        if (hide)
-        {
-            if (_away) return;
-            _home = t.localPosition;
-            var away = _home;
-            away.x += 100000f;
-            t.localPosition = away;
-            _away = true;
-        }
-        else if (_away)
-        {
-            t.localPosition = _home;
-            _away = false;
-        }
+        if (_text == null || hide == _away) return;
+        if (hide) _home = _text.transform.localPosition;
+        var at = _home;
+        if (hide) at.x += 100000f;
+        _text.transform.localPosition = at;
+        _away = hide;
     }
     private static bool _away;
     private static Vector3 _home;
@@ -62,22 +51,29 @@ internal static class MiniVitals
 
     public static void Update()
     {
-        bool show = RefSlot.LocalIsRefereeGhost() && MeetingHud.Instance == null && ExileController.Instance == null
-                    && HudManager.InstanceExists && !ReplayTheater.Active && !Intro();
-        if (!show)
+        if (!RefSlot.LocalIsRefereeGhost() || Game.InMeeting || !HudManager.InstanceExists || ReplayTheater.Active || Intro())
         {
-            if (_text != null && _text.gameObject.activeSelf) _text.gameObject.SetActive(false);
+            if (_text != null) _text.gameObject.Show(false);
             return;
         }
-        var camera = HudCamera();
+        // The camera that draws the HUD (so the list stays put while the map camera moves and zooms):
+        // usually the main camera draws it too; the list is sized to whichever does.
+        if (_on == null) _on = Drawing.CameraFor(HudManager.Instance.gameObject.layer);
+        var camera = _on;
         if (camera == null) return;
-        if (_text != null && _on != camera) { Object.Destroy(_text.gameObject); _text = null; }
-        if (_text == null && !Make(camera, HudManager.Instance.gameObject.layer)) return;
-        var text = _text!;
-        if (!text.gameObject.activeSelf) text.gameObject.SetActive(true);
+        if (_text == null)
+        {
+            _text = Drawing.MakeText("TT Mini vitals", camera, HudManager.Instance.gameObject.layer, TextAlignmentOptions.MidlineLeft, new Vector2(0, 0.5f), 1.5f, 0.1f,
+                e => TournamentPlugin.Logger.Warn("Mini vitals: couldn't make the text: " + e.Message));
+            if (_text == null) return;
+            _text.lineSpacing = -8f;
+            _last = "";
+            _placedSize = float.NaN;
+        }
+        var text = _text;
+        text.gameObject.Show(true);
 
-        // Down the left edge, the same size whatever the zoom: placed again only when the zoom or
-        // the window changes (not three times every frame).
+        // Down the left edge, the same size whatever the zoom: placed again only when the zoom or the window changes.
         float size = camera.orthographicSize, aspect = camera.aspect, near = camera.nearClipPlane;
         if (size != _placedSize || aspect != _placedAspect || near != _placedNear)
         {
@@ -85,9 +81,7 @@ internal static class MiniVitals
             _placedAspect = aspect;
             _placedNear = near;
             float scale = size / 3f;
-            text.transform.localScale = new Vector3(scale, scale, 1);
-            text.rectTransform.sizeDelta = new Vector2(2.4f, 5f);
-            text.transform.localPosition = new Vector3(-size * aspect + 0.12f * scale, 0.1f * size, near + 1f);
+            Drawing.Place(text, scale, new Vector2(2.4f, 5f), new Vector3(-size * aspect + 0.12f * scale, 0.1f * size, near + 1f));
         }
 
         if (Time.unscaledTime < _next) return;
@@ -128,7 +122,7 @@ internal static class MiniVitals
         if (_panelSprite == null)
         {
             const int n = 32, r = 9;
-            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[n * n];
             var fill = new Color(14 / 255f, 17 / 255f, 24 / 255f, 0.82f);
             var edge = new Color(1f, 1f, 1f, 0.16f);
             for (int y = 0; y < n; y++)
@@ -139,12 +133,9 @@ internal static class MiniVitals
                     float d = Mathf.Sqrt(dx * dx + dy * dy);
                     var c = d > r ? new Color(0, 0, 0, 0) : d > r - 1.2f ? edge : fill;
                     if (d > r - 1f && d <= r) c.a *= r - d;        // soft outer edge
-                    tex.SetPixel(x, y, c);
+                    px[y * n + x] = c;
                 }
-            tex.Apply();
-            _panelSprite = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(r + 1, r + 1, r + 1, r + 1));
-            _panelSprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
-            tex.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            _panelSprite = Drawing.MakeSprite(px, n, n, 100f, border: r + 1);
         }
         var go = new GameObject("TT Mini vitals panel");
         go.layer = text.gameObject.layer;
@@ -159,70 +150,23 @@ internal static class MiniVitals
     {
         Text.Clear();
         var referee = RefSlot.RefereeId();
-        var session = TournamentPlugin.Session;
         int alive = 0, total = 0;
-        var lines = new StringBuilder(512);
         foreach (var p in Frame.Players)
         {
             if (p.Data == null || p.Id == referee) continue;
             total++;
-            string name = p.Data.PlayerName ?? "?";
-            string shown = session?.DisplayName(PlayerSnapshot.MakeKey(p.Data.FriendCode, name)) ?? name;
-            shown = shown.Replace("<", "‹").Replace(">", "›");
-            string colour = Colour(p.Data);
+            string shown = Drawing.NameOf(p.Data);
+            // The darkest colours lifted, so every one reads on the dark panel (black, brown, purple, dark green).
+            var colour = Drawing.PlayerColour(p.Data, out float light);
+            if (light < 0.45f) colour = Color.Lerp(colour, Color.white, 0.6f - light);
+            string hex = ColorUtility.ToHtmlStringRGB(colour);
             // The Button's colours: its pink-red for impostors and deaths, its grey for the gone.
             string imp = p.Impostor ? " <size=75%><color=#FF2D55><b>IMP</b></color></size>" : "";
-            if (p.Disconnected) lines.Append($"<color=#9AA4B2><s>{shown}</s></color>{imp} <size=75%><color=#9AA4B2>LEFT</color></size>\n");
-            else if (p.Dead) lines.Append($"<color=#{colour}><alpha=#80><s>{shown}</s></color>{imp} <size=75%><color=#FF2D55>DEAD</color></size>\n");
-            else { alive++; lines.Append($"<color=#{colour}>{shown}</color>{imp}\n"); }
+            if (p.Disconnected) Text.Append($"<color=#9AA4B2><s>{shown}</s></color>{imp} <size=75%><color=#9AA4B2>LEFT</color></size>\n");
+            else if (p.Dead) Text.Append($"<color=#{hex}><alpha=#80><s>{shown}</s></color>{imp} <size=75%><color=#FF2D55>DEAD</color></size>\n");
+            else { alive++; Text.Append($"<color=#{hex}>{shown}</color>{imp}\n"); }
         }
-        Text.Append($"<size=80%><color=#9AA4B2>PLAYERS</color></size>  <color=#46C28B><b>{alive}</b></color><color=#9AA4B2>/{total} alive</color>\n").Append(lines);
+        Text.Insert(0, $"<size=80%><color=#9AA4B2>PLAYERS</color></size>  <color=#46C28B><b>{alive}</b></color><color=#9AA4B2>/{total} alive</color>\n");
         return Text.ToString().TrimEnd('\n');
-    }
-
-    /// <summary>The player's colour, the darkest ones lifted a little so they read on the map.</summary>
-    private static string Colour(NetworkedPlayerInfo data)
-    {
-        int id = data.DefaultOutfit != null ? data.DefaultOutfit.ColorId : -1;
-        var colors = Palette.PlayerColors;
-        if (id < 0 || id >= colors.Length) return "FFFFFF";
-        Color c = colors[id];
-        float light = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-        // Lifted so every colour reads on the dark panel (black, brown, purple, dark green).
-        if (light < 0.45f) c = Color.Lerp(c, Color.white, 0.45f - light + 0.15f);
-        return ColorUtility.ToHtmlStringRGB(c);
-    }
-
-    /// <summary>The camera that draws the HUD (so the list stays put while the map camera moves and zooms).</summary>
-    private static Camera? HudCamera()
-    {
-        if (_on != null) return _on;
-        // Usually the main camera draws the HUD too; the list is sized to whichever does.
-        _on = Drawing.CameraFor(HudManager.Instance.gameObject.layer);
-        return _on;
-    }
-
-    private static bool Make(Camera camera, int layer)
-    {
-        try
-        {
-            _text = Drawing.MakeText("TT Mini vitals", camera, layer);
-            _text.alignment = TextAlignmentOptions.MidlineLeft;
-            _text.enableWordWrapping = false;
-            _text.richText = true;
-            _text.fontSize = 1.5f;
-            _text.lineSpacing = -8f;
-            _text.outlineWidth = 0.1f;
-            _text.rectTransform.pivot = new Vector2(0, 0.5f);
-            _last = "";
-            _placedSize = float.NaN;
-            return true;
-        }
-        catch (Exception e)
-        {
-            TournamentPlugin.Logger.Warn("Mini vitals: couldn't make the text: " + e.Message);
-            _text = null;
-            return false;
-        }
     }
 }

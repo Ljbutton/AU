@@ -17,6 +17,26 @@ internal static class Game
         }
     }
 
+    /// <summary>A game is being played (its meetings included), whoever hosts it.</summary>
+    public static bool Started
+    {
+        get
+        {
+            var client = AmongUsClient.Instance;
+            return client != null && client.GameState == InnerNetClient.GameStates.Started;
+        }
+    }
+
+    /// <summary>A meeting, or who it sent out, is on screen.</summary>
+    public static bool InMeeting => MeetingHud.Instance != null || ExileController.Instance != null;
+
+    /// <summary>The chat is open: the keys and the wheel are for typing and reading then, not for the camera.</summary>
+    public static bool ChatOpen()
+    {
+        try { return HudManager.InstanceExists && HudManager.Instance.Chat != null && HudManager.Instance.Chat.IsOpenOrOpening; }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>
     /// When someone last called a meeting (report or button), by the game's clock. The meeting
     /// screen only appears after the report animation, a couple of seconds later; automute
@@ -35,37 +55,29 @@ internal static class Game
         {
             return GameStartManager.InstanceExists && GameStartManager.Instance.startState != GameStartManager.StartingStates.NotStarting;
         }
-        catch (System.Exception) { return true; }
+        catch (Exception) { return true; }
     }
 
     /// <summary>
     /// The role intro is up (from the black screen before it until it has faded out). The HUD's own
-    /// flag: one read, where looking for the intro's object went through the whole scene, several
-    /// times a second for the whole game.
+    /// flag: looking for the intro's object goes through the whole scene.
     /// </summary>
     public static bool IntroShowing()
     {
         try { return HudManager.InstanceExists && HudManager.Instance.IsIntroDisplayed; }
-        catch (System.Exception) { return false; }
+        catch (Exception) { return false; }
     }
 
     public static VoicePhase Phase()
     {
         if (!IsHost) return VoicePhase.Menu;
-        switch (AmongUsClient.Instance.GameState)
+        return AmongUsClient.Instance.GameState switch
         {
-            case InnerNetClient.GameStates.Joined:
-                return VoicePhase.Lobby;
-            case InnerNetClient.GameStates.Ended:
-                return VoicePhase.GameOver;
-            case InnerNetClient.GameStates.Started:
-                return MeetingHud.Instance != null || ExileController.Instance != null
-                       || UnityEngine.Time.unscaledTime - MeetingCalledAt < 6f
-                    ? VoicePhase.Meeting
-                    : VoicePhase.Tasks;
-            default:
-                return VoicePhase.Menu;
-        }
+            InnerNetClient.GameStates.Joined => VoicePhase.Lobby,
+            InnerNetClient.GameStates.Ended => VoicePhase.GameOver,
+            InnerNetClient.GameStates.Started => InMeeting || UnityEngine.Time.unscaledTime - MeetingCalledAt < 6f ? VoicePhase.Meeting : VoicePhase.Tasks,
+            _ => VoicePhase.Menu,
+        };
     }
 
     public static List<PlayerSnapshot> Players()
@@ -82,7 +94,10 @@ internal static class Game
         return list;
     }
 
-    public static PlayerSnapshot Snapshot(NetworkedPlayerInfo p)
+    /// <summary>What the session knows a player by.</summary>
+    public static string Key(NetworkedPlayerInfo p) => PlayerSnapshot.MakeKey(p.FriendCode, p.PlayerName ?? "");
+
+    private static PlayerSnapshot Snapshot(NetworkedPlayerInfo p)
     {
         var role = p.Role;
         bool impostor = role != null && role.IsImpostor;
@@ -144,8 +159,6 @@ internal static class Game
         return LongTasks.Contains(typeId);
     }
 
-    public static PlayerControl? Player(byte playerId) => Frame.Control(playerId);
-
     /// <summary>
     /// The game's current options, or null when there are none yet. The getter itself throws
     /// (a NullReferenceException inside the game) before the game has any, e.g. in the menus.
@@ -180,10 +193,13 @@ internal static class Game
         catch (Exception) { return ""; }
     }
 
+    /// <summary>The map's number, or -1 when there are no options yet.</summary>
+    public static int MapId() => Options()?.MapId ?? -1;
+
     public static string MapName()
     {
-        var options = Options();
-        return options == null ? "Unknown map" : Maps.Name(options.MapId);
+        int map = MapId();
+        return map < 0 ? "Unknown map" : Maps.Name(map);
     }
 
     /// <summary>Shows a line in the host's chat only.</summary>

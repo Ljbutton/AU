@@ -1,6 +1,5 @@
 using AmongUs.GameOptions;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
-using InnerNet;
 using UnityEngine;
 
 namespace TournamentTracker.Plugin;
@@ -13,11 +12,7 @@ namespace TournamentTracker.Plugin;
 /// </summary>
 internal static class RefSlot
 {
-    private static PlayerControl? Referee()
-    {
-        var id = RefereeId(fresh: true);
-        return id.HasValue ? Game.Player(id.Value) : null;
-    }
+    private static PlayerControl? Referee(bool fresh = true) => RefereeId(fresh) is byte id ? Frame.Get(id)?.Pc : null;
 
     private static byte? _refId;
     private static string? _refKey;
@@ -43,7 +38,7 @@ internal static class RefSlot
         _refKey = key;
         _refId = null;
         foreach (var p in Frame.Players)
-            if (p.Data != null && PlayerSnapshot.MakeKey(p.Data.FriendCode, p.Data.PlayerName ?? "") == key) { _refId = p.Id; break; }
+            if (p.Data != null && Game.Key(p.Data) == key) { _refId = p.Id; break; }
         return _refId;
     }
 
@@ -55,11 +50,11 @@ internal static class RefSlot
 
     /// <summary>As the game starts: the referee becomes a ghost, with no body left behind.</summary>
     /// <remarks>
-    /// No "exiled" (or kill) message: sent outside a meeting it got the host kicked from the room
-    /// at the start of every game. Instead the host, who keeps everyone's player record, marks the
-    /// referee dead there (it reaches every player with the next update, so meetings, kills and the
-    /// win check all treat them as dead), and the host's own game makes them a ghost. No ghost role
-    /// is sent either (that would be a second role message for them).
+    /// No "exiled" (or kill) message, ever: sent as the game started it got the host kicked from the
+    /// room, and sent later in the game, banned from it. Instead the host, who keeps everyone's player
+    /// record, marks the referee dead there (it reaches every player with the next update, so meetings,
+    /// kills and the win check all treat them as dead), and the host's own game makes them a ghost. No
+    /// ghost role is sent either (that would be a second role message for them).
     /// </remarks>
     public static void MakeGhost()
     {
@@ -84,9 +79,8 @@ internal static class RefSlot
 
     // ---- The referee's player record kept dead ------------------------------------------------
     // Players without the mod only know the referee is dead from the player record the host keeps
-    // and syncs (NetworkedPlayerInfo, its dirty-bit update: never an exile, kill, role or task
-    // message, which got the host kicked or banned). It's put back to dead and marked for sync once
-    // the intro is over, as each meeting starts, and every 5 s during play; any change is logged.
+    // and syncs (NetworkedPlayerInfo, its dirty-bit update). It's put back to dead and marked for sync
+    // once the intro is over, as each meeting starts, and every 5 s during play; any change is logged.
 
     /// <summary>Debug (config Debug.RefereeRecordSync): log each time the referee's record is sent, with its dead flag.</summary>
     public static bool DebugSync;
@@ -100,7 +94,7 @@ internal static class RefSlot
     /// </summary>
     public static void KeepDead(string why, bool onlyIfClean = false)
     {
-        if (!_ghostMade || !Game.IsHost || AmongUsClient.Instance == null || AmongUsClient.Instance.GameState != InnerNetClient.GameStates.Started) return;
+        if (!_ghostMade || !Game.IsHost || !Game.Started) return;
         var referee = Referee();
         var data = referee != null ? referee.Data : null;
         if (data == null || data.Disconnected) return;
@@ -121,10 +115,8 @@ internal static class RefSlot
     private static void WatchRecord(bool meeting)
     {
         if (!_ghostMade) return;
-        // Who the referee is, from the twice-a-second lookup (a fresh one went through every
-        // player's name every frame); KeepDead still looks again before it writes.
-        var id = RefereeId();
-        var referee = id.HasValue ? Game.Player(id.Value) : null;
+        // From the twice-a-second lookup (a fresh one goes through every player's name); KeepDead still looks again before it writes.
+        var referee = Referee(fresh: false);
         var data = referee != null ? referee.Data : null;
         if (data == null) return;
         bool dead = data.IsDead;
@@ -151,11 +143,6 @@ internal static class RefSlot
         }
     }
 
-    // No exile message for the referee, ever: sent at the start of a game it got the host kicked,
-    // and sent later in the game (the old "Show the referee as dead to players" switch) it got the
-    // host banned from their own room. A player's game without the mod may still show the
-    // referee's card in meetings; the host turns any vote for them into a skip (RefereeNoVotePatch).
-
     // ---- Out of sight, watching the middle of the map ----------------------------------------
     // The referee's ghost is parked off the edge of the map, where no player (dead ones see
     // ghosts, mod or not) ever looks, and isn't drawn on the host's own screen either. The
@@ -173,8 +160,7 @@ internal static class RefSlot
     /// <summary>Every frame: the referee is parked out of sight as the game starts and after each meeting.</summary>
     public static void Update()
     {
-        if (!Game.IsHost || TournamentPlugin.Session?.RefSlotKey == null || ShipStatus.Instance == null
-            || AmongUsClient.Instance == null || AmongUsClient.Instance.GameState != InnerNetClient.GameStates.Started)
+        if (!Game.IsHost || TournamentPlugin.Session?.RefSlotKey == null || ShipStatus.Instance == null || !Game.Started)
         {
             _centreAt = -1;
             _ghostMade = _introSeen = _introDone = false;
@@ -185,7 +171,7 @@ internal static class RefSlot
             HoldCamera(false);
             return;
         }
-        bool meeting = MeetingHud.Instance != null || ExileController.Instance != null;
+        bool meeting = Game.InMeeting;
         KeepHud(meeting);
         KeepOutOfSight(meeting);
         WatchRecord(meeting);
@@ -218,22 +204,17 @@ internal static class RefSlot
     {
         var local = PlayerControl.LocalPlayer;
         bool referee = LocalIsRefereeGhost();
-        if (referee && local != null)
-        {
-            if (local.Visible) local.Visible = false;
-            if (local.moveable && _view != null) local.moveable = false;
-        }
+        KeepHidden();
+        if (referee && local != null && local.moveable && _view != null) local.moveable = false;
         if (!referee || meeting || _view == null || !HudManager.InstanceExists) { HoldCamera(false); return; }
         var camera = Camera.main;
         if (camera == null) return;
         var view = _view.Value;
-        if (!Typing())
+        if (!Game.ChatOpen())
         {
-            float x = 0, y = 0;
-            if (Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A)) x -= 1;
-            if (Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D)) x += 1;
-            if (Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.S)) y -= 1;
-            if (Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.W)) y += 1;
+            static float Held(KeyCode arrow, KeyCode letter) => Input.GetKey(arrow) || Input.GetKey(letter) ? 1 : 0;
+            float x = Held(KeyCode.RightArrow, KeyCode.D) - Held(KeyCode.LeftArrow, KeyCode.A);
+            float y = Held(KeyCode.UpArrow, KeyCode.W) - Held(KeyCode.DownArrow, KeyCode.S);
             float speed = camera.orthographicSize * 1.1f * Time.unscaledDeltaTime;
             view += new Vector2(x, y) * speed;
             if (Input.GetKeyDown(KeyCode.Home)) view = MapCentre(out _);
@@ -256,17 +237,6 @@ internal static class RefSlot
         _camHeld = hold;
     }
 
-    /// <summary>The host is typing in the chat (the keys are letters then, not camera moves).</summary>
-    private static bool Typing()
-    {
-        try
-        {
-            var chat = HudManager.Instance.Chat;
-            return chat != null && chat.IsOpenOrOpening;
-        }
-        catch (Exception) { return false; }
-    }
-
     private static bool _roomHidden;
 
     /// <summary>
@@ -283,8 +253,7 @@ internal static class RefSlot
 
     /// <summary>
     /// The referee's chat button, put back every frame after the game's own updates (the game
-    /// hides it for a player whose role isn't a ghost role; put back twice a second, the game's
-    /// hiding won most frames and it never showed).
+    /// hides it for a player whose role isn't a ghost role; put back less often, it never showed).
     /// </summary>
     public static void KeepChat()
     {
@@ -292,7 +261,7 @@ internal static class RefSlot
         var hud = HudManager.Instance;
         var chat = hud.Chat;
         if (chat == null) return;
-        if (!chat.gameObject.activeSelf) chat.gameObject.SetActive(true);
+        chat.gameObject.Show(true);
         // Open (or opening/closing): leave it to the game, or it can't close.
         if (chat.IsOpenOrOpening) return;
         // Enter (or T) opens the chat whatever the button is doing.
@@ -306,11 +275,10 @@ internal static class RefSlot
         if (go.activeInHierarchy) return;
         // The game's own switch for it (it hides the chat from living players during tasks).
         try { chat.SetVisible(true); } catch (Exception) { }
-        if (!go.activeSelf) go.SetActive(true);
+        go.Show(true);
         if (go.activeInHierarchy) return;
         // Something above it switched off too (up to the HUD): on again.
-        for (var t = go.transform.parent; t != null && t != hud.transform; t = t.parent)
-            if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
+        for (var t = go.transform.parent; t != null && t != hud.transform; t = t.parent) t.gameObject.Show(true);
     }
 
     /// <summary>
@@ -331,8 +299,7 @@ internal static class RefSlot
     /// <summary>This game's player is the referee ghost (the host, dead, in the referee slot).</summary>
     /// <remarks>
     /// Asked about eight times a frame (and by the game's own visual-tasks check): worked out once
-    /// a frame, and not at all without the referee slot, where it read the whole player list for
-    /// nothing in every hosted game.
+    /// a frame, and not at all without the referee slot.
     /// </remarks>
     public static bool LocalIsRefereeGhost()
     {
@@ -342,10 +309,8 @@ internal static class RefSlot
         _ghostFrame = frame;
         _ghost = false;
         var local = PlayerControl.LocalPlayer;
-        if (local == null || !Game.IsHost || AmongUsClient.Instance == null || AmongUsClient.Instance.GameState != InnerNetClient.GameStates.Started) return false;
-        var me = Frame.Get(local.PlayerId);
-        _ghost = me != null && me.Dead && RefereeId() == local.PlayerId;
-        return _ghost;
+        if (local == null || !Game.IsHost || !Game.Started) return false;
+        return _ghost = Frame.Get(local.PlayerId) is { Dead: true } && RefereeId() == local.PlayerId;
     }
 
     // ---- The task bar on the referee's screen ------------------------------------------------
@@ -385,7 +350,7 @@ internal static class RefSlot
             if (_bucketsId < 0) { _bucketsId = Shader.PropertyToID("_Buckets"); _fullBucketsId = Shader.PropertyToID("_FullBuckets"); }
             _barValue = 0;
         }
-        if (!_bar.gameObject.activeSelf) _bar.gameObject.SetActive(true);
+        _bar.gameObject.Show(true);
         if (_barFill == null) return;
         if (!_barFill.enabled) _barFill.enabled = true;
         var data = GameData.Instance;
@@ -410,8 +375,7 @@ internal static class RefSlot
         if (!HudManager.InstanceExists) { _roomHidden = false; return; }
         var tracker = HudManager.Instance.roomTracker;
         if (tracker == null) return;
-        if (!show && tracker.gameObject.activeSelf) tracker.gameObject.SetActive(false);
-        else if (show) tracker.gameObject.SetActive(true);
+        tracker.gameObject.Show(show);
         _roomHidden = !show;
     }
 
@@ -464,7 +428,7 @@ internal static class RefereeHider
         if (meeting != null && meeting.playerStates != null) HideCard(meeting);
         if (Time.unscaledTime < _next) return;
         _next = Time.unscaledTime + 0.25f;
-        if (Game.IsHost || AmongUsClient.Instance == null || AmongUsClient.Instance.GameState != InnerNetClient.GameStates.Started) return;
+        if (Game.IsHost || !Game.Started) return;
         var all = PlayerControl.AllPlayerControls;
         for (int i = 0; i < all.Count; i++)
         {
@@ -478,8 +442,7 @@ internal static class RefereeHider
     private static MeetingHud? _hiddenIn;
     private static PlayerVoteArea? _hidden;
     // Looked for every frame for the first seconds of a meeting (the card must never show), then
-    // four times a second: with no referee in the game, or no card of theirs, it went through every
-    // player and card (and made new lists) every frame of every meeting.
+    // four times a second: there may be no referee, or no card of theirs.
     private static MeetingHud? _lookIn;
     private static float _lookFrom, _nextLook;
     private static readonly HashSet<string> Names = new(StringComparer.Ordinal);
@@ -493,7 +456,7 @@ internal static class RefereeHider
 
     private static void HideCard(MeetingHud meeting)
     {
-        // Already hidden in this meeting: nothing to do (checked every frame, so kept cheap).
+        // Already hidden in this meeting (checked every frame, so kept cheap).
         if (ReferenceEquals(_hiddenIn, meeting) && _hidden != null && Shrunk(_hidden)) return;
         if (GameData.Instance == null || (Game.IsHost && TournamentPlugin.Session?.RefSlotKey == null)) return;
         float now = Time.unscaledTime;
@@ -512,23 +475,20 @@ internal static class RefereeHider
             foreach (var p in GameData.Instance.AllPlayers)
                 if (RefSlot.IsReferee(p)) { data = p; break; }
         if (data == null) return;
-        var names = Names;
-        names.Clear();
-        names.Add(data.PlayerName ?? "");
-        var shown = Game.IsHost ? TournamentPlugin.Session?.DisplayName(PlayerSnapshot.MakeKey(data.FriendCode, data.PlayerName ?? "")) : null;
-        if (shown != null) names.Add(shown);
-        var areas = Areas;
-        areas.Clear();
+        Names.Clear();
+        Names.Add(data.PlayerName ?? "");
+        if (Game.IsHost && TournamentPlugin.Session?.DisplayName(Game.Key(data)) is string shown) Names.Add(shown);
+        Areas.Clear();
         PlayerVoteArea? referee = null;
         foreach (var area in meeting.playerStates)
         {
             if (area == null) continue;
-            areas.Add(area);
-            if (area.gameObject.activeSelf && !Shrunk(area) && area.NameText != null && names.Contains(area.NameText.text ?? "")) referee = area;
+            Areas.Add(area);
+            if (area.gameObject.activeSelf && !Shrunk(area) && area.NameText != null && Names.Contains(area.NameText.text ?? "")) referee = area;
         }
         if (referee == null) return;
         // The places in reading order (top row first, left to right); everyone but the referee takes them in turn.
-        var order = areas.OrderByDescending(a => Mathf.Round(a.transform.localPosition.y * 100)).ThenBy(a => a.transform.localPosition.x).ToList();
+        var order = Areas.OrderByDescending(a => Mathf.Round(a.transform.localPosition.y * 100)).ThenBy(a => a.transform.localPosition.x).ToList();
         var places = order.Select(a => a.transform.localPosition).ToList();
         // Shrunk to nothing rather than switched off: the game still goes through every card when it
         // shows the votes, and a switched-off one stopped it part way (no votes shown at all).
@@ -539,10 +499,10 @@ internal static class RefereeHider
             if (area == referee || !area.gameObject.activeSelf) continue;
             area.transform.localPosition = places[next++];
         }
-        referee.transform.localPosition = places[places.Count - 1];
+        referee.transform.localPosition = places[^1];
         _hiddenIn = meeting;
         _hidden = referee;
-        areas.Clear();
+        Areas.Clear();
         TournamentPlugin.Logger.Info("Referee ghost: taken off the meeting list.");
     }
 }
@@ -556,51 +516,39 @@ internal static class GhostZoom
 {
     private const float Normal = 3f;
     private const float Farthest = 15f;
-    /// <summary>How far out the referee starts each game: all the way.</summary>
-    private const float Wide = Farthest;
     private static float _size = Normal;
-    private static bool _wide;
 
-    /// <summary>The referee ghost: zoomed out as they arrive in the middle of the map.</summary>
-    public static void ZoomOut() => _wide = true;
+    /// <summary>The referee ghost: zoomed out, all the way, as they arrive in the middle of the map.</summary>
+    public static void ZoomOut() => _size = Farthest;
 
     public static void Update()
     {
         var camera = Camera.main;
         if (camera == null) return;
         // Only the referee zooms; a host who is just playing keeps the normal view.
-        bool ghost = RefSlot.LocalIsRefereeGhost();
-        if (!ghost)
+        if (!RefSlot.LocalIsRefereeGhost())
         {
             if (_size != Normal) camera.orthographicSize = Normal;
             _size = Normal;
-            _wide = false;
             return;
         }
-        if (_wide) { _size = Wide; _wide = false; }
 
         // A task (or the map) is open: the game hangs it off the camera, so it needs the normal
         // size to be usable. The zoom comes back when it closes; the wheel belongs to the task meanwhile.
-        bool busy = Minigame.Instance != null || (MapBehaviour.Instance != null && MapBehaviour.Instance.IsOpen);
-        if (busy)
+        if (Minigame.Instance != null || (MapBehaviour.Instance != null && MapBehaviour.Instance.IsOpen))
         {
             if (Mathf.Abs(camera.orthographicSize - Normal) > 0.01f) camera.orthographicSize = Normal;
             return;
         }
 
         // Typing or scrolling in the chat isn't zooming ("-" in a message zoomed the camera out).
-        bool chatOpen = false;
-        try { chatOpen = HudManager.InstanceExists && HudManager.Instance.Chat != null && HudManager.Instance.Chat.IsOpenOrOpening; } catch (Exception) { }
-        if (chatOpen)
+        if (!Game.ChatOpen())
         {
-            if (_size != Normal && Mathf.Abs(camera.orthographicSize - _size) > 0.01f) camera.orthographicSize = _size;
-            return;
+            float step = Input.mouseScrollDelta.y;
+            if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) step += 1;
+            if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) step -= 1;
+            if (step != 0) _size = Mathf.Clamp(_size - step, Normal, Farthest);
         }
-
-        float step = Input.mouseScrollDelta.y;
-        if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) step += 1;
-        if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) step -= 1;
-        if (step != 0) _size = Mathf.Clamp(_size - step, Normal, Farthest);
         // Kept (the game puts the camera back after a meeting).
         if (_size != Normal && Mathf.Abs(camera.orthographicSize - _size) > 0.01f) camera.orthographicSize = _size;
     }

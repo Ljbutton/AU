@@ -15,7 +15,6 @@ namespace TournamentTracker.Plugin;
 internal static class ReplayTheater
 {
     private static readonly float[] Speeds = { 0.5f, 1f, 2f, 4f, 8f };
-    private static readonly string[] MapNames = { "The Skeld", "MIRA HQ", "Polus", "dlekS ehT", "Airship", "The Fungle" };
 
     private static bool _menu;
     private static List<FileInfo> _files = new();
@@ -42,7 +41,7 @@ internal static class ReplayTheater
     public static void Update()
     {
         var client = AmongUsClient.Instance;
-        bool freeplay = client != null && client.NetworkMode.ToString() == "FreePlay" && ShipStatus.Instance != null && PlayerControl.LocalPlayer != null;
+        bool freeplay = client != null && client.NetworkMode == NetworkModes.FreePlay && ShipStatus.Instance != null && PlayerControl.LocalPlayer != null;
         if (!freeplay)
         {
             if (Active) Stop();
@@ -54,7 +53,7 @@ internal static class ReplayTheater
         if (!Active && _hintUntil > 0)
         {
             if (Time.unscaledTime < _hintUntil) Hud("<b>Replays:</b> press F8 to watch a game here");
-            else { _hintUntil = 0; if (_hud != null) { Object.Destroy(_hud.gameObject); _hud = null; } }
+            else { _hintUntil = 0; ClearHud(); }
         }
         if (Input.GetKeyDown(KeyCode.F8))
         {
@@ -98,10 +97,10 @@ internal static class ReplayTheater
             try
             {
                 var replay = ReplayPlayback.Load(File.ReadAllBytes(_files[i].FullName));
-                int here = Game.Options()?.MapId ?? -1;
+                int here = Game.MapId();
                 if (replay.MapId >= 0 && here >= 0 && replay.MapId != here)
                 {
-                    string map = replay.MapId < MapNames.Length ? MapNames[replay.MapId] : replay.Map;
+                    string map = Maps.Name(replay.MapId);
                     _notice = $"Game {replay.Name} was on {map}. Leave Freeplay, open Freeplay on {map}, then press F8.";
                     ShowMenu();
                     return;
@@ -131,8 +130,7 @@ internal static class ReplayTheater
         _zoom = 6f;
         _cam = Camera.main != null ? Camera.main.transform.position : Vector3.zero;
 
-        var local = PlayerControl.LocalPlayer;
-        var source = local.cosmetics;
+        var source = PlayerControl.LocalPlayer.cosmetics;
         foreach (var p in replay.Players)
         {
             GameObject actor;
@@ -154,13 +152,19 @@ internal static class ReplayTheater
             Looks.Add(look);
         }
 
-        // Hide the Freeplay players and stop the local one walking; the camera is ours now.
+        Freeplay(false);
+        PlayUpdate();
+    }
+
+    /// <summary>While a replay plays the Freeplay players are hidden, the local one can't walk and the camera is ours; after it, all back.</summary>
+    private static void Freeplay(bool on)
+    {
         var all = PlayerControl.AllPlayerControls;
         for (int i = 0; i < all.Count; i++)
-            Try("hide players", () => all[i].Visible = false);
-        Try("freeze", () => local.moveable = false);
-        if (HudManager.InstanceExists) Try("camera", () => HudManager.Instance.PlayerCam.enabled = false);
-        PlayUpdate();
+            Try(on ? "show players" : "hide players", () => all[i].Visible = on);
+        var local = PlayerControl.LocalPlayer;
+        if (local != null) Try(on ? "unfreeze" : "freeze", () => local.moveable = on);
+        if (HudManager.InstanceExists) Try(on ? "camera back" : "camera", () => HudManager.Instance.PlayerCam.enabled = on);
     }
 
     private static void Dress(CosmeticsLayer? look, PlaybackPlayer p)
@@ -190,7 +194,7 @@ internal static class ReplayTheater
             var s = states[i];
             var actor = Actors[i];
             bool show = !s.Gone && !s.InVent && (!s.Dead || _ghosts);
-            if (actor.activeSelf != show) actor.SetActive(show);
+            actor.Show(show);
             if (!show) continue;
             actor.transform.position = new Vector3(s.X, s.Y, s.Y / 1000f);
             var look = Looks[i];
@@ -269,7 +273,7 @@ internal static class ReplayTheater
                 go.transform.position = new Vector3(body.X, body.Y, body.Y / 1000f + 0.0005f);
                 Bodies[b] = go;
             }
-            if (go.activeSelf != show) go.SetActive(show);
+            go.Show(show);
         }
     }
 
@@ -326,15 +330,8 @@ internal static class ReplayTheater
         Actors.Clear();
         Looks.Clear();
         Bodies.Clear();
-        if (_hud != null) Object.Destroy(_hud.gameObject);
-        _hud = null;
-
-        var local = PlayerControl.LocalPlayer;
-        var all = PlayerControl.AllPlayerControls;
-        for (int i = 0; i < all.Count; i++)
-            Try("show players", () => all[i].Visible = true);
-        if (local != null) Try("unfreeze", () => local.moveable = true);
-        if (HudManager.InstanceExists) Try("camera back", () => HudManager.Instance.PlayerCam.enabled = true);
+        ClearHud();
+        Freeplay(true);
         if (Camera.main != null) Camera.main.orthographicSize = 3f;
     }
 
@@ -347,34 +344,25 @@ internal static class ReplayTheater
         int layer = HudManager.InstanceExists ? HudManager.Instance.gameObject.layer : 5;
         var camera = Drawing.CameraFor(layer);
         if (camera == null) return;
-        if (_hud != null && _hudOn != camera) { Object.Destroy(_hud.gameObject); _hud = null; }
+        if (_hudOn != camera) ClearHud();
         if (_hud == null)
         {
-            try
-            {
-                _hud = Drawing.MakeText("ReplayHud", camera, layer);
-                _hud.alignment = TextAlignmentOptions.TopLeft;
-                _hud.enableWordWrapping = false;
-                _hud.outlineWidth = 0.2f;
-                _hudOn = camera;
-            }
-            catch (Exception e)
-            {
-                Warn("text", e);
-                return;
-            }
+            _hud = Drawing.MakeText("ReplayHud", camera, layer, TextAlignmentOptions.TopLeft, new Vector2(0, 1), 2f, 0.2f, e => Warn("text", e));
+            if (_hud == null) return;
+            _hudOn = camera;
         }
         // Stay in the top-left corner at the same size whatever the zoom.
-        float size = camera.orthographicSize;
-        float scale = size / 3f;
-        _hud.transform.localScale = new Vector3(scale, scale, 1);
-        _hud.fontSize = 2f;
-        _hud.rectTransform.sizeDelta = new Vector2(12f, 4f);
-        _hud.rectTransform.pivot = new Vector2(0, 1);
-        _hud.transform.localPosition = new Vector3(-size * camera.aspect + 0.25f * scale, size - 0.2f * scale, camera.nearClipPlane + 0.5f);
+        float size = camera.orthographicSize, scale = size / 3f;
+        Drawing.Place(_hud, scale, new Vector2(12f, 4f), new Vector3(-size * camera.aspect + 0.25f * scale, size - 0.2f * scale, camera.nearClipPlane + 0.5f));
         _hud.text = text;
     }
     private static Camera? _hudOn;
+
+    private static void ClearHud()
+    {
+        if (_hud != null) Object.Destroy(_hud.gameObject);
+        _hud = null;
+    }
 
     private static string Clock(double seconds) => $"{(int)(seconds / 60)}:{(int)(seconds % 60):00}";
 
