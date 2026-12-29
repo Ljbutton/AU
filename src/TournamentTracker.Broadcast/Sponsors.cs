@@ -25,12 +25,7 @@ public sealed class Sponsor
 }
 
 /// <summary>A sponsor read that's due: who, what to say and why now.</summary>
-public sealed class ReadDue
-{
-    public string Sponsor { get; set; } = "";
-    public string Script { get; set; } = "";
-    public string Why { get; set; } = "";
-}
+public sealed record ReadDue(string Sponsor, string Script, string Why);
 
 /// <summary>
 /// Sponsors (sponsors.json next to The Button's settings) and proof of delivery: every appearance
@@ -109,7 +104,7 @@ public sealed class SponsorBook
             if (now < t.Snoozed) continue;
             static string? Every(int every, double since, string unit) => every > 0 && since >= every ? $"every {every} {unit}{(every == 1 || unit == "min" ? "" : "s")}" : null;
             string? why = Every(sp.ReadEveryMinutes, (now - t.Last).TotalMinutes, "min") ?? Every(sp.ReadEveryGames, games - t.Games, "game") ?? Every(sp.ReadEveryRounds, rounds - t.Rounds, "round");
-            if (why != null) due.Add(new ReadDue { Sponsor = sp.Name, Script = sp.ReadScript.Trim(), Why = why });
+            if (why != null) due.Add(new ReadDue(sp.Name, sp.ReadScript.Trim(), why));
         }
         return due;
     }

@@ -265,6 +265,8 @@ public sealed class LobbyBoard
     public string DisplayName(LobbyLive l, int id, string fallback) =>
         l.People.TryGetValue(id, out var p) && RosterName?.Invoke(p.Key, p.Discord, p.Name) is { } real ? real : fallback;
 
+    public string NameOf(LobbyPlayer p) => RosterName?.Invoke(p.Key, p.Discord, p.Name) ?? p.Name;
+
     /// <summary>A name tag ([[colour|name]]) for a player object in an event.</summary>
     internal string? Tag(LobbyLive l, JsonElement m, string prop) => m.Obj(prop) is not { } p ? null
         : NameTag.Make(p.Int("color") ?? 0, DisplayName(l, p.Int("id") ?? -1, p.Str("display") ?? p.Str("name") ?? p.Str("colorName") ?? "?"));

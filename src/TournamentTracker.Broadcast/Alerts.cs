@@ -4,14 +4,13 @@ namespace TournamentTracker.App.Broadcast;
 public sealed class AlertSettings
 {
     public bool Paused { get; set; }
-    /// <summary>kill, win, report, button.</summary>
-    public Dictionary<string, bool> Types { get; set; } = new() { ["kill"] = true, ["win"] = true, ["report"] = true, ["button"] = true };
+    /// <summary>The kinds switched on (<see cref="AlertQueue.Kinds"/>).</summary>
+    public Dictionary<string, bool> Types { get; set; } = new();
     public double Seconds { get; set; } = 4;
-    public int Max { get; set; } = 3;
 }
 
 /// <summary>One banner: a lobby that isn't on screen, and what just happened there.</summary>
-public sealed class Alert
+public sealed record Alert
 {
     public long Id { get; set; }
     public string Lobby { get; set; } = "";
@@ -24,8 +23,8 @@ public sealed class Alert
 }
 
 /// <summary>
-/// Part 18: banners for kills, wins, body reports and emergency buttons in lobbies that aren't on
-/// screen. About four seconds each, at most three at once, the rest wait their turn; a second
+/// Banners for kills, wins, body reports and emergency buttons in lobbies that aren't on
+/// screen. About four seconds each, one at a time, the rest wait their turn; a second
 /// play in the same lobby joins its banner (×2) instead of adding one. Each kind can be switched
 /// off, and all of them paused (a key in the caster tab).
 /// </summary>
@@ -38,18 +37,14 @@ public sealed class AlertQueue
     private readonly List<Alert> _list = new();
     private long _seq;
 
-    public AlertSettings Settings { get; private set; } = new();
+    public AlertSettings Settings { get; } = new();
 
     public AlertQueue(Func<DateTime> clock, string? path)
     {
         _clock = clock;
         _path = path;
-        try
-        {
-            Settings = Files.ReadJson<AlertSettings>(path, JsonAs.CamelFile) ?? new AlertSettings();
-            foreach (var k in Kinds) if (!Settings.Types.ContainsKey(k)) Settings.Types[k] = true;
-        }
-        catch (Exception) { Settings = new AlertSettings(); }
+        if (Files.ReadJson<AlertSettings>(path, JsonAs.CamelFile) is { Types: not null } saved) Settings = saved;
+        foreach (var k in Kinds) Settings.Types.TryAdd(k, true);
     }
 
     public void Save() => Files.SaveJson(_path, Settings, JsonAs.CamelFile);
@@ -69,18 +64,14 @@ public sealed class AlertQueue
     }
 
     /// <summary>The alert kind for a play, or null: kills, the game's end, a reported body, the emergency button.</summary>
-    public static string? KindOf(string rule, string text)
+    public static string? KindOf(string rule, string text) => rule switch
     {
-        switch (rule)
-        {
-            case "kill": case "winningKill": return "kill";
-            case "gameEnd": return text.StartsWith("Game abandoned", StringComparison.Ordinal) ? null : "win";
-            case "meeting":
-                string plain = NameTag.Plain(text);
-                return plain.Contains("emergency meeting", StringComparison.Ordinal) ? "button" : plain.Contains("reported", StringComparison.Ordinal) ? "report" : null;
-            default: return null;
-        }
-    }
+        "kill" or "winningKill" => "kill",
+        "gameEnd" when text != "Game abandoned" => "win",
+        "meeting" when text.Contains("emergency meeting", StringComparison.Ordinal) => "button",
+        "meeting" when text.Contains("reported", StringComparison.Ordinal) => "report",
+        _ => null,
+    };
 
     /// <summary>A play in a lobby that isn't on screen.</summary>
     public void Push(string lobby, string kind, string text)
@@ -117,15 +108,11 @@ public sealed class AlertQueue
         var now = _clock();
         lock (_lock)
         {
-            _list.RemoveAll(a => a.Until != null && a.Until <= now || a.Until == null && (now - a.Queued).TotalSeconds > 30);
-            if (Settings.Paused) { _list.Clear(); return new List<Alert>(); }
-            foreach (var a in _list.Where(a => a.Until == null).ToList())
-            {
-                // One at a time: off-screen alerts stay small and never pile up over the game.
-                if (_list.Count(x => x.Until != null) >= 1) break;
-                a.Until = now.AddSeconds(Settings.Seconds);
-            }
-            return _list.Where(a => a.Until != null).OrderBy(a => a.Id).Select(a => new Alert { Id = a.Id, Lobby = a.Lobby, Kind = a.Kind, Text = a.Text, Count = a.Count, Queued = a.Queued, Until = a.Until }).ToList();
+            if (Settings.Paused) _list.Clear();
+            _list.RemoveAll(a => a.Until == null ? (now - a.Queued).TotalSeconds > 30 : a.Until <= now);
+            // One at a time: off-screen alerts stay small and never pile up over the game.
+            if (_list.Count > 0 && _list.All(a => a.Until == null)) _list[0].Until = now.AddSeconds(Settings.Seconds);
+            return _list.Where(a => a.Until != null).Select(a => a with { }).ToList();
         }
     }
 

@@ -23,7 +23,7 @@ public sealed class GameReplays
     private readonly string? _folder;
     private readonly Func<DateTime> _clock;
     private readonly object _lock = new();
-    private readonly Dictionary<string, Game> _games = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Game> _games = new();
 
     private sealed class Game
     {
@@ -34,7 +34,7 @@ public sealed class GameReplays
         /// <summary>Each frame as the mod sent it (JSON text, UTF-8), by its number; null once the final copy is on disk.</summary>
         public SortedDictionary<int, byte[]>? Frames = new();
         public List<byte[]>? Events = new();
-        public readonly HashSet<string> EventSeen = new(StringComparer.Ordinal);
+        public readonly HashSet<string> EventSeen = new();
         public JsonNode? End;
         public DateTime First, Last;
         public DateTime Saved;
@@ -48,6 +48,8 @@ public sealed class GameReplays
         /// <summary>Forgotten (simulation stopped): a write under way doesn't bring its file back.</summary>
         public bool Gone;
         public bool OnDisk => Frames == null;
+        /// <summary>A copy as it is now, to build the file from without the lock.</summary>
+        public Game Copy() => (Game)MemberwiseClone();
     }
 
     public GameReplays(string? folder, Func<DateTime>? clock = null)
@@ -73,36 +75,27 @@ public sealed class GameReplays
             {
                 g = new Game { Id = id, Lobby = lobby, First = now, Sim = sim };
                 _games[id] = g;
-                foreach (var old in _games.Values.OrderByDescending(x => x.Last).Skip(Keep).ToList()) _games.Remove(old.Id);
+                foreach (var old in _games.Values.OrderByDescending(x => x.Last).Skip(Keep)) _games.Remove(old.Id);
             }
             g.Last = now;
             if (g.OnDisk) return;         // the final copy is saved: a message sent again adds nothing
             g.Name = msg.Str("name") ?? g.Name;
             g.Tournament = msg.Str("tournament") ?? g.Tournament;
             g.Map = msg.Str("map") ?? g.Map;
-            if (msg.TryGetProperty("mapId", out var m) && m.TryGetInt32(out var mi)) g.MapId = mi;
-            if (msg.TryGetProperty("round", out var r) && r.TryGetInt32(out var ri)) g.Round = ri;
-            if (msg.TryGetProperty("players", out var pl) && pl.ValueKind == JsonValueKind.Array) g.Players = JsonNode.Parse(pl.GetRawText());
-            if (msg.TryGetProperty("geometry", out var geo) && geo.ValueKind == JsonValueKind.Object) g.Geometry = JsonNode.Parse(geo.GetRawText());
-            int from = msg.TryGetProperty("from", out var f) && f.TryGetInt32(out var fi) ? fi : g.Frames!.Count;
-            if (msg.TryGetProperty("frames", out var fr) && fr.ValueKind == JsonValueKind.Array)
+            g.MapId = msg.Int("mapId") ?? g.MapId;
+            g.Round = msg.Int("round") ?? g.Round;
+            if (msg.Arr("players") is { } players) g.Players = JsonNode.Parse(players.GetRawText());
+            if (msg.Obj("geometry") is { } geometry) g.Geometry = JsonNode.Parse(geometry.GetRawText());
+            int i = msg.Int("from") ?? g.Frames!.Count;
+            foreach (var frame in msg.Items("frames"))
             {
-                int i = from;
-                foreach (var frame in fr.EnumerateArray())
-                {
-                    g.Frames![i] = Encoding.UTF8.GetBytes(frame.GetRawText());
-                    if (i >= g.LastIndex) { g.LastIndex = i; g.LastTime = Time(frame); }
-                    i++;
-                }
+                g.Frames![i] = Encoding.UTF8.GetBytes(frame.GetRawText());
+                if (i >= g.LastIndex) { g.LastIndex = i; g.LastTime = Time(frame); }
+                i++;
             }
-            if (msg.TryGetProperty("events", out var ev) && ev.ValueKind == JsonValueKind.Array)
-                foreach (var e in ev.EnumerateArray())
-                {
-                    // The same event sent again (after a drop) is kept once.
-                    string text = e.GetRawText();
-                    if (g.EventSeen.Add(text)) g.Events!.Add(Encoding.UTF8.GetBytes(text));
-                }
-            if (msg.TryGetProperty("end", out var end) && end.ValueKind == JsonValueKind.Object) g.End = JsonNode.Parse(end.GetRawText());
+            // The same event sent again (after a drop) is kept once.
+            foreach (var text in msg.Items("events").Select(e => e.GetRawText()).Where(g.EventSeen.Add)) g.Events!.Add(Encoding.UTF8.GetBytes(text));
+            if (msg.Obj("end") is { } end) g.End = JsonNode.Parse(end.GetRawText());
             first = g.Saved == default;
             save = g.End != null || first || now - g.Saved >= SaveEvery;
             if (save) g.Saved = now;
@@ -127,17 +120,7 @@ public sealed class GameReplays
                 // Still sending, or stopped part way (the host dropped out).
                 Live = g.End == null && now - g.Last < TimeSpan.FromSeconds(15),
                 Cut = g.End == null && now - g.Last >= TimeSpan.FromSeconds(15),
-                g.Sim,
             }).ToList();
-    }
-
-    /// <summary>The newest kept replay of a lobby's game ("LJ-3"), or null.</summary>
-    public string? Find(string lobby, string game)
-    {
-        lock (_lock)
-            return _games.Values.Where(g => g.Name.Same(game)
-                    && (lobby.Length == 0 || g.Lobby.Same(lobby)))
-                .OrderByDescending(g => g.First).FirstOrDefault()?.Id;
     }
 
     /// <summary>The replay file (gzipped, the viewer's format) for a kept game, or null.</summary>
@@ -145,7 +128,7 @@ public sealed class GameReplays
     {
         Game? g;
         lock (_lock) _games.TryGetValue(id, out g);
-        if (g != null && !g.OnDisk && Build(g) is { } built) return built;
+        if (g != null && Build(g) is { } built) return built;
         string? path = PathOf(id);
         if (path == null || !System.IO.File.Exists(path)) return null;
         // Not while it's being written.
@@ -179,8 +162,8 @@ public sealed class GameReplays
         foreach (var g in gone)
         {
             g.Writing.Wait();
-            try { if (PathOf(g.Id) is { } p && System.IO.File.Exists(p)) System.IO.File.Delete(p); } catch (Exception) { }
-            finally { g.Writing.Release(); }
+            Files.Delete(PathOf(g.Id));
+            g.Writing.Release();
         }
     }
 
@@ -208,9 +191,8 @@ public sealed class GameReplays
         try
         {
             bool final;
-            lock (_lock) { if (g.Gone || g.OnDisk) return; final = g.End != null; }
-            var bytes = Build(g);
-            if (bytes == null) return;
+            lock (_lock) { if (g.Gone) return; final = g.End != null; }
+            if (Build(g) is not { } bytes) return;
             // Whole or not at all, flushed to the disk (a side file first, then in the old one's place).
             SafeFile.WriteAllBytes(PathOf(g.Id)!, bytes);
             // The final copy is on disk: the frames leave memory (the file is read back when asked for).
@@ -224,27 +206,23 @@ public sealed class GameReplays
         frame.ValueKind == JsonValueKind.Array && frame.GetArrayLength() > 0 && frame[0].ValueKind == JsonValueKind.Number ? frame[0].GetDouble() : 0;
 
     /// <summary>The replay in the viewer's format (as the host's mod writes it), gzipped; null once its frames have left memory.</summary>
-    private byte[]? Build(Game g)
+    private byte[]? Build(Game game)
     {
         // Under the lock only the lists are copied (the frames themselves are never changed once in).
         byte[][] frames, events;
-        JsonNode? players, geometry, end;
-        string id, name, tournament, map;
-        int round, mapId;
-        double lastTime;
+        Game g;
         lock (_lock)
         {
-            if (g.Frames == null || g.Events == null) return null;
-            frames = g.Frames.Values.ToArray();
-            events = g.Events.ToArray();
-            players = g.Players; geometry = g.Geometry; end = g.End;
-            id = g.Id; name = g.Name; tournament = g.Tournament; map = g.Map; round = g.Round; mapId = g.MapId;
-            lastTime = g.LastTime;
+            if (game.Frames == null || game.Events == null) return null;
+            frames = game.Frames.Values.ToArray();
+            events = game.Events.ToArray();
+            g = game.Copy();
         }
+        var end = g.End;
+        bool cut = end == null;
         var points = new Dictionary<int, double>();
         if (end?["points"] is JsonArray pts)
             foreach (var p in pts) if (p?["id"] != null) points[p["id"]!.GetValue<int>()] = p["points"]?.GetValue<double>() ?? 0;
-        bool cut = end == null;
         using var output = new MemoryStream();
         using (var gz = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true))
         using (var w = new Utf8JsonWriter(gz))
@@ -252,33 +230,29 @@ public sealed class GameReplays
             void Node(string prop, JsonNode? node) { w.WritePropertyName(prop); if (node == null) w.WriteNullValue(); else node.WriteTo(w); }
             w.WriteStartObject();
             w.WriteNumber("v", 1);
-            w.WriteString("id", id);
-            w.WriteString("name", name);
-            w.WriteString("tournament", tournament);
-            w.WriteNumber("round", round);
-            w.WriteString("map", map);
-            w.WriteNumber("mapId", mapId);
+            w.WriteString("id", g.Id);
+            w.WriteString("name", g.Name);
+            w.WriteString("tournament", g.Tournament);
+            w.WriteNumber("round", g.Round);
+            w.WriteString("map", g.Map);
+            w.WriteNumber("mapId", g.MapId);
             Node("winner", end?["winner"]);
-            if (end?["endReason"] is { } reason) Node("endReason", reason);
-            else if (cut) w.WriteString("endReason", "Interrupted");
-            else w.WriteNull("endReason");
-            if (end?["voided"] is { } voided) Node("voided", voided); else w.WriteBoolean("voided", false);
+            Node("endReason", cut ? "Interrupted" : end!["endReason"]);
+            Node("voided", end?["voided"] ?? false);
             w.WriteStartArray("players");
-            if (players is JsonArray pl)
-                foreach (var p in pl)
-                {
-                    if (p == null) continue;
-                    var copy = p.DeepClone().AsObject();
-                    int pid = copy["id"]?.GetValue<int>() ?? 0;
-                    copy["points"] = points.TryGetValue(pid, out var pt) ? pt : 0;
-                    copy.WriteTo(w);
-                }
+            foreach (var p in g.Players as JsonArray ?? new())
+            {
+                if (p == null) continue;
+                var copy = p.DeepClone().AsObject();
+                copy["points"] = points.GetValueOrDefault(copy["id"]?.GetValue<int>() ?? 0);
+                copy.WriteTo(w);
+            }
             w.WriteEndArray();
-            Node("geometry", geometry);
+            Node("geometry", g.Geometry);
             w.WriteStartArray("events");
             foreach (var e in events) w.WriteRawValue(e, skipInputValidation: true);
             if (cut && frames.Length > 0)
-                new JsonObject { ["t"] = lastTime, ["kind"] = "note", ["text"] = "The host's game stopped sending here (Red Alert's copy ends)." }.WriteTo(w);
+                new JsonObject { ["t"] = g.LastTime, ["kind"] = "note", ["text"] = "The host's game stopped sending here (Red Alert's copy ends)." }.WriteTo(w);
             w.WriteEndArray();
             // Frames in order; a gap (messages that never came) is simply skipped.
             w.WriteStartArray("frames");

@@ -1,7 +1,7 @@
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>One "Show this" from someone on the Watch page: a lobby (or its camera on a player), why, and who.</summary>
-public sealed class Suggestion
+public sealed record Suggestion
 {
     public string Id { get; set; } = "";
     public string Lobby { get; set; } = "";
@@ -38,7 +38,7 @@ public sealed class Suggestion
         _ => "Show this",
     };
 
-    internal Suggestion Copy() { var c = (Suggestion)MemberwiseClone(); c.Also = Also.ToList(); return c; }
+    internal Suggestion Copy() => this with { Also = Also.ToList() };
 }
 
 /// <summary>
@@ -81,30 +81,17 @@ public sealed class SuggestionBox
         _camPick = camPick ?? (_ => null);
     }
 
-    /// <summary>The camera picks of the lobbies whose camera is on Program (taken before the lock).</summary>
-    private Dictionary<string, int?> Picks(OnAir air)
-    {
-        var picks = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
-        if (!air.IsCam) return picks;
-        foreach (var lobby in air.Slots)
-            if (!string.IsNullOrEmpty(lobby) && !picks.ContainsKey(lobby))
-            {
-                try { picks[lobby] = _camPick(lobby); } catch (Exception) { picks[lobby] = null; }
-            }
-        return picks;
-    }
-
     /// <summary>
-    /// On Program as suggested: a lobby full screen; a camera suggestion, that lobby's camera on Program
-    /// following the player (as the desk picked). A quad tile, the grid, a sponsor break or the camera on
-    /// someone else doesn't count.
+    /// On Program as it would be suggested (asked for before the lock: it asks the desk): a lobby full screen, or
+    /// a lobby's camera with the player it follows (as the desk picked). A quad tile, the grid, a sponsor
+    /// break or a camera that picks by itself doesn't count.
     /// </summary>
-    private static bool OnProgram(OnAir air, Dictionary<string, int?> picks, string lobby, int? playerId)
-    {
-        if (playerId is int id)
-            return air.IsCam && air.Has(lobby) && picks.TryGetValue(lobby, out var pick) && pick == id;
-        return air.Layout == "full" && air.Slots.Count > 0 && air.Slots[0].Same(lobby);
-    }
+    private List<(string Lobby, int? Player)> OnProgram(OnAir air) =>
+        air.Layout == "full" ? air.Slots.Take(1).OfType<string>().Select(l => (l, (int?)null)).ToList()
+        : air.IsCam ? air.Lobbies.Select(l => (Lobby: l, Player: _camPick(l))).Where(x => x.Player != null).ToList()
+        : new();
+
+    private static bool Shows(List<(string Lobby, int? Player)> onProgram, string lobby, int? player) => onProgram.Any(x => x.Lobby.Same(lobby) && x.Player == player);
 
     /// <summary>
     /// A suggestion from <paramref name="who"/> (watcher <paramref name="watcherId"/>). The same lobby, reason
@@ -115,38 +102,37 @@ public sealed class SuggestionBox
     public (int Status, string Message, Suggestion? Made) Add(string watcherId, string who, string lobby, string reason, string? text,
         int? playerId = null, string? playerName = null, int? playerColor = null)
     {
-        reason = (reason ?? "").Trim().ToLowerInvariant();
+        reason = reason.Trim().ToLowerInvariant();
         text = Clean(text);
         if (reason.Length > 0 && !Reasons.Contains(reason)) return (400, "Unknown reason.", null);
         if (reason == "cam" && playerId == null) return (400, "Pick the player for the camera.", null);
-        if (reason != "cam") { playerId = null; playerName = null; playerColor = null; }
+        if (reason != "cam") (playerId, playerName, playerColor) = (null, null, null);
         if (reason.Length == 0 && text.Length == 0) return (400, "Pick a reason or write a few words.", null);
         if (text.Length > MaxText) return (400, $"Keep it to {MaxText} characters.", null);
         var air = _air();
-        var picks = Picks(air);
-        if (OnProgram(air, picks, lobby, playerId))
+        var onProgram = OnProgram(air);
+        if (Shows(onProgram, lobby, playerId))
             return (409, playerId == null ? $"{lobby} is on stream already." : $"{lobby}'s camera on {playerName ?? "that player"} is on stream already.", null);
         var now = _clock();
-        Suggestion made;
-        bool merged = false;
+        Suggestion? made;
+        string said;
         lock (_lock)
         {
-            Tidy(now, air, picks);
+            Tidy(now, air.Since, onProgram);
             // How often this person sends: one every few seconds, a few a minute.
-            if (!_sent.TryGetValue(watcherId, out var times)) _sent[watcherId] = times = new List<DateTime>();
-            times.RemoveAll(t => (now - t).TotalSeconds >= 60);
+            foreach (var minute in _sent.Values) minute.RemoveAll(t => (now - t).TotalSeconds >= 60);
+            _sent.RemoveKeys(k => _sent[k].Count == 0);
+            if (!_sent.TryGetValue(watcherId, out var times)) _sent[watcherId] = times = new();
             if (times.Count > 0 && (now - times[^1]).TotalSeconds < MinGapSeconds || times.Count >= PerMinute)
                 return (429, "Slow down: one suggestion every few seconds.", null);
             times.Add(now);
-            if (_sent.Count > 200) foreach (var k in _sent.Where(kv => kv.Value.All(t => (now - t).TotalSeconds >= 60)).Select(kv => kv.Key).ToList()) _sent.Remove(k);
             // Already suggested: their name goes on it (the newest text wins when they wrote one).
-            var same = _live.FirstOrDefault(s => s.Lobby.Same(lobby) && s.Reason == reason && s.PlayerId == playerId && (reason.Length > 0 || s.Text == text));
-            if (same != null)
+            made = _live.FirstOrDefault(s => s.Lobby.Same(lobby) && s.Reason == reason && s.PlayerId == playerId && (reason.Length > 0 || s.Text == text));
+            if (made != null)
             {
-                merged = true;
-                if (same.WatcherId != watcherId && !same.Also.Contains(who) && same.Who != who) same.Also.Add(who);
-                if (text.Length > 0) same.Text = text;
-                made = same.Copy();
+                if (made.WatcherId != watcherId && !made.Also.Contains(who) && made.Who != who) made.Also.Add(who);
+                if (text.Length > 0) made.Text = text;
+                said = $"Added your name to the suggestion for {lobby}.";
             }
             else
             {
@@ -157,42 +143,33 @@ public sealed class SuggestionBox
                 };
                 _live.Insert(0, made);
                 while (_live.Count > MaxLive) Retire(_live[^1], "expired", now);
-                made = made.Copy();
+                said = $"Sent: {lobby}, {made.Label}.";
             }
+            made = made.Copy();
         }
         try { Changed?.Invoke(); } catch (Exception) { }
-        return (200, merged ? $"Added your name to the suggestion for {lobby}." : $"Sent: {lobby}, {made.Label}.", made);
+        return (200, said, made);
     }
 
-    /// <summary>The live suggestions, newest first (cleared ones moved to Earlier first).</summary>
-    public List<Suggestion> Live()
+    /// <summary>The live suggestions and the cleared ones, each newest first (what no longer applies cleared first).</summary>
+    private (List<Suggestion> Live, List<Suggestion> Earlier) Now()
     {
         var now = _clock();
         var air = _air();
-        var picks = Picks(air);
+        var onProgram = OnProgram(air);
         lock (_lock)
         {
-            Tidy(now, air, picks);
-            return _live.Select(s => s.Copy()).ToList();
+            Tidy(now, air.Since, onProgram);
+            return (_live.Select(s => s.Copy()).ToList(), _earlier.Select(s => s.Copy()).ToList());
         }
     }
 
-    /// <summary>Cleared ones, newest first.</summary>
-    public List<Suggestion> Earlier()
-    {
-        var now = _clock();
-        var air = _air();
-        var picks = Picks(air);
-        lock (_lock)
-        {
-            Tidy(now, air, picks);
-            return _earlier.Select(s => s.Copy()).ToList();
-        }
-    }
+    public List<Suggestion> Live() => Now().Live;
+    public List<Suggestion> Earlier() => Now().Earlier;
 
     public Suggestion? Find(string id)
     {
-        lock (_lock) return (_live.FirstOrDefault(s => s.Id == id) ?? _earlier.FirstOrDefault(s => s.Id == id))?.Copy();
+        lock (_lock) return _live.Concat(_earlier).FirstOrDefault(s => s.Id == id)?.Copy();
     }
 
     /// <summary>For the Stream Deck's suggest/next: the newest not yet put into Preview, else the newest. Null when there's none.</summary>
@@ -230,16 +207,8 @@ public sealed class SuggestionBox
     /// <summary>For the desk and the Watch page: the live ones and Earlier, with ages.</summary>
     public object State()
     {
+        var (live, earlier) = Now();
         var now = _clock();
-        var air = _air();
-        var picks = Picks(air);
-        List<Suggestion> live, earlier;
-        lock (_lock)
-        {
-            Tidy(now, air, picks);
-            live = _live.Select(s => s.Copy()).ToList();
-            earlier = _earlier.Select(s => s.Copy()).ToList();
-        }
         object View(Suggestion s) => new
         {
             s.Id, s.Lobby, s.Reason, s.Label, s.Text, s.Who, s.Also, s.Previewed,
@@ -257,14 +226,11 @@ public sealed class SuggestionBox
     /// Clears what no longer applies (under the lock): one that went on Program as suggested after it was
     /// sent (see <see cref="OnProgram"/>), and one older than <see cref="ExpireSeconds"/>.
     /// </summary>
-    private void Tidy(DateTime now, OnAir air, Dictionary<string, int?> picks)
+    private void Tidy(DateTime now, DateTime since, List<(string Lobby, int? Player)> onProgram)
     {
         foreach (var s in _live.ToList())
-        {
-            bool onProgram = air.Since >= s.At && OnProgram(air, picks, s.Lobby, s.PlayerId);
-            if (onProgram) Retire(s, "program", now);
+            if (since >= s.At && Shows(onProgram, s.Lobby, s.PlayerId)) Retire(s, "program", now);
             else if ((now - s.At).TotalSeconds >= ExpireSeconds) Retire(s, "expired", now);
-        }
     }
 
     private void Retire(Suggestion s, string why, DateTime now)
@@ -277,10 +243,6 @@ public sealed class SuggestionBox
     }
 
     /// <summary>The text as it may be shown: one line, no control characters, trimmed.</summary>
-    internal static string Clean(string? text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        var chars = text.Select(c => char.IsControl(c) ? ' ' : c).ToArray();
-        return string.Join(" ", new string(chars).Split(' ', StringSplitOptions.RemoveEmptyEntries));
-    }
+    internal static string Clean(string? text) =>
+        string.Join(" ", new string((text ?? "").Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 }

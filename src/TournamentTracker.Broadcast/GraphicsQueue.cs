@@ -11,7 +11,7 @@ public sealed class Graphic
     public string Title { get; set; } = "";
     public object? Data { get; set; }
     /// <summary>Stays until it's taken off (the standings switch), rather than for the hold time.</summary>
-    public bool Persistent { get; set; }
+    public bool Persistent => Kind == "standings";
     public DateTime Queued { get; set; }
     public DateTime? Started { get; set; }
 }
@@ -39,9 +39,9 @@ public sealed class GraphicsQueue
     public Func<Graphic, bool> CanShow { get; set; } = _ => true;
 
     /// <summary>Queues a graphic; one of the same kind about the same lobby that's still waiting is replaced.</summary>
-    public Graphic Add(string kind, string? lobby, string title, object? data = null, bool persistent = false)
+    public Graphic Add(string kind, string? lobby, string title, object? data = null)
     {
-        var g = new Graphic { Id = "g" + Interlocked.Increment(ref _seq), Kind = kind, Lobby = lobby, Title = title, Data = data, Persistent = persistent, Queued = _clock() };
+        var g = new Graphic { Id = "g" + Interlocked.Increment(ref _seq), Kind = kind, Lobby = lobby, Title = title, Data = data, Queued = _clock() };
         lock (_lock)
         {
             int same = _waiting.FindIndex(x => x.Kind == kind && x.Lobby.Same(lobby) && (kind != "playerCard" || Equals(x.Data, data)));
@@ -62,7 +62,7 @@ public sealed class GraphicsQueue
     {
         lock (_lock)
         {
-            _waiting.RemoveAll(x => which(x));
+            _waiting.RemoveAll(which.Invoke);
             if (_now != null && which(_now)) _now = null;
         }
     }
@@ -75,10 +75,11 @@ public sealed class GraphicsQueue
         {
             if (_now != null && (!_now.Persistent && (now - _now.Started!.Value).TotalSeconds >= HoldSeconds || !CanShow(_now))) _now = null;
             _waiting.RemoveAll(x => now - x.Queued > MaxWait);
-            if (_now == null)
+            if (_now == null && _waiting.FirstOrDefault(CanShow) is { } next)
             {
-                var next = _waiting.FirstOrDefault(CanShow);
-                if (next != null) { _waiting.Remove(next); next.Started = now; _now = next; }
+                _waiting.Remove(next);
+                next.Started = now;
+                _now = next;
             }
             return _now;
         }
@@ -97,9 +98,8 @@ public sealed class GraphicsQueue
         lock (_lock)
             return new
             {
-                Hold = HoldSeconds,
-                Now = cur == null ? null : new { cur.Id, cur.Kind, cur.Lobby, cur.Title, Left = cur.Persistent ? (int?)null : Math.Max(0, (int)Math.Ceiling(HoldSeconds - (now - cur.Started!.Value).TotalSeconds)) },
-                Next = _waiting.Select(x => new { x.Id, x.Kind, x.Lobby, x.Title, Ready = CanShow(x) }).ToList(),
+                Now = cur == null ? null : new { cur.Kind, cur.Title, Left = cur.Persistent ? (int?)null : Math.Max(0, (int)Math.Ceiling(HoldSeconds - (now - cur.Started!.Value).TotalSeconds)) },
+                Next = _waiting.Select(x => new { x.Kind, x.Lobby, x.Title, Ready = CanShow(x) }).ToList(),
             };
     }
 }

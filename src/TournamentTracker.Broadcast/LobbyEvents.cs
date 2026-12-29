@@ -1,13 +1,7 @@
 namespace TournamentTracker.App.Broadcast;
 
-/// <summary>One line of a lobby's event feed on the Watch page: when, what kind, and in words (with name tags).</summary>
-public sealed class LobbyEvent
-{
-    public DateTime At { get; set; }
-    /// <summary>"kill", "body", "meeting", "votes", "eject", "sabotage", "start", "end".</summary>
-    public string Kind { get; set; } = "";
-    public string Text { get; set; } = "";
-}
+/// <summary>One line of a lobby's event feed on the Watch page: when, what kind ("kill", "body", "meeting", "votes", "eject", "sabotage", "start", "end"), and in words (with name tags).</summary>
+public sealed record LobbyEvent(DateTime At, string Kind, string Text);
 
 /// <summary>
 /// Each lobby's recent events in words for the Watch page's feed: kills (who and where), bodies
@@ -45,7 +39,7 @@ public sealed class LobbyEvents
                 if (_lobbies.Count >= MaxLobbies) _lobbies.Remove(_lobbies.OrderBy(kv => kv.Value.LastOrDefault()?.At ?? default).First().Key);
                 _lobbies[lobby] = list = new();
             }
-            foreach (var (kind, text) in lines) list.Add(new LobbyEvent { At = now, Kind = kind, Text = text });
+            foreach (var (kind, text) in lines) list.Add(new(now, kind, text));
             if (list.Count > Keep) list.RemoveRange(0, list.Count - Keep);
         }
     }
@@ -92,7 +86,7 @@ public sealed class LobbyEvents
     /// <summary>The meeting's votes in a line ("Votes: Ann 4, Bob 1, skipped 2"), or null when the lobby didn't send them.</summary>
     private string? Votes(LobbyLive l, JsonElement m)
     {
-        string Voted(int id) => l.People.TryGetValue(id, out var p) ? NameTag.Make(p.Color, _board.DisplayName(l, id, p.Name)) : "someone";
+        string Voted(int id) => l.People.TryGetValue(id, out var p) ? NameTag.Make(p.Color, _board.NameOf(p)) : "someone";
         // A vote with no target is a skip (or none at all).
         var targets = m.Items("votes").Where(v => v.ValueKind == JsonValueKind.Object).Select(v => v.Int("target")).ToList();
         var parts = targets.Where(t => t != null).GroupBy(t => t!.Value).OrderByDescending(g => g.Count()).Select(g => $"{Voted(g.Key)} {g.Count()}").ToList();

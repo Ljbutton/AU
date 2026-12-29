@@ -161,7 +161,7 @@ public sealed class Roster
 /// <summary>Names in caster texts: "[[colour|Name]]" tokens become a colour swatch and the name on screen.</summary>
 public static class NameTag
 {
-    private static readonly Regex Token = new(@"\[\[(\d+)\|([^\]]*)\]\]");
+    internal static readonly Regex Token = new(@"\[\[(\d+)\|([^\]]*)\]\]");
 
     public static string Make(int colour, string name) => $"[[{colour}|{name.Replace("]", ")").Replace("|", "/")}]]";
 

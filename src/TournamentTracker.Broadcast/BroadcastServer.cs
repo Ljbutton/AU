@@ -943,7 +943,6 @@ public sealed partial class BroadcastServer : IDisposable
                 {
                     var note = _desk.Storylines.Notes(_desk.FocusKeys(), 200).FirstOrDefault(n => n.Id == id);
                     if (note == null) return Say(false, "That note is gone.");
-                    _desk.ShownNote = (note.Text, DateTime.UtcNow);
                     _broadcast?.Settings.Set("storyline", true);
                     _desk.Storylines.Mark(id, "used");
                     var g = _desk.Graphics.Add("storyline", null, NameTag.Plain(note.Text), note.Text);

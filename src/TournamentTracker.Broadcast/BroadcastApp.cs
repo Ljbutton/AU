@@ -46,17 +46,17 @@ public sealed class BroadcastSettings
     private static readonly (string Key, string Name, bool On)[] AllElements =
     {
         ("lobbyLabels", "Lobby labels", true),              // the lobby's name on each feed
-        ("gridTiles", "Grid tiles", true),                  // Part 12: grid tiles' status line, pulsing border, logo in empty tiles
+        ("gridTiles", "Grid tiles", true),                  // grid tiles' status line, pulsing border, logo in empty tiles
         ("top3", "Top 3 by lobby", true),                   // the top 3 of a lobby's round, top left, taking turns through the lobbies
         ("ticker", "Stats ticker", true),                   // leader boards along the bottom (vote %, kills…), taking turns
-        ("impostorTags", "Impostor tags", true),            // Part 10: "IMPOSTORS: …" on each feed
-        ("sabotage", "Sabotage countdown", true),           // Part 10: reactor/O2 countdown, lights/comms icon
-        ("standings", "Standings", false),                  // Part 14: the standings table
-        ("pointsOnTheLine", "Points on the line", false),   // Part 14: what each outcome does to the standings
-        ("standingsChange", "After-game table", true),      // Part 14: arrows after each game
-        ("storyline", "Storyline note", false),             // Part 13: a note as a lower third
-        ("alerts", "Off-screen alerts", true),              // Part 18: banners for plays in lobbies that aren't on screen
-        ("playerCards", "Player cards", true),              // Part 21: a player's card as a lower third
+        ("impostorTags", "Impostor tags", true),            // "IMPOSTORS: …" on each feed
+        ("sabotage", "Sabotage countdown", true),           // reactor/O2 countdown, lights/comms icon
+        ("standings", "Standings", false),                  // the standings table
+        ("pointsOnTheLine", "Points on the line", false),   // what each outcome does to the standings
+        ("standingsChange", "After-game table", true),      // arrows after each game
+        ("storyline", "Storyline note", false),             // a note as a lower third
+        ("alerts", "Off-screen alerts", true),              // banners for plays in lobbies that aren't on screen
+        ("playerCards", "Player cards", true),              // a player's card as a lower third
         ("hideRoomCode", "Hide room code", false),          // a "Room code hidden" box over the room code in the lobby (off: hosts use streamer mode)
     };
 
@@ -131,11 +131,9 @@ public sealed partial class BroadcastApp
         Settings = new BroadcastSettingsFile(settingsPath);
         // The big graphics take turns, each where it belongs (or waiting for its lobby).
         desk.Graphics.CanShow = CanShow;
-        // Simulation stopped: the ticker's boards (kept for 10 s) go at once, fake names and all.
-        desk.SimStopped += _ => _ticker = null;
         desk.AfterGameAuto = () => Settings.Current.AfterGameAuto;
         desk.AfterGameOn = () => Settings.Current.On("standingsChange");
-        // Part 16: sponsors on the standings, the grid's empty tiles and the split-screen break.
+        // Sponsors on the standings, the grid's empty tiles and the split-screen break.
         Extras["standingsSponsor"] = () => Present("standings", Settings.Current.On("standings"));
         Extras["sponsorTiles"] = () => desk.OnAir.Layout == "grid" ? desk.GridSponsors.ToDictionary(kv => kv.Key.ToString(), kv => Shown(kv.Value)) : null;
         // A multiview (quad or grid) with 4 or more lobbies on it, presented by a "multiview" sponsor.
@@ -190,7 +188,7 @@ public sealed partial class BroadcastApp
         var obs = _obs();
         var (w, h) = obs?.Connected == true ? (obs.Width, obs.Height) : (1920.0, 1080.0);
         if (!air.HasPictures) return (w, h, new());
-        var boxes = air.Boxes ?? ObsDirector.Slots(air.Layout, w, h, air.Layout == "full" ? 0 : obs?.Settings.Gap ?? 8, air.Slots.Count);
+        var boxes = ObsDirector.Slots(air.Layout, w, h, air.Layout == "full" ? 0 : obs?.Settings.Gap ?? 8, air.Slots.Count);
         return (w, h, boxes.Select((box, i) => (air.Slots.ElementAtOrDefault(i), box)).ToList());
     }
 
@@ -200,7 +198,7 @@ public sealed partial class BroadcastApp
         _desk.Graphics.HoldSeconds = s.GraphicSeconds;
         // The standings switch: a table that stays up while it's on (others wait their turn).
         if (!s.On("standings")) _desk.Graphics.Remove("standings");
-        else if (!_desk.Graphics.Has("standings")) _desk.Graphics.Add("standings", null, "Standings", persistent: true);
+        else if (!_desk.Graphics.Has("standings")) _desk.Graphics.Add("standings", null, "Standings");
         var big = _desk.Graphics.Current();
         var air = _desk.OnAir;
         var (w, h, slots) = Layout(air);
@@ -215,10 +213,9 @@ public sealed partial class BroadcastApp
             int at = slots.FindIndex(x => x.Lobby.Same(r.Lobby)), no = _desk.NumberOf(r.Lobby);
             int? number = numbers[r.Lobby] = !air.IsMulti ? no : at >= 0 ? at + 1 : null;
             var live = _desk.Board.Lobby(r.Lobby);
-            // Part 22: a lobby that's dropped keeps its last state, marked, and nothing of it counts down as if live.
+            // A lobby that's dropped keeps its last state, marked, and nothing of it counts down as if live.
             var health = _desk.Health.Find(r.Lobby);
             bool reconnecting = health != null && (health.Level == "red" || health.DataAge >= _desk.HealthConfig.DataYellowSeconds);
-            string Who(LobbyPlayer p) => live == null ? p.Name : _desk.Board.DisplayName(live, p.Id, p.Name);
             lobbies[r.Lobby] = new
             {
                 number,
@@ -231,9 +228,9 @@ public sealed partial class BroadcastApp
                 map = r.Map,
                 clock = r.Clock,
                 sabotage = r.Sabotage == null ? null : new { system = r.Sabotage, critical = r.SabotageCritical, left = r.SabotageLeft, fixing = r.SabotageFixing },
-                impostors = r.People.Where(p => p.Imp == true).Select(p => new { name = Who(p), color = p.Color, dead = p.Dead == true }).ToList(),
+                impostors = r.People.Where(p => p.Imp == true).Select(p => new { name = _desk.Board.NameOf(p), color = p.Color, dead = p.Dead == true }).ToList(),
                 onTheLine = s.On("pointsOnTheLine") && live != null && Close(r)
-                    ? _desk.Tables.OnTheLine(r.Lobby, r.Round > 0 ? r.Round : round, live.IfEnded, r.TaskPct ?? 0, r.People.Where(p => p.Key.Length > 0).DistinctBy(p => p.Key).ToDictionary(p => p.Key, p => (Who(p), p.Color)))
+                    ? _desk.Tables.OnTheLine(r.Lobby, r.Round > 0 ? r.Round : round, live.IfEnded, r.TaskPct ?? 0, r.People.Where(p => p.Key.Length > 0).DistinctBy(p => p.Key).ToDictionary(p => p.Key, p => (_desk.Board.NameOf(p), p.Color)))
                     : null,
                 game = r.Game,
                 round = r.Round,
@@ -281,7 +278,7 @@ public sealed partial class BroadcastApp
         return new
         {
             title = Settings.Current.Theme.TournamentName,
-            // Part 22: "Technical difficulties: be right back" when every lobby is down.
+            // "Technical difficulties: be right back" when every lobby is down.
             slate,
             nextRoundAt = _desk.NextRoundAt?.ToString("o"),
             nextRoundIn = _desk.NextRoundAt is { } at ? Math.Max(0, (int)Math.Ceiling((at - DateTime.UtcNow).TotalSeconds)) : (int?)null,
@@ -316,31 +313,14 @@ public sealed partial class BroadcastApp
     private static object Top10(List<TableRow> rows) => rows.Take(10).Select(r => new { r.Rank, r.Name, r.Color, r.Points, r.Games, r.Wins, r.Advancing }).ToList();
 
     /// <summary>Each playing lobby's top 3 for its own round (they take turns on stream).</summary>
-    private object Top3(IReadOnlyList<LobbyRank> ranking)
-    {
-        var list = new List<object>();
-        foreach (var r in ranking.Where(r => r.Online || r.Phase != "menu").OrderBy(r => r.Lobby, StringComparer.OrdinalIgnoreCase))
-        {
-            var (round, rows) = _desk.Tables.LobbyTable(r.Lobby, r.Round > 0 ? r.Round : _desk.Tables.CurrentRound);
-            if (rows.Count == 0) continue;
-            list.Add(new { lobby = r.Lobby, twitch = _desk.TwitchOf(r.Lobby), round, rows = rows.Take(3).Select(x => new { x.Rank, x.Name, x.Color, x.Points }).ToList() });
-        }
-        return list;
-    }
+    private object Top3(IEnumerable<LobbyRank> ranking) =>
+        ranking.Where(r => r.Online || r.Phase != "menu").OrderBy(r => r.Lobby, StringComparer.OrdinalIgnoreCase)
+            .Select(r => (r.Lobby, Table: _desk.Tables.LobbyTable(r.Lobby, r.Round > 0 ? r.Round : _desk.Tables.CurrentRound))).Where(x => x.Table.Rows.Count > 0)
+            .Select(x => new { lobby = x.Lobby, twitch = _desk.TwitchOf(x.Lobby), round = x.Table.Round, rows = x.Table.Rows.Take(3).Select(p => new { p.Rank, p.Name, p.Color, p.Points }).ToList() }).ToList();
 
-    /// <summary>The stats ticker's boards (worked out at most every 10 s: every counted game is read).</summary>
-    private object Ticker()
-    {
-        var now = DateTime.UtcNow;
-        if (_ticker == null || now - _tickerAt > TimeSpan.FromSeconds(10))
-        {
-            _ticker = _desk.Tables.Leaders().Select(b => new { title = b.Title, unit = b.Unit, rows = b.Rows.Select((x, i) => new { rank = i + 1, name = x.Name, color = x.Color, value = x.Value }).ToList() }).ToList<object>();
-            _tickerAt = now;
-        }
-        return _ticker;
-    }
-    private List<object>? _ticker;
-    private DateTime _tickerAt;
+    /// <summary>The stats ticker's boards.</summary>
+    private object Ticker() =>
+        _desk.Tables.Leaders().Select(b => new { title = b.Title, unit = b.Unit, rows = b.Rows.Select((x, i) => new { rank = i + 1, name = x.Name, color = x.Color, value = x.Value }).ToList() }).ToList();
 
     /// <summary>The logo file, when the theme names one on this PC.</summary>
     public (string Type, byte[] Body)? Logo() => SponsorBook.LocalFile(Settings.Current.Theme.Logo);

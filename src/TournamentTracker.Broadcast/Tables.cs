@@ -1,3 +1,4 @@
+using System.Globalization;
 using TournamentTracker.Stats;
 
 namespace TournamentTracker.App.Broadcast;
@@ -5,23 +6,22 @@ namespace TournamentTracker.App.Broadcast;
 /// <summary>A standings row for the caster: rank, real name, points.</summary>
 public sealed class TableRow
 {
-    public int Rank { get; set; }
-    public string Key { get; set; } = "";
-    public string Name { get; set; } = "";
-    public int Color { get; set; }
+    public int Rank { get; init; }
+    public string Key { get; init; } = "";
+    public string Name { get; init; } = "";
+    public int Color { get; init; }
     /// <summary>Points in this table's scope (the round, or the tournament); what it's ranked by.</summary>
-    public double Points { get; set; }
-    /// <summary>The tournament total so far.</summary>
-    public double Total { get; set; }
-    public int Games { get; set; }
-    public int Wins { get; set; }
-    public int ImpostorWins { get; set; }
-    public int ImpostorGames { get; set; }
-    public int CrewWins { get; set; }
-    public int CrewGames { get; set; }
-    public int Kills { get; set; }
-    public bool Advancing { get; set; }
+    public double Points { get; init; }
+    public int Games { get; init; }
+    public int Wins { get; init; }
+    public bool Advancing { get; init; }
 }
+
+/// <summary>A lobby's table after a game, with where each player was before it (as the graphics page gets it).</summary>
+public sealed record TableChange(string Lobby, int Round, object Rows);
+
+/// <summary>A board on the stats ticker.</summary>
+public sealed record Leaderboard(string Title, string Unit, List<(string Name, int Color, string Value)> Rows);
 
 /// <summary>
 /// Standings for the broadcast, from the tournament's own scoring: the scored game records
@@ -36,12 +36,10 @@ public sealed class Tables
     private readonly Roster _roster;
     private readonly Func<int> _advance, _perRound;
     private readonly object _lock = new();
-    private readonly Dictionary<string, (int Count, Dictionary<string, int> Ranks)> _seen = new Dictionary<string, (int, Dictionary<string, int>)>();
+    private readonly Dictionary<string, (int Count, Dictionary<string, int> Ranks)> _seen = new();
 
     /// <summary>The latest change after a game (shown for a while on stream).</summary>
-    public object? Change { get; private set; }
-    public DateTime ChangeAt { get; private set; }
-    private string? _changeLobby;
+    public TableChange? Change { get; private set; }
 
     public Tables(Func<IReadOnlyList<GameRecord>> games, Roster roster, Func<int> advance, Func<int> perRound)
     {
@@ -66,7 +64,7 @@ public sealed class Tables
     /// <summary>Goes up each time the games, the roster or the cut changed (what's worked out from them is new).</summary>
     public int Version { get; private set; }
 
-    private T Memo<T>(string key, Func<IReadOnlyList<GameRecord>, T> make) where T : class
+    private T Memo<T>(string key, Func<IReadOnlyList<GameRecord>, T> make) where T : notnull
     {
         var games = Games;
         var stamp = (_advance(), _perRound(), _roster.Version);
@@ -87,47 +85,34 @@ public sealed class Tables
     }
 
     /// <summary>The same games, record for record (the organiser's records are new objects whenever they're read again).</summary>
-    private static bool SameGames(IReadOnlyList<GameRecord> a, IReadOnlyList<GameRecord> b)
-    {
-        if (a.Count != b.Count) return false;
-        for (int i = 0; i < a.Count; i++) if (!ReferenceEquals(a[i], b[i])) return false;
-        return true;
-    }
+    private static bool SameGames(IReadOnlyList<GameRecord> a, GameRecord[] b) => a.Count == b.Length && a.SequenceEqual(b, ReferenceEqualityComparer.Instance);
 
     /// <summary>The round being played (the latest with games).</summary>
-    public int CurrentRound => Memo("current", g => new int[] { g.Where(x => x.Counted).Select(x => x.Round).DefaultIfEmpty(0).Max() })[0];
+    public int CurrentRound => Memo("current", games => games.Where(g => g.Counted).Select(g => g.Round).DefaultIfEmpty(0).Max());
 
-    /// <summary>Each player's Discord ID from the games (for roster names), worked out once per set of games.</summary>
-    private Dictionary<string, string> Discords() => Memo("discord", games =>
+    /// <summary>A player's roster name (by the Discord ID their games have, too), else the game's.</summary>
+    private string NameOf(PlayerTotals p)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var p in games.SelectMany(g => g.Players))
-            if (!string.IsNullOrEmpty(p.DiscordId) && !map.ContainsKey(p.Key)) map[p.Key] = p.DiscordId!;
-        return map;
-    });
+        var discords = Memo("discord", games => games.SelectMany(g => g.Players).Where(x => !string.IsNullOrEmpty(x.DiscordId)).DistinctBy(x => x.Key).ToDictionary(x => x.Key, x => x.DiscordId!));
+        return _roster.Match(p.Key, discords.GetValueOrDefault(p.Key), p.Name).Entry?.Name ?? p.Name;
+    }
 
     private List<TableRow> Rows(IEnumerable<StandingRow> rows) => rows.Select((r, i) => new TableRow
     {
-        Rank = i + 1,
-        Key = r.Stats.Key,
-        Name = _roster.Match(r.Stats.Key, DiscordOf(r.Stats.Key), r.Stats.Name).Entry?.Name ?? r.Stats.Name,
-        Color = r.Stats.LastColorId,
-        Points = Math.Round(r.Stats.Points, 2),
-        Total = Math.Round(r.Total, 2),
-        Games = r.Stats.Games, Wins = r.Stats.Wins,
-        ImpostorWins = r.Stats.ImpostorWins, ImpostorGames = r.Stats.ImpostorGames,
-        CrewWins = r.Stats.CrewWins, CrewGames = r.Stats.CrewGames,
-        Kills = r.Stats.Kills,
-        Advancing = r.Advancing,
+        Rank = i + 1, Key = r.Stats.Key, Name = NameOf(r.Stats), Color = r.Stats.LastColorId,
+        Points = Math.Round(r.Stats.Points, 2), Games = r.Stats.Games, Wins = r.Stats.Wins, Advancing = r.Advancing,
     }).ToList();
 
-    private string? DiscordOf(string key) => Discords().TryGetValue(key, out var d) ? d : null;
-
     /// <summary>The whole round, every lobby.</summary>
-    public List<TableRow> Round(int round) => Memo("round|" + round, g => Rows(Standings.Round(g.ToList(), round, _advance(), _perRound()))).ToList();
+    public List<TableRow> Round(int round) => Memo("round|" + round, games => Rows(Standings.Round(games, round, _advance(), _perRound())));
 
     /// <summary>One lobby's table for the round (who moves on is decided per lobby).</summary>
-    public List<TableRow> Lobby(string lobby, int round) => Memo("lobby|" + lobby.ToLowerInvariant() + "|" + round, g => Rows(Standings.Lobby(g.ToList(), lobby, round, _advance(), _perRound()))).ToList();
+    public List<TableRow> Lobby(string lobby, int round) => Memo("lobby|" + lobby.ToLowerInvariant() + "|" + round, games => Rows(Standings.Lobby(games, lobby, round, _advance(), _perRound())));
+
+    /// <summary>Every counted game of the tournament.</summary>
+    public List<TableRow> Overall() => Memo("overall", games => Rows(Totals(games).Select(t => new StandingRow { Stats = t })));
+
+    private static IEnumerable<PlayerTotals> Totals(IReadOnlyList<GameRecord> games) => Standings.Build(games.Where(g => g.Counted), "").Leaderboard();
 
     /// <summary>
     /// A lobby's table for its own round. Lobbies can be in different rounds (a big tournament starts
@@ -140,7 +125,7 @@ public sealed class Tables
         {
             var rows = Lobby(lobby, r);
             if (rows.Count > 0) return (r, rows);
-            if (r == round && Games.Any(g => g.Counted && g.Round == r && g.Host.Same(lobby))) return (r, rows);
+            if (r == round && Standings.GamesPlayed(Games, lobby, r) > 0) return (r, rows);
         }
         return (round, new List<TableRow>());
     }
@@ -149,30 +134,23 @@ public sealed class Tables
     /// Leader boards for the stats ticker: the top ten in each, over the tournament's counted games
     /// (vote % needs 3 votes, impostor win % 2 impostor games).
     /// </summary>
-    public List<(string Title, string Unit, List<(string Name, int Color, string Value)> Rows)> Leaders(int top = 10) =>
-        Memo("leaders|" + top, _ => MakeLeaders(top)).ToList();
-
-    private List<(string Title, string Unit, List<(string Name, int Color, string Value)> Rows)> MakeLeaders(int top)
+    public List<Leaderboard> Leaders() => Memo("leaders", games =>
     {
-        var all = Standings.Build(Games.Where(g => g.Counted), "").Leaderboard().ToList();
-        string Name(PlayerTotals p) => _roster.Match(p.Key, DiscordOf(p.Key), p.Name).Entry?.Name ?? p.Name;
-        string Pct(double v) => Math.Round(v * 100).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
-        List<(string, int, string)> Board(IEnumerable<PlayerTotals> rows, Func<PlayerTotals, string> value) =>
-            rows.Take(top).Select(p => (Name(p), p.LastColorId, value(p))).ToList();
-        var boards = new List<(string, string, List<(string, int, string)>)>
+        var all = Totals(games).ToList();
+        string Pct(double v) => Math.Round(v * 100).ToString(CultureInfo.InvariantCulture) + "%";
+        double ImpostorRate(PlayerTotals p) => (double)p.ImpostorWins / p.ImpostorGames;
+        Leaderboard Board(string title, string unit, Func<PlayerTotals, bool> counts, Func<PlayerTotals, double> by, Func<PlayerTotals, double> then, Func<PlayerTotals, string> value) =>
+            new(title, unit, all.Where(counts).OrderByDescending(by).ThenByDescending(then).Take(10).Select(p => (NameOf(p), p.LastColorId, value(p))).ToList());
+        return new[]
         {
-            ("Tournament points", "pts", Board(all.OrderByDescending(p => p.Points), p => p.Points.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))),
-            ("Sharpest voters", "right", Board(all.Where(p => p.CorrectVotes + p.IncorrectVotes >= 3).OrderByDescending(p => p.VoteAccuracy).ThenByDescending(p => p.CorrectVotes), p => Pct(p.VoteAccuracy))),
-            ("Most kills", "kills", Board(all.Where(p => p.Kills > 0).OrderByDescending(p => p.Kills).ThenBy(p => p.Games), p => p.Kills.ToString())),
-            ("Impostor win %", "", Board(all.Where(p => p.ImpostorGames >= 2).OrderByDescending(p => (double)p.ImpostorWins / p.ImpostorGames).ThenByDescending(p => p.ImpostorWins), p => Pct((double)p.ImpostorWins / p.ImpostorGames))),
-            ("Task machines", "tasks", Board(all.Where(p => p.TasksCompleted > 0).OrderByDescending(p => p.TasksCompleted), p => p.TasksCompleted.ToString())),
-            ("Survivors", "games", Board(all.Where(p => p.Survived > 0).OrderByDescending(p => p.Survived).ThenBy(p => p.Games), p => p.Survived + "/" + p.Games)),
-        };
-        return boards.Where(b => b.Item3.Count >= 3).ToList();
-    }
-
-    /// <summary>Every counted game of the tournament.</summary>
-    public List<TableRow> Overall() => Memo("overall", g => Rows(Standings.Build(g.Where(x => x.Counted), "").Leaderboard().Select(t => new StandingRow { Stats = t, Total = t.Points }))).ToList();
+            Board("Tournament points", "pts", _ => true, p => p.Points, _ => 0, p => p.Points.ToString("0.##", CultureInfo.InvariantCulture)),
+            Board("Sharpest voters", "right", p => p.CorrectVotes + p.IncorrectVotes >= 3, p => p.VoteAccuracy, p => p.CorrectVotes, p => Pct(p.VoteAccuracy)),
+            Board("Most kills", "kills", p => p.Kills > 0, p => p.Kills, p => -p.Games, p => p.Kills.ToString()),
+            Board("Impostor win %", "", p => p.ImpostorGames >= 2, ImpostorRate, p => p.ImpostorWins, p => Pct(ImpostorRate(p))),
+            Board("Task machines", "tasks", p => p.TasksCompleted > 0, p => p.TasksCompleted, _ => 0, p => p.TasksCompleted.ToString()),
+            Board("Survivors", "games", p => p.Survived > 0, p => p.Survived, p => -p.Games, p => p.Survived + "/" + p.Games),
+        }.Where(b => b.Rows.Count >= 3).ToList();
+    });
 
     /// <summary>
     /// "If impostors win: Jake moves to 1st": each ending's points (from the referee's mod) added
@@ -188,14 +166,14 @@ public sealed class Tables
         var endings = new[] { ("impostors", "If impostors win"), (taskPct >= 70 ? "crewTasks" : "crewVote", "If crewmates win") };
         foreach (var (name, title) in endings)
         {
-            if (!outcomes.TryGetProperty(name, out var pts) || pts.ValueKind != JsonValueKind.Object) continue;
+            if (outcomes.Obj(name) is not { } points) continue;
             var totals = now.ToDictionary(r => r.Key, r => r.Points);
-            foreach (var p in pts.EnumerateObject())
-                totals[p.Name] = (totals.TryGetValue(p.Name, out var t) ? t : 0) + p.Value.GetDouble();
-            var after = totals.OrderByDescending(kv => kv.Value).Select((kv, i) => (kv.Key, Rank: i + 1, kv.Value)).ToList();
+            foreach (var p in points.EnumerateObject()) totals[p.Name] = totals.GetValueOrDefault(p.Name) + p.Value.GetDouble();
             var moves = new List<string>();
-            foreach (var (key, rank, value) in after)
+            int rank = 0;
+            foreach (var (key, _) in totals.OrderByDescending(kv => kv.Value))
             {
+                rank++;
                 if (!live.TryGetValue(key, out var who)) continue;
                 int was = now.FirstOrDefault(r => r.Key == key)?.Rank ?? now.Count + 1;
                 string tag = NameTag.Make(who.Color, who.Name);
@@ -213,34 +191,25 @@ public sealed class Tables
     {
         lock (_lock)
         {
-            foreach (var k in _seen.Keys.Where(k => which(k.Split('|')[0])).ToList()) _seen.Remove(k);
-            if (_changeLobby != null && which(_changeLobby)) { Change = null; _changeLobby = null; }
+            _seen.RemoveKeys(k => which(k.Split('|')[0]));
+            if (Change != null && which(Change.Lobby)) Change = null;
         }
     }
 
     /// <summary>Checks each lobby's table for a new game; when there is one, notes who went up and down.</summary>
-    public void Update(IEnumerable<string> lobbies, DateTime now)
+    public void Update(IEnumerable<string> lobbies)
     {
         int round = CurrentRound;
         foreach (var lobby in lobbies)
         {
-            int count = Memo("count|" + lobby.ToLowerInvariant() + "|" + round, g => new int[] { g.Count(x => x.Counted && x.Round == round && x.Host.Same(lobby)) })[0];
+            int count = Standings.GamesPlayed(Games, lobby, round);
             var table = Lobby(lobby, round);
-            var ranks = table.ToDictionary(r => r.Key, r => r.Rank);
             lock (_lock)
             {
                 string key = lobby + "|" + round;
-                if (_seen.TryGetValue(key, out var was) && was.Count < count && count > 0)
-                {
-                    Change = new
-                    {
-                        lobby, round,
-                        rows = table.Select(r => new { r.Rank, r.Name, r.Color, r.Points, r.Advancing, Was = was.Ranks.TryGetValue(r.Key, out var w) ? w : (int?)null }).ToList(),
-                    };
-                    ChangeAt = now;
-                    _changeLobby = lobby;
-                }
-                _seen[key] = (count, ranks);
+                if (_seen.TryGetValue(key, out var was) && was.Count < count)
+                    Change = new(lobby, round, table.Select(r => new { r.Rank, r.Name, r.Color, r.Points, r.Advancing, Was = was.Ranks.TryGetValue(r.Key, out var w) ? w : (int?)null }).ToList());
+                _seen[key] = (count, table.ToDictionary(r => r.Key, r => r.Rank));
             }
         }
     }
