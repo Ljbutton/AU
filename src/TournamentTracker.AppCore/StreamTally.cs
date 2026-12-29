@@ -3,14 +3,11 @@ namespace TournamentTracker.App;
 /// <summary>
 /// The caster's tally for this host's lobby, for Home: red "ON STREAM" while Red Alert has the lobby on
 /// Program (and how: full screen, in the quad…), "NEXT" while it's in Preview, nothing otherwise. Red Alert
-/// sends it over the send page's VDO.Ninja link (only this lobby's own state, nothing about other lobbies
-/// or the players), when it changes and every few seconds; the send page hands it to The Button. Heard
-/// nothing for <see cref="StaleSeconds"/> (the link dropped, the send page closed, an older Red Alert that
-/// doesn't send it): Home shows nothing.
+/// sends it (only this lobby's own state) through the send page, when it changes and every few seconds.
 /// </summary>
 public sealed class StreamTally
 {
-    /// <summary>No word from Red Alert for this long: the tally isn't shown.</summary>
+    /// <summary>No word from Red Alert for this long (the link dropped, the send page closed): the tally isn't shown.</summary>
     public const double StaleSeconds = 10;
 
     public const string Hint = "You're on stream: stay in the game window, no menus.";

@@ -1,16 +1,15 @@
 namespace TournamentTracker.App;
 
 /// <summary>
-/// What the window does when its page stops (WebView2's ProcessFailed; both apps' windows share it): the
-/// page's renderer crashed, the page is loaded again; the browser itself closed, a new one is started; the
-/// page stopped responding (WebView2 says so every few seconds while it lasts), it's loaded again once
-/// that has gone on for <see cref="UnresponsiveFor"/> (a busy PC often catches up by itself). At most
-/// <see cref="MaxPerMinute"/> times in a minute: past that, the window says so in plain words instead of
-/// reloading for ever. A frame inside the page, or a helper process (GPU, utility), WebView2 starts again
-/// by itself (and Red Alert's page reloads a quiet data link by itself): only written in the log.
+/// What the window does when its page stops (WebView2's ProcessFailed; both apps' windows share it). The
+/// renderer crashed: the page is loaded again. The browser itself closed: a new one is started. The page
+/// stopped responding (WebView2 says so every few seconds while it lasts): loaded again once that has gone
+/// on for a while, as a busy PC often catches up by itself. A frame inside the page, or a helper process
+/// (GPU, utility), WebView2 starts again by itself: only written in the log.
 /// </summary>
 public sealed class PageRecovery
 {
+    /// <summary>Past this many in a minute, the window says so in plain words instead of reloading for ever.</summary>
     public const int MaxPerMinute = 3;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     /// <summary>The page reported as not responding for this long: loaded again.</summary>

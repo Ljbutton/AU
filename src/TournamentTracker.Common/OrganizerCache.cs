@@ -56,7 +56,7 @@ public sealed partial class Organizer
         // Only a copy of what the channel says: one that can't be read is just not used.
         try { file = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(_cacheFile), JsonAs.Camel); }
         catch (Exception) { return; }
-        if (file == null || file.Channel != _code.ResultsChannelId) return;
+        if (file == null || file.Channel != _channel) return;
         var now = _clock();
         int n = 0;
         lock (_lock)
@@ -98,7 +98,7 @@ public sealed partial class Organizer
         var now = _clock();
         string key = CacheKey();
         if (key == _cacheKey && now - _cacheSaved < CacheRefresh) return;
-        var data = new CacheData { Channel = _code.ResultsChannelId ?? "", Saved = now };
+        var data = new CacheData { Channel = _channel, Saved = now };
         lock (_lock)
             foreach (var kv in _lobbies)
                 data.Lobbies.Add(new CachedLobby

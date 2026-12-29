@@ -36,13 +36,13 @@ public sealed partial class Organizer : IDisposable
     private readonly SetupCode _code;
     private readonly DiscordRest _rest;
     private readonly SharedResults _shared;
-    private readonly string _token;
+    private readonly string _token, _channel;
     private readonly Func<DateTime> _clock;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _lock = new();
-    private readonly Dictionary<string, (JsonElement Data, DateTime SeenUtc, long Sent)> _lobbies = new Dictionary<string, (JsonElement, DateTime, long)>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (JsonElement Data, DateTime SeenUtc, long Sent)> _lobbies = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Each lobby's newest event and when it was first seen here, for "something's happening" marks.</summary>
-    private readonly Dictionary<string, (string Key, string Kind, DateTime At)> _lastEvent = new Dictionary<string, (string, string, DateTime)>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Key, string Kind, DateTime At)> _lastEvent = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>How long a kill, meeting or ejection keeps a lobby marked.</summary>
     public static readonly TimeSpan HotFor = TimeSpan.FromSeconds(20);
     private SharedLoad? _load;
@@ -51,7 +51,7 @@ public sealed partial class Organizer : IDisposable
     /// edited in place and only moved down after each game, so in a busy channel it can be
     /// further up than the newest 100 messages; it is then read by its ID.
     /// </summary>
-    private readonly Dictionary<string, (string MessageId, DateTime ReadUtc)> _liveMessages = new Dictionary<string, (string, DateTime)>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string MessageId, DateTime ReadUtc)> _liveMessages = new(StringComparer.OrdinalIgnoreCase);
     private bool _readBack;
 
     /// <summary>After each read of the live lobbies (the broadcast app's caster pages follow).</summary>
@@ -70,15 +70,16 @@ public sealed partial class Organizer : IDisposable
         _clock = clock ?? (() => DateTime.UtcNow);
         _log = log ?? NullLog.Instance;
         _token = code.BotTokens![0];
+        _channel = code.ResultsChannelId!;
         _rest = new DiscordRest(http, _log) { RequestTimeout = RequestTimeout };
-        _shared = new SharedResults(_rest, _token, code.ResultsChannelId!, _log);
+        _shared = new SharedResults(_rest, _token, _channel, _log);
         _cacheFile = cacheFile;
         LoadCache();
         if (start) Task.Run(LoopAsync);
     }
 
     public string Tournament => _code.TournamentName;
-    public string? ResultsChannelId => _code.ResultsChannelId;
+    public string? ResultsChannelId => _channel;
     public string? GuildId => _code.GuildId;
     /// <summary>The administration bot (its token's ID part), to compare with a host's code.</summary>
     public string BotId => SetupCode.BotIdOf(_token);
@@ -98,7 +99,7 @@ public sealed partial class Organizer : IDisposable
     private string? _problem;
 
     /// <summary>The tournament's scored games since the last reset (shared results), for the broadcast.</summary>
-    public IReadOnlyList<GameRecord> Games { get { lock (_lock) return _load?.GameRecords.ToList() ?? new List<GameRecord>(); } }
+    public IReadOnlyList<GameRecord> Games { get { lock (_lock) return _load?.GameRecords.ToList() ?? new(); } }
     public int Advance => _code.AdvanceCount ?? 5;
     public int GamesPerRound => _code.GamesPerRound ?? 3;
 
@@ -127,10 +128,10 @@ public sealed partial class Organizer : IDisposable
     /// <summary>Reads the newest messages in the results channel for each lobby's live data.</summary>
     public async Task PollLiveAsync()
     {
-        var (messages, result) = await _rest.ReadMessagesAsync(_token, _code.ResultsChannelId!).ConfigureAwait(false);
+        var (messages, result) = await _rest.ReadMessagesAsync(_token, _channel).ConfigureAwait(false);
         if (messages == null)
         {
-            Problem = ReadProblem(result, _code.ResultsChannelId!);
+            Problem = ReadProblem(result, _channel);
             return;
         }
         int read = 0, blank = 0;
@@ -148,7 +149,7 @@ public sealed partial class Organizer : IDisposable
         _readBack = true;
         for (int page = 0; page < StartPages && before != null; page++)
         {
-            var older = await _rest.GetMessagesAsync(_token, _code.ResultsChannelId!, before).ConfigureAwait(false);
+            var older = await _rest.GetMessagesAsync(_token, _channel, before).ConfigureAwait(false);
             if (older == null) break;
             foreach (var m in older)
             {
@@ -201,7 +202,7 @@ public sealed partial class Organizer : IDisposable
         int read = 0;
         foreach (var (lobby, id) in due)
         {
-            var (message, result) = await _rest.GetMessageAsync(_token, _code.ResultsChannelId!, id).ConfigureAwait(false);
+            var (message, result) = await _rest.GetMessageAsync(_token, _channel, id).ConfigureAwait(false);
             if (message != null)
             {
                 if (TakeMessage(message)) read++;
@@ -571,7 +572,7 @@ public sealed partial class Organizer : IDisposable
     private async Task<(bool Ok, string Message)> PostAsync(string text)
     {
         if (!IsChange(text)) return (false, "That isn't a change The Button makes, so it wasn't posted.");
-        var result = await _rest.PostMessageAsync(_token, _code.ResultsChannelId!, text).ConfigureAwait(false);
+        var result = await _rest.PostMessageAsync(_token, _channel, text).ConfigureAwait(false);
         if (!result.Ok) return (false, $"Discord didn't take it ({result.Status}). Check the administration bot can send messages in the results channel.");
         _ = Task.Run(async () => { await Task.Delay(4000).ConfigureAwait(false); await LoadStandingsAsync().ConfigureAwait(false); });
         return (true, text == OrganiserReset ? "The standings start over from now. Deleting the reset message in the results channel undoes it." : $"Posted: {text}");

@@ -29,7 +29,7 @@ public sealed class SupportBundle
     public const string TooSlow = "[This text couldn't be checked for secrets in time, so it was left out.]";
 
     private readonly string _from;
-    private readonly List<(string Name, byte[] Bytes)> _entries = new List<(string, byte[])>();
+    private readonly List<(string Name, byte[] Bytes)> _entries = new();
     private readonly List<string> _index = new();
 
     /// <param name="from">The app (and version) making the bundle, for the README: "The Button 0.1.63".</param>

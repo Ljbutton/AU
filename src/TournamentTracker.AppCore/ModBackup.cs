@@ -262,12 +262,7 @@ public sealed class ModBackup
 
     // ---- Putting it back --------------------------------------------------------------------
 
-    /// <summary>
-    /// Puts back into the mod's data folder what's missing there or older than the backup's copy (call it with
-    /// Among Us closed): games (a newer copy of a game replaces the mod's, whatever either is saved as), replays,
-    /// round state and totals; links and waiting lists are added to. A tournament that got games back has its totals
-    /// worked out again from its games. Nothing newer is ever replaced by something older.
-    /// </summary>
+    /// <summary>Puts back what the mod's data folder is missing or has an older copy of. Call it with Among Us closed.</summary>
     public RestoreResult Restore(string dataDir)
     {
         lock (_lock)

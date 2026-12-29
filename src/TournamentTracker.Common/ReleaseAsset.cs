@@ -42,11 +42,10 @@ public sealed class ReleaseAsset
     }
 
     /// <summary>
-    /// Downloads the file to <paramref name="path"/>, working out its SHA-256 as it arrives, and
-    /// keeps it only when its size and SHA-256 are the ones the release lists. Returns "" when the
-    /// file is in place. Otherwise the file is deleted and the reason returned:
-    /// <paramref name="refused"/>'s message for GitHub's status code, or <see cref="Mismatch"/>.
-    /// A release that lists no SHA-256 (older ones) is still downloaded, and the log says so.
+    /// Downloads the file to <paramref name="path"/> and keeps it only when its size and SHA-256 are the
+    /// ones the release lists. Returns "" when it's in place, else why not: <paramref name="refused"/>'s
+    /// message for GitHub's status code, or <see cref="Mismatch"/>. A release that lists no SHA-256
+    /// (older ones) is still downloaded, and the log says so.
     /// </summary>
     public async Task<string> DownloadAsync(HttpClient http, string path, ILog log, Func<int, string> refused)
     {
