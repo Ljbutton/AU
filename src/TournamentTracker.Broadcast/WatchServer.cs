@@ -7,7 +7,7 @@ using TournamentTracker.Control;
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>Someone signed in to the Watch page: their name, where from, and when they were last seen.</summary>
-public sealed class Watcher
+public sealed record Watcher
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -20,18 +20,16 @@ public sealed class Watcher
 }
 
 /// <summary>
-/// The Watch page for the production team (Settings → Team watch): every lobby at once, on any PC or
-/// tablet on the same network. Red Alert's only server that listens beyond this PC, and only while
-/// Team watch is on (off by default); on its own port (8780, else the next free one), with a plain
+/// The Watch page for the production team: every lobby at once, on any PC or tablet on the same network. Red
+/// Alert's only server that listens beyond this PC, and only while Team watch is on (off by default); a plain
 /// TcpListener like the others (no URL reservation or admin rights needed).
 /// <para>
-/// Nothing but the sign-in page (and its fonts and look) answers without signing in. Signing in takes
-/// the watch code shown in Settings (and a name), and gives a token: kept by the page and sent with
-/// every request, and as an HttpOnly cookie for the pictures. Every other route checks it; there's
-/// no trust in the Host header or where a request comes from. Wrong codes are limited per address
-/// (and overall), so the code can't be guessed. A new code (or Team watch off) signs everyone out,
-/// and so does being away for <see cref="TokenIdle"/>. The code is never logged and is taken out of
-/// support bundles.
+/// Nothing but the sign-in page (and its fonts and look) answers without signing in. Signing in takes the
+/// watch code (and a name), and gives a token: kept by the page and sent with every request, and as an
+/// HttpOnly cookie for the pictures. Every other route checks it; there's no trust in the Host header or where
+/// a request comes from. Wrong codes are limited per address (and overall), so the code can't be guessed. A
+/// new code (or Team watch off) signs everyone out. The code is never logged and is taken out of support
+/// bundles.
 /// </para>
 /// Bounded: <see cref="MaxWatchers"/> people at once, <see cref="MaxConnections"/> requests at once
 /// (<see cref="MaxPerIp"/> from one address), the request's head within <see cref="HeadTimeout"/> and
@@ -43,7 +41,6 @@ public sealed class WatchServer : IDisposable
     public const int DefaultPort = 8780;
     public const int MaxWatchers = 12;
     public const int MaxConnections = 96;
-    /// <summary>Requests at once from one address (one machine can't take every connection).</summary>
     public const int DefaultMaxPerIp = 16;
     public const int MaxName = 24;
     public const int CodeLength = 8;
@@ -66,7 +63,7 @@ public sealed class WatchServer : IDisposable
     internal TimeSpan ReadTimeout { get; set; } = TimeSpan.FromSeconds(10);
     /// <summary>The answer is written within this (a page that stops reading doesn't keep its connection).</summary>
     internal TimeSpan WriteTimeout { get; set; } = TimeSpan.FromSeconds(5);
-    /// <summary>Requests at once from one address.</summary>
+    /// <summary>Requests at once from one address (one machine can't take every connection).</summary>
     internal int MaxPerIp { get; set; } = DefaultMaxPerIp;
     /// <summary>Requests whose head has arrived so far (tests).</summary>
     internal int HeadsSeen => Volatile.Read(ref _heads);
@@ -87,16 +84,16 @@ public sealed class WatchServer : IDisposable
     private int _heads;
     private long _seq;
 
-    /// <summary>What the page shows once signed in: every lobby (the same for everyone), as JSON.</summary>
+    /// <summary>What the page shows once signed in (the same for everyone), as JSON.</summary>
     public Func<Task<byte[]>>? State { get; set; }
-    /// <summary>A lobby's latest picture (a small JPEG), or null.</summary>
+    /// <summary>A lobby's latest picture (JPEG), or null.</summary>
     public Func<string, byte[]?>? Frame { get; set; }
-    /// <summary>A "Show this" from a watcher: the HTTP status and what to say.</summary>
-    public Func<Watcher, JsonElement, (int Status, string Message)>? Suggest { get; set; }
-    /// <summary>Said in Red Alert's log (sign-ins, wrong codes: never the code itself).</summary>
+    /// <summary>A "Show this" from a watcher.</summary>
+    internal Func<Watcher, Args, Said>? Suggest { get; set; }
+    /// <summary>Sign-ins and wrong codes (never the code itself).</summary>
     public Action<string>? Log { get; set; }
 
-    /// <summary>The port it listens on while on (0 when off).</summary>
+    /// <summary>The port it listens on (0 when off).</summary>
     public int Port { get; private set; }
     public bool Listening => _listener != null;
     /// <summary>Why it isn't listening although it should be (every port taken), or null.</summary>
@@ -110,23 +107,17 @@ public sealed class WatchServer : IDisposable
         _wantPort = port;
         _bind = bind ?? IPAddress.Any;
         _clock = clock ?? (() => DateTime.UtcNow);
-        _code = IsCode(code) ? Normal(code!) : MakeCode();
+        _code = IsCode(code) ? Normal(code) : MakeCode();
     }
 
-    /// <summary>The watch code (8 easy letters and numbers).</summary>
     public string Code { get { lock (_lock) return _code; } }
 
     /// <summary>A code as typed ("k7mp-q4xr", " K7MP Q4XR ") the way it's kept: capitals, no spaces or dashes.</summary>
-    public static string Normal(string code) => new string((code ?? "").Where(c => !char.IsWhiteSpace(c) && c != '-').Select(char.ToUpperInvariant).ToArray());
+    private static string Normal(string? code) => string.Concat((code ?? "").Where(c => !char.IsWhiteSpace(c) && c != '-').Select(char.ToUpperInvariant));
 
-    public static bool IsCode(string? code) => code != null && Normal(code) is { Length: CodeLength } n && n.All(c => CodeLetters.Contains(c));
+    public static bool IsCode(string? code) => Normal(code) is { Length: CodeLength } n && n.All(CodeLetters.Contains);
 
-    public static string MakeCode()
-    {
-        var chars = new char[CodeLength];
-        for (int i = 0; i < CodeLength; i++) chars[i] = CodeLetters[RandomNumberGenerator.GetInt32(CodeLetters.Length)];
-        return new string(chars);
-    }
+    private static string MakeCode() => RandomNumberGenerator.GetString(CodeLetters, CodeLength);
 
     /// <summary>A new code: everyone signed in is signed out (and has to type the new one).</summary>
     public string NewCode()
@@ -141,7 +132,7 @@ public sealed class WatchServer : IDisposable
 
     // ---- On and off ---------------------------------------------------------------------------------
 
-    /// <summary>Listens on every network, or the address given (Team watch on). False (with <see cref="Problem"/>) when no port was free.</summary>
+    /// <summary>Team watch on. False (with <see cref="Problem"/>) when no port was free.</summary>
     public bool Start()
     {
         lock (_lock)
@@ -157,7 +148,7 @@ public sealed class WatchServer : IDisposable
                 Port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 Problem = null;
                 var cts = _cts = new CancellationTokenSource();
-                _ = Task.Run(() => LocalServer.AcceptLoop(listener, cts.Token, client => ServeAsync(client)));
+                _ = Task.Run(() => LocalServer.AcceptLoop(listener, cts.Token, ServeAsync));
                 return true;
             }
             Problem = $"Ports {_wantPort}–{_wantPort + 9} are all taken: Team watch can't start.";
@@ -165,7 +156,7 @@ public sealed class WatchServer : IDisposable
         }
     }
 
-    /// <summary>Stops listening (Team watch off): everyone is signed out, and every connection still open is closed.</summary>
+    /// <summary>Team watch off: everyone is signed out, and every connection still open is closed.</summary>
     public void Stop()
     {
         List<TcpClient> open;
@@ -195,14 +186,11 @@ public sealed class WatchServer : IDisposable
         lock (_lock)
         {
             DropIdle(now);
-            return _byToken.Values.OrderByDescending(w => w.LastSeen).Select(w => Copy(w)).ToList();
+            return _byToken.Values.OrderByDescending(w => w.LastSeen).Select(Shown).ToList();
         }
     }
 
-    /// <summary>
-    /// Someone has the page open and in front now (a state poll that isn't a hidden tab's, or a picture,
-    /// within <see cref="WatchingFor"/>): the pictures are worth taking.
-    /// </summary>
+    /// <summary>Someone has the page open and in front now: the pictures are worth taking.</summary>
     public bool AnyoneWatching
     {
         get
@@ -215,11 +203,10 @@ public sealed class WatchServer : IDisposable
     /// <summary>Signs out whoever hasn't been seen for <see cref="TokenIdle"/> (under the lock).</summary>
     private void DropIdle(DateTime now)
     {
-        if (_byToken.Count == 0) return;
         foreach (var k in _byToken.Where(kv => now - kv.Value.LastSeen >= TokenIdle).Select(kv => kv.Key).ToList()) _byToken.Remove(k);
     }
 
-    /// <summary>Signs one person out (Settings → Team watch). False when they weren't signed in.</summary>
+    /// <summary>Signs one person out. False when they weren't signed in.</summary>
     public bool SignOut(string id)
     {
         lock (_lock)
@@ -232,22 +219,22 @@ public sealed class WatchServer : IDisposable
     }
 
     /// <summary>
-    /// Signing in from <paramref name="ip"/>: the code and a name. 200 with a token; 401 for a wrong code;
-    /// 429 when this address (or everyone together) has had too many wrong codes in the last minute (even the
-    /// right code waits, so the code can't be guessed; past the overall limit an address with no wrong code
-    /// this minute may still try); 400 without a name; 409 when <see cref="MaxWatchers"/> people are watching
-    /// already; 503 once Team watch is off (a sign-in still on its way makes no token).
+    /// Signing in: 200 with a token; 401 for a wrong code; 429 after too many wrong codes in the last minute
+    /// (see <see cref="WrongPerMinute"/>; even the right code waits, so it can't be guessed); 400 without a
+    /// name; 409 when <see cref="MaxWatchers"/> people are watching already; 503 once Team watch is off (a
+    /// sign-in still on its way makes no token).
     /// </summary>
     public (int Status, string Message, Watcher? Who) SignIn(string ip, string code, string name)
     {
         var now = _clock();
         name = SuggestionBox.Clean(name);
         if (name.Length > MaxName) name = name.Substring(0, MaxName).Trim();
+        bool Recent(DateTime t) => (now - t).TotalSeconds < 60;
         lock (_lock)
         {
-            if (!_wrong.TryGetValue(ip, out var mine)) mine = new List<DateTime>();
-            mine.RemoveAll(t => (now - t).TotalSeconds >= 60);
-            _wrongAll.RemoveAll(t => (now - t).TotalSeconds >= 60);
+            var mine = _wrong.GetValueOrDefault(ip) ?? new List<DateTime>();
+            mine.RemoveAll(t => !Recent(t));
+            _wrongAll.RemoveAll(t => !Recent(t));
             if (_listener == null) return (503, "Team watch is off.", null);
             if (mine.Count >= WrongPerMinute || _wrongAll.Count >= WrongPerMinuteAll && mine.Count > 0)
                 return (429, "Too many wrong codes. Wait a minute, then try again.", null);
@@ -256,7 +243,7 @@ public sealed class WatchServer : IDisposable
                 mine.Add(now);
                 _wrongAll.Add(now);
                 _wrong[ip] = mine;
-                if (_wrong.Count > 1000) foreach (var k in _wrong.Where(kv => kv.Value.All(t => (now - t).TotalSeconds >= 60)).Select(kv => kv.Key).ToList()) _wrong.Remove(k);
+                if (_wrong.Count > 1000) foreach (var k in _wrong.Where(kv => !kv.Value.Any(Recent)).Select(kv => kv.Key).ToList()) _wrong.Remove(k);
                 Log?.Invoke($"Team watch: a wrong code from {ip}.");
                 return (401, "That code isn't right. It's in Red Alert: Settings → Team watch.", null);
             }
@@ -272,13 +259,13 @@ public sealed class WatchServer : IDisposable
             var w = new Watcher { Id = "w" + (++_seq), Name = name, Ip = ip, SignedIn = now, LastSeen = now, LastWatched = now, Token = LocalServer.NewToken(24) };
             _byToken[w.Token] = w;
             Log?.Invoke($"Team watch: {name} signed in from {ip}.");
-            return (200, $"Signed in as {name}.", Copy(w, withToken: true));
+            return (200, $"Signed in as {name}.", w with { });
         }
     }
 
     /// <summary>
-    /// The watcher with this token (noted as seen now, and as watching when <paramref name="watching"/>: the
-    /// page is in front), or null. A token not seen for <see cref="TokenIdle"/> is signed out.
+    /// The watcher with this token (noted as seen now, and with the page in front when
+    /// <paramref name="watching"/>), or null.
     /// </summary>
     public Watcher? Check(string? token, bool watching = true)
     {
@@ -286,26 +273,26 @@ public sealed class WatchServer : IDisposable
         var now = _clock();
         lock (_lock)
         {
+            DropIdle(now);
             if (!_byToken.TryGetValue(token, out var w)) return null;
-            if (now - w.LastSeen >= TokenIdle) { _byToken.Remove(token); return null; }
             w.LastSeen = now;
             if (watching) w.LastWatched = now;
-            return Copy(w);
+            return Shown(w);
         }
     }
 
-    private static Watcher Copy(Watcher w, bool withToken = false) =>
-        new Watcher { Id = w.Id, Name = w.Name, Ip = w.Ip, SignedIn = w.SignedIn, LastSeen = w.LastSeen, LastWatched = w.LastWatched, Token = withToken ? w.Token : "" };
+    /// <summary>A copy to hand out: without the token.</summary>
+    private static Watcher Shown(Watcher w) => w with { Token = "" };
 
     /// <summary>The same code, compared without giving away how much of it was right.</summary>
     private static bool SameCode(string typed, string code)
     {
-        var a = Encoding.ASCII.GetBytes(Normal(typed ?? ""));
+        var a = Encoding.ASCII.GetBytes(Normal(typed));
         var b = Encoding.ASCII.GetBytes(code);
         return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 
-    /// <summary>This PC's addresses on its networks (IPv4), for the links Settings shows the team.</summary>
+    /// <summary>This PC's addresses on its networks (IPv4), for the team's links.</summary>
     public static List<string> LocalAddresses()
     {
         var list = new List<string>();
@@ -340,8 +327,7 @@ public sealed class WatchServer : IDisposable
                 var raw = client.GetStream();
                 var stream = new HeadWatch(raw);
                 var timer = System.Diagnostics.Stopwatch.StartNew();
-                // A request that doesn't arrive in time is dropped (nobody holds a connection open for nothing):
-                // its head soon, all of it a little later.
+                // A request that doesn't arrive in time is dropped: its head soon, all of it a little later.
                 var read = HttpRequest.ReadRawAsync(stream, 4096);
                 await Task.WhenAny(stream.Head, read, Task.Delay(HeadTimeout, done.Token)).ConfigureAwait(false);
                 if (!stream.Head.IsCompleted && !read.IsCompleted) return;
@@ -361,13 +347,12 @@ public sealed class WatchServer : IDisposable
         }
     }
 
-    /// <summary>A connection let in: while listening, within <see cref="MaxConnections"/> and <see cref="MaxPerIp"/> for its address.</summary>
     private bool Admit(TcpClient client, string ip)
     {
         lock (_lock)
         {
             if (_listener == null || _open >= MaxConnections) return false;
-            _perIp.TryGetValue(ip, out int mine);
+            int mine = _perIp.GetValueOrDefault(ip);
             if (mine >= MaxPerIp) return false;
             _perIp[ip] = mine + 1;
             _open++;
@@ -382,26 +367,25 @@ public sealed class WatchServer : IDisposable
         {
             _open--;
             _clients.Remove(client);
-            if (_perIp.TryGetValue(ip, out int mine)) { if (mine <= 1) _perIp.Remove(ip); else _perIp[ip] = mine - 1; }
+            if (--_perIp[ip] <= 0) _perIp.Remove(ip);
         }
     }
 
     /// <summary>Connections open now: in all, and from one address (tests).</summary>
     internal (int All, int From) OpenConnections(string ip)
     {
-        lock (_lock) return (_open, _perIp.TryGetValue(ip, out int n) ? n : 0);
+        lock (_lock) return (_open, _perIp.GetValueOrDefault(ip));
     }
 
-    /// <summary>A request's stream that says when its head (request line and headers, to the blank line) has arrived.</summary>
-    private sealed class HeadWatch : System.IO.Stream
+    /// <summary>A request's stream that says when its head (up to the blank line after the headers) has arrived.</summary>
+    private sealed class HeadWatch : Stream
     {
-        private readonly System.IO.Stream _inner;
+        private readonly Stream _inner;
         private readonly TaskCompletionSource<bool> _head = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _match;
 
-        public HeadWatch(System.IO.Stream inner) { _inner = inner; }
+        public HeadWatch(Stream inner) => _inner = inner;
 
-        /// <summary>Done once the blank line after the headers has been read.</summary>
         public Task Head => _head.Task;
 
         private void Saw(ReadOnlySpan<byte> bytes)
@@ -423,47 +407,31 @@ public sealed class WatchServer : IDisposable
             return n;
         }
 
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            int n = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            Saw(buffer.Span.Slice(0, n));
-            return n;
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            int n = _inner.Read(buffer, offset, count);
-            Saw(buffer.AsSpan(offset, n));
-            return n;
-        }
-
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override void Flush() { }
-        public override long Seek(long offset, System.IO.SeekOrigin origin) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    /// <summary>An answer: status, type, body, and a cookie to set (or null).</summary>
     internal readonly record struct Answer(int Status, string Type, byte[] Body, string? SetCookie = null);
 
     /// <summary>Writes the answer within <paramref name="timeout"/>; past it, <paramref name="late"/> (the connection is closed) and it gives up.</summary>
-    internal static async Task WriteAsync(System.IO.Stream stream, Answer a, TimeSpan timeout, Action? late = null)
+    internal static async Task WriteAsync(Stream stream, Answer a, TimeSpan timeout, Action? late = null)
     {
         string reason = a.Status switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 409 => "Conflict", 423 => "Locked", 429 => "Too Many Requests", 503 => "Service Unavailable", _ => "Error" };
-        var head = new StringBuilder();
-        head.Append($"HTTP/1.1 {a.Status} {reason}\r\nContent-Type: {a.Type}\r\nContent-Length: {a.Body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n");
-        // Not framed by another site (the sign-in can't be dressed up), nothing sniffed, no address passed on to the hosts' video.
-        head.Append("X-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: no-referrer\r\n");
+        string head = $"HTTP/1.1 {a.Status} {reason}\r\nContent-Type: {a.Type}\r\nContent-Length: {a.Body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n"
+            // Not framed by another site (the sign-in can't be dressed up), nothing sniffed, no address passed on to the hosts' video.
+            + "X-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: no-referrer\r\n";
         if (a.Type.StartsWith("text/html", StringComparison.Ordinal))
-            head.Append("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self' https:; connect-src 'self'; frame-ancestors 'self'\r\n");
-        if (a.SetCookie != null) head.Append("Set-Cookie: ").Append(a.SetCookie).Append("\r\n");
-        head.Append("\r\n");
-        var bytes = Encoding.ASCII.GetBytes(head.ToString());
+            head += "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self' https:; connect-src 'self'; frame-ancestors 'self'\r\n";
+        if (a.SetCookie != null) head += $"Set-Cookie: {a.SetCookie}\r\n";
+        var bytes = Encoding.ASCII.GetBytes(head + "\r\n");
         using var limit = new CancellationTokenSource(timeout);
         using var onLate = late == null ? default : limit.Token.Register(late);
         await stream.WriteAsync(bytes, 0, bytes.Length, limit.Token).ConfigureAwait(false);
@@ -478,63 +446,47 @@ public sealed class WatchServer : IDisposable
     {
         if (headers.TryGetValue("x-watch-token", out var t) && t.Length > 0) return t;
         if (headerOnly || !headers.TryGetValue("cookie", out var cookies)) return null;
-        foreach (var part in cookies.Split(';'))
-        {
-            var kv = part.Trim();
-            if (kv.StartsWith(Cookie + "=", StringComparison.Ordinal)) return kv.Substring(Cookie.Length + 1);
-        }
-        return null;
+        return cookies.Split(';').Select(c => c.Trim()).FirstOrDefault(c => c.StartsWith(Cookie + "=", StringComparison.Ordinal))?.Substring(Cookie.Length + 1);
     }
 
-    /// <summary>One request, answered (public routes, then everything that needs the token).</summary>
     internal async Task<Answer> RouteAsync(string method, string path, Dictionary<string, string> headers, string body, string ip)
     {
-        string route = path.Split('?')[0];
-        string query = path.Contains('?') ? path.Substring(path.IndexOf('?') + 1) : "";
+        var (route, query) = BroadcastServer.SplitPath(path);
         var asm = typeof(WatchServer).Assembly;
         // The page (it opens on the sign-in), its look and fonts: nothing about the games.
-        if (method == "GET" && (route == "/" || route == "/watch" || route == "/index.html"))
-            return new Answer(200, "text/html; charset=utf-8", UiFiles.Bytes(asm, "ui/watch.html"));
-        if (method == "GET" && UiFiles.Base(asm, route) is { } shared) return new Answer(200, shared.Type, shared.Body);
-        if (method == "GET" && UiFiles.Asset(asm, route) is { } asset) return new Answer(200, asset.Type, asset.Body);
+        if (method == "GET" && route is "/" or "/watch" or "/index.html") return new Answer(200, "text/html; charset=utf-8", UiFiles.Bytes(asm, "ui/watch.html"));
+        if (method == "GET" && (UiFiles.Base(asm, route) ?? UiFiles.Asset(asm, route)) is { } file) return new Answer(200, file.Type, file.Body);
         if (method == "POST" && route == "/watch/signin")
         {
-            JsonElement input = default;
-            try { if (body.Length > 0) input = JsonDocument.Parse(body).RootElement.Clone(); } catch (Exception) { }
-            string Arg(string name) => input.ValueKind == JsonValueKind.Object && input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            var (status, message, who) = SignIn(ip, Arg("code"), Arg("name"));
+            var sent = Args.Parse(body);
+            var (status, message, who) = SignIn(ip, sent["code"], sent["name"]);
             if (who == null) return Say(status, message);
-            var a = Reply(200, new { ok = true, message, token = who.Token, name = who.Name });
-            return a with { SetCookie = $"{Cookie}={who.Token}; Path=/; HttpOnly; SameSite=Strict" };
+            return Reply(200, new { ok = true, message, token = who.Token, name = who.Name }) with { SetCookie = $"{Cookie}={who.Token}; Path=/; HttpOnly; SameSite=Strict" };
         }
         if (!route.StartsWith("/watch/", StringComparison.Ordinal)) return Say(404, "Not found.");
 
         // Everything else: signed in. Changes need the token in the header (a page elsewhere can't send it).
         // Watching (the pictures are worth taking): the pictures, and the state unless a hidden tab asks (bg=1).
         bool watching = route == "/watch/frame" || route == "/watch/state" && HttpRequest.Query(query, "bg") != "1";
-        var watcher = Check(TokenOf(headers, headerOnly: method != "GET"), watching);
-        if (watcher == null) return Say(401, "Sign in again: the watch code changed, or Team watch was turned off.");
+        string? token = TokenOf(headers, headerOnly: method != "GET");
+        if (Check(token, watching) is not { } watcher) return Say(401, "Sign in again: the watch code changed, or Team watch was turned off.");
         switch ((method, route))
         {
             case ("GET", "/watch/me"):
-                lock (_lock) return Reply(200, new { ok = true, name = watcher.Name, token = _byToken.FirstOrDefault(kv => kv.Value.Id == watcher.Id).Key });
+                return Reply(200, new { ok = true, name = watcher.Name, token });
             case ("GET", "/watch/state"):
                 return new Answer(200, "application/json", State == null ? Encoding.UTF8.GetBytes("{}") : await State().ConfigureAwait(false));
             case ("GET", "/watch/frame"):
-            {
-                var jpg = Frame?.Invoke(HttpRequest.Query(query, "lobby"));
-                return jpg == null ? new Answer(204, "image/jpeg", Array.Empty<byte>()) : new Answer(200, "image/jpeg", jpg);
-            }
+                return Frame?.Invoke(HttpRequest.Query(query, "lobby")) is { } jpg ? new Answer(200, "image/jpeg", jpg) : new Answer(204, "image/jpeg", Array.Empty<byte>());
             case ("GET", "/watch/sim"):
                 // The simulation's stand-in picture (without OBS), as OBS shows it.
                 return new Answer(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(CasterPages.SimFeed));
             case ("POST", "/watch/suggest"):
             {
                 if (Suggest == null) return Say(423, "Red Alert is locked.");
-                JsonElement input = default;
-                try { if (body.Length > 0) input = JsonDocument.Parse(body).RootElement.Clone(); } catch (Exception) { return Say(400, "That wasn't a suggestion."); }
-                if (input.ValueKind != JsonValueKind.Object) return Say(400, "That wasn't a suggestion.");
-                var (status, message) = Suggest(watcher, input);
+                var sent = Args.Parse(body);
+                if (sent.Json.ValueKind != JsonValueKind.Object) return Say(400, "That wasn't a suggestion.");
+                var (status, message) = Suggest(watcher, sent);
                 return Say(status, message);
             }
             case ("POST", "/watch/signout"):

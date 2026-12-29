@@ -7,29 +7,21 @@ using TournamentTracker.Setup;
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>
-/// What goes in Red Alert's support bundle (Settings → Save support bundle): one zip with what it
-/// takes to work out what went wrong at an event without a call. Red Alert's log (and the one before
-/// it), its settings, OBS's newest log and crash report, and whatever the app adds (versions, what the
-/// desk, OBS, the voice and the lobbies' health were doing).
+/// Red Alert's support bundle: one zip with what it takes to work out what went wrong at an event without a
+/// call. Red Alert's log (and the one before it), its settings, OBS's newest log and crash report, and
+/// whatever the app adds. Every file is cut to its last 5 MB.
 /// <para>
-/// Nothing secret goes in. The administration code, the Stream Deck key and the OBS password are taken
-/// out of their own settings by name; those values, the bot tokens and webhooks inside the code, the
-/// Twitch sign-in, OBS's stream keys and the VDO.Ninja passwords are then taken out of every file
-/// wherever they turn up; and every file still goes through the shared redactor
-/// (<see cref="SupportBundle.Redact"/>), which knows what tokens, webhooks and codes look like. Two
-/// layers, so one missing a new kind of secret doesn't leak it.
+/// Nothing secret goes in, by two layers, so one missing a new kind of secret doesn't leak it: the secrets
+/// known here are taken out of their own settings by name and of every file wherever they turn up; and every
+/// file still goes through the shared redactor (<see cref="SupportBundle.Redact"/>), which knows what tokens,
+/// webhooks and codes look like.
 /// </para>
-/// Logs are read while they're still being written (OBS keeps its log open all session), and every
-/// file is cut to its last 5 MB.
 /// </summary>
 public sealed class RedAlertSupport
 {
-    public const long MaxBytes = 5L * 1024 * 1024;
-    public const string Removed = "[removed]";
-    /// <summary>
-    /// A secret shorter than this isn't searched for everywhere (it would take out ordinary words and
-    /// numbers); it's still taken out of its own setting.
-    /// </summary>
+    public const long MaxBytes = SupportBundle.MaxFileBytes;
+    public const string Removed = SupportBundle.Removed;
+    /// <summary>A shorter secret isn't searched for everywhere (it would take out ordinary words and numbers), only taken out of its own setting.</summary>
     public const int MinSecretLength = 6;
     public const string LogName = "red-alert.log";
 
@@ -43,7 +35,7 @@ public sealed class RedAlertSupport
         (TwitchSettings.FileName, "Twitch settings. The Twitch sign-in itself (twitch-token.json) is never included."),
     };
 
-    /// <summary>Files that never go in a bundle, whatever happens: the Twitch sign-in, and the lobbies kept for a restart (their VDO.Ninja links carry passwords).</summary>
+    /// <summary>Never in a bundle, whatever happens: the Twitch sign-in, and the lobbies kept for a restart (their links carry passwords).</summary>
     public static readonly string[] NeverIncluded = { "twitch-token.json", Organizer.CacheFileName };
 
     private readonly List<(string Name, string Text, string About)> _entries = new List<(string, string, string)>();
@@ -56,9 +48,8 @@ public sealed class RedAlertSupport
     public IReadOnlyList<string> Notes => _notes;
 
     /// <summary>
-    /// Red Alert's log and settings from <paramref name="appFolder"/> (its settings folder), and OBS's
-    /// newest log and crash report from <paramref name="obsFolder"/> (%APPDATA%\obs-studio). Either can
-    /// be null or missing: what isn't there is listed in README.txt instead.
+    /// Red Alert's log and settings, and OBS's newest log and crash report. Either folder can be null or
+    /// missing: what isn't there is listed in README.txt instead.
     /// </summary>
     public static RedAlertSupport FromFolders(string? appFolder, string? obsFolder)
     {
@@ -93,9 +84,9 @@ public sealed class RedAlertSupport
     }
 
     /// <summary>A text the app made (versions, the summary…), with what it is for README.txt.</summary>
-    public void Add(string name, string text, string about) => _entries.Add((name, text ?? "", about));
+    public void Add(string name, string text, string about) => _entries.Add((name, text, about));
 
-    /// <summary>A value to take out of every file wherever it turns up (too short, or empty, is ignored).</summary>
+    /// <summary>A value to take out of every file wherever it turns up.</summary>
     public void AddSecret(string? value)
     {
         string v = (value ?? "").Trim();
@@ -108,7 +99,7 @@ public sealed class RedAlertSupport
 
     private static readonly Regex LinkSecret = new(@"[?&](?:password|pw|key|token)=([^&#\s""']+)", RegexOptions.IgnoreCase);
 
-    /// <summary>The password (or key) in a link, such as a host's VDO.Ninja link, to take out wherever it turns up.</summary>
+    /// <summary>The password (or key) in a link, such as a host's VDO.Ninja link.</summary>
     public void AddSecretsFromLink(string? url)
     {
         foreach (Match m in LinkSecret.Matches(url ?? ""))
@@ -121,46 +112,38 @@ public sealed class RedAlertSupport
     /// <summary><paramref name="text"/> with every known secret taken out.</summary>
     public string Mask(string text)
     {
-        if (string.IsNullOrEmpty(text)) return text ?? "";
         // Longest first, so a secret that contains another goes whole.
         foreach (var s in _secrets.OrderByDescending(s => s.Length)) text = text.Replace(s, Removed, StringComparison.Ordinal);
         return text;
     }
 
-    /// <summary>README.txt: what the bundle is, what each file is, and what was left out.</summary>
     public string Readme(string version, DateTime now)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine("Red Alert support bundle");
-        sb.AppendLine($"Red Alert {(version.Length > 0 ? version : "(version unknown)")}, saved {now:yyyy-MM-dd HH:mm:ss} (this PC's time).");
-        sb.AppendLine();
-        sb.AppendLine("Send this zip to whoever looks after Red Alert, with a line on what went wrong and roughly");
-        sb.AppendLine("when (the logs use this PC's time).");
-        sb.AppendLine();
-        sb.AppendLine("Not in it, on purpose: the administration code, bot tokens, webhooks, the Stream Deck key, the");
-        sb.AppendLine("OBS password, stream keys, Twitch sign-in tokens and VDO.Ninja passwords. They're taken out of");
-        sb.AppendLine("every file and show as " + Removed + ". The desk's cards and who the impostors are aren't in it");
-        sb.AppendLine("either; player and lobby names are.");
-        sb.AppendLine();
-        sb.AppendLine("What's in it:");
         int width = Math.Max(12, _entries.Select(e => e.Name.Length).DefaultIfEmpty(0).Max()) + 2;
-        sb.AppendLine("  " + "README.txt".PadRight(width) + "This list.");
-        foreach (var e in _entries) sb.AppendLine("  " + e.Name.PadRight(width) + e.About);
-        if (_notes.Count > 0)
+        var lines = new List<string>
         {
-            sb.AppendLine();
-            sb.AppendLine("Left out, or not there:");
-            foreach (var n in _notes) sb.AppendLine("  - " + n);
-        }
-        sb.AppendLine();
-        sb.AppendLine("Files over 5 MB are cut to their last 5 MB (it says so at the top of the file).");
-        return sb.ToString();
+            "Red Alert support bundle",
+            $"Red Alert {(version.Length > 0 ? version : "(version unknown)")}, saved {now:yyyy-MM-dd HH:mm:ss} (this PC's time).",
+            "",
+            "Send this zip to whoever looks after Red Alert, with a line on what went wrong and roughly",
+            "when (the logs use this PC's time).",
+            "",
+            "Not in it, on purpose: the administration code, bot tokens, webhooks, the Stream Deck key, the",
+            "OBS password, stream keys, Twitch sign-in tokens and VDO.Ninja passwords. They're taken out of",
+            "every file and show as " + Removed + ". The desk's cards and who the impostors are aren't in it",
+            "either; player and lobby names are.",
+            "",
+            "What's in it:",
+            "  " + "README.txt".PadRight(width) + "This list.",
+        };
+        lines.AddRange(_entries.Select(e => "  " + e.Name.PadRight(width) + e.About));
+        if (_notes.Count > 0) lines.AddRange(new[] { "", "Left out, or not there:" }.Concat(_notes.Select(n => "  - " + n)));
+        lines.Add("");
+        lines.Add("Files over 5 MB are cut to their last 5 MB (it says so at the top of the file).");
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
     }
 
-    /// <summary>
-    /// Writes the zip, README.txt first: every file with the known secrets taken out, then through the
-    /// shared redactor (<see cref="SupportBundle.RedactFile"/>: JSON by property name, everything else as text).
-    /// </summary>
+    /// <summary>Writes the zip, README.txt first: every file with the known secrets taken out, then through the shared redactor.</summary>
     public void Save(string zipPath, string version, DateTime now)
     {
         // Whole or not at all (a side file first): never half a zip on the Desktop.
@@ -187,12 +170,10 @@ public sealed class RedAlertSupport
         return path;
     }
 
-    /// <summary>The newest file in <paramref name="folder"/> matching <paramref name="pattern"/> (by when it was last written), or null.</summary>
     public static string? Newest(string folder, string pattern)
     {
         try
         {
-            if (!Directory.Exists(folder)) return null;
             return new DirectoryInfo(folder).GetFiles(pattern)
                 .OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name, StringComparer.Ordinal)
                 .FirstOrDefault()?.FullName;
@@ -201,34 +182,27 @@ public sealed class RedAlertSupport
     }
 
     /// <summary>
-    /// A file's text, read while another program may still be writing it (OBS keeps its log open);
-    /// past <paramref name="max"/> bytes only the end is kept, from the first whole line, with a note
-    /// at the top saying so.
+    /// A file's text, read while another program may still be writing it (OBS keeps its log open); past
+    /// <paramref name="max"/> bytes only the end, with a note at the top saying so.
     /// </summary>
     public static string ReadTail(string path, long max = MaxBytes)
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        long length = fs.Length;
-        if (length <= max)
+        var bytes = SupportBundle.ReadTail(path, max, out long size, out bool cut);
+        if (!cut)
         {
-            using var all = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            using var all = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             return all.ReadToEnd();
         }
-        fs.Seek(length - max, SeekOrigin.Begin);
-        var bytes = new byte[max];
-        int read = 0, n;
-        while (read < bytes.Length && (n = fs.Read(bytes, read, bytes.Length - read)) > 0) read += n;
         // From the first whole line, so the text doesn't start mid-line (or mid-character).
-        int nl = Array.IndexOf(bytes, (byte)'\n', 0, Math.Min(read, 64 * 1024));
-        int start = nl < 0 ? 0 : nl + 1;
-        return $"[Only the end of this file is here: its first {Size(length - read + start)} were left out.]{Environment.NewLine}"
-            + Encoding.UTF8.GetString(bytes, start, read - start);
+        int start = Array.IndexOf(bytes, (byte)'\n', 0, Math.Min(bytes.Length, 64 * 1024)) + 1;
+        long left = size - bytes.Length + start;
+        return $"[Only the end of this file is here: its first {SupportBundle.Size(Math.Max(1024, left))} were left out.]{Environment.NewLine}"
+            + Encoding.UTF8.GetString(bytes, start, bytes.Length - start);
     }
 
     /// <summary>
-    /// A settings file's JSON with each property named in <paramref name="names"/> (anywhere in it, any
-    /// case) replaced by "[removed]"; an empty one stays empty (so it shows nothing was set). Null when
-    /// it isn't JSON: then it's left out rather than risk what's in it.
+    /// A settings file's JSON with each property named in <paramref name="names"/> (anywhere, any case)
+    /// taken out; an empty one stays empty (nothing was set). Null when it isn't JSON.
     /// </summary>
     public static string? ScrubJson(string json, params string[] names)
     {
@@ -260,46 +234,44 @@ public sealed class RedAlertSupport
 
     // ---- Reading the files ------------------------------------------------------------------
 
+    /// <summary>A file's text; null (and noted) when it isn't there or can't be read.</summary>
+    private string? Read(string path, string name, bool optional = false)
+    {
+        try
+        {
+            if (File.Exists(path)) return ReadTail(path);
+            if (!optional) _notes.Add($"{name}: not there.");
+        }
+        catch (Exception e) { _notes.Add($"{name} couldn't be read ({e.Message})."); }
+        return null;
+    }
+
     private void AddLog(string path, string name, string about, bool optional = false)
     {
-        if (!File.Exists(path)) { if (!optional) _notes.Add($"{name}: not there."); return; }
-        try { _entries.Add((name, ReadTail(path), about)); }
-        catch (Exception e) { _notes.Add($"{name} couldn't be read ({e.Message})."); }
+        if (Read(path, name, optional) is { } text) Add(name, text, about);
     }
 
     private void AddFile(string path, string name, string about)
     {
-        if (NeverIncluded.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)) return;
-        AddLog(path, name, about);
+        if (!NeverIncluded.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)) AddLog(path, name, about);
     }
 
     private void AddJson(string path, string name, string about, params string[] secretNames)
     {
-        if (!File.Exists(path)) { _notes.Add($"{name}: not there."); return; }
-        string text;
-        try { text = ReadTail(path); }
-        catch (Exception e) { _notes.Add($"{name} couldn't be read ({e.Message})."); return; }
-        var clean = ScrubJson(text, secretNames);
-        if (clean == null) { _notes.Add($"{name} isn't valid JSON, so it was left out (it could hold a password)."); return; }
-        _entries.Add((name, clean, about));
+        if (Read(path, name) is not { } text) return;
+        if (ScrubJson(text, secretNames) is { } clean) Add(name, clean, about);
+        else _notes.Add($"{name} isn't valid JSON, so it was left out (it could hold a password).");
     }
 
-    /// <summary>The secrets in Red Alert's own files: the administration code (and the bots and webhooks in it), the Stream Deck key, the OBS password, the Twitch sign-in.</summary>
+    /// <summary>The secrets in Red Alert's own files: the administration code (and the bots and webhooks in it), keys, passwords, the Twitch sign-in.</summary>
     private void LearnAppSecrets(string folder)
     {
         try
         {
             var settings = BroadcastAppSettings.Load(Path.Combine(folder, "settings.json"));
-            AddSecret(settings.DeckKey);
-            AddSecret(settings.AdminCode);
-            AddSecret(settings.WatchCode);
+            foreach (var secret in new[] { settings.DeckKey, settings.AdminCode, settings.WatchCode }) AddSecret(secret);
             if (settings.AdminCode != null && SetupCode.TryParse(settings.AdminCode, out var code, out _))
-            {
-                AddSecret(code.Encode());
-                foreach (var t in code.BotTokens ?? new List<string>()) AddSecret(t);
-                AddSecret(code.Webhook);
-                AddSecret(code.StatusWebhook);
-            }
+                foreach (var secret in (code.BotTokens ?? new List<string>()).Concat(new[] { code.Encode(), code.Webhook, code.StatusWebhook })) AddSecret(secret);
         }
         catch (Exception) { }
         try { AddSecret(ObsSettings.Load(Path.Combine(folder, ObsSettings.FileName)).Password); } catch (Exception) { }
@@ -343,8 +315,7 @@ public sealed class RedAlertSupport
             if (e.ValueKind == JsonValueKind.Object)
                 foreach (var p in e.EnumerateObject())
                 {
-                    string n = p.Name.ToLowerInvariant();
-                    if (p.Value.ValueKind == JsonValueKind.String && (n.Contains("key") || n.Contains("password") || n.Contains("token") || n.Contains("secret")))
+                    if (p.Value.ValueKind == JsonValueKind.String && new[] { "key", "password", "token", "secret" }.Any(n => p.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
                         AddSecret(p.Value.GetString());
                     else Walk(p.Value);
                 }
@@ -357,6 +328,4 @@ public sealed class RedAlertSupport
     {
         try { return File.GetLastWriteTime(path).ToString("yyyy-MM-dd HH:mm"); } catch (Exception) { return "at an unknown time"; }
     }
-
-    private static string Size(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
 }

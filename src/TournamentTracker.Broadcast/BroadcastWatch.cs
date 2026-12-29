@@ -1,20 +1,18 @@
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>
-/// Team watch: the Watch page for the production team (<see cref="WatchServer"/>), its pictures
-/// (<see cref="WatchCapture"/>), what it shows, and the team's suggestions on the Live desk (Into
-/// Preview, Cut, Dismiss) and the Stream Deck (suggest/next). Settings → Team watch turns it on,
-/// shows the code and who's watching.
+/// Team watch: the Watch page for the production team (<see cref="WatchServer"/>, its pictures by
+/// <see cref="WatchCapture"/>), what it shows, and the team's suggestions on the Live desk and the Stream
+/// Deck. Settings → Team watch turns it on.
 /// </summary>
 public sealed partial class BroadcastServer
 {
     private WatchServer _watch = null!;
     private WatchCapture? _capture;
     private readonly SharedAnswer _watchAnswer = new();
-    /// <summary>How long one Watch answer is shared by everyone asking.</summary>
     private static readonly TimeSpan WatchFresh = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>The Watch page's server (tests).</summary>
+    // For tests.
     internal WatchServer Watch => _watch;
     internal WatchCapture? Capture => _capture;
 
@@ -23,7 +21,7 @@ public sealed partial class BroadcastServer
     {
         _watch = new WatchServer(_env.WatchPort, _settings.WatchCode, bind: _env.WatchBind)
         {
-            State = () => _watchAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(WatchPayload(), JsonAs.Camel), WatchFresh, 0),
+            State = () => _watchAnswer.GetAsync(WatchPayload, WatchFresh, 0),
             Frame = lobby => _capture?.Latest(lobby),
             Suggest = WatchSuggest,
             Log = m => Log.Info(m),
@@ -35,51 +33,35 @@ public sealed partial class BroadcastServer
         else if (_settings.TeamWatch) Log.Info($"Team watch is on (port {_watch.Port}).");
     }
 
-    /// <summary>The lobbies whose pictures the Watch page gets: every lobby sending, by number.</summary>
-    private IReadOnlyList<string> CaptureLobbies()
-    {
-        var desk = _desk;
-        if (desk == null) return Array.Empty<string>();
-        return desk.Board.Ranking().Where(r => r.Online).Select(r => r.Lobby).OrderBy(l => desk.NumberOf(l)).Take(WatchCapture.MaxLobbies).ToList();
-    }
+    private IReadOnlyList<string> CaptureLobbies() => _desk is not { } desk ? Array.Empty<string>()
+        : desk.Board.Ranking().Where(r => r.Online).Select(r => r.Lobby).OrderBy(l => desk.NumberOf(l)).ToList();
 
     // ---- What the Watch page shows ------------------------------------------------------------------
-
-    private static string LayoutWords(string layout) => layout switch
-    {
-        "full" => "full screen", "2up" => "2-up", "4up" => "quad", "grid" => "grid", "cam" => "player cam", "cams" => "player cams", "break" => "sponsor break",
-        "intermission" => "Intermission", "slate" => "Be right back", "soon" => "Starting soon", "replay" => "a replay", _ => "nothing",
-    };
 
     /// <summary>What's on stream (or in Preview) in a few words: "SIM-1 (full screen)", "Intermission".</summary>
     private static string AirWords(string layout, IEnumerable<string?> slots)
     {
-        var on = slots.Where(x => !string.IsNullOrEmpty(x)).ToList();
-        if (layout is "intermission" or "slate" or "soon") return LayoutWords(layout);
-        if (on.Count == 0) return layout == "none" ? "Nothing" : LayoutWords(layout);
-        return $"{string.Join(", ", on)} ({LayoutWords(layout)})";
+        if (layout is "intermission" or "slate" or "soon") return Capital(LayoutName(layout));
+        string on = Names(slots), how = layout switch { "none" => "Nothing", "replay" => "a replay", _ => LayoutName(layout) };
+        return on.Length == 0 ? how : $"{on} ({how})";
     }
 
     /// <summary>Everything the Watch page shows (the same for everyone signed in): impostors included.</summary>
     internal object WatchPayload()
     {
-        var desk = _desk;
-        if (desk == null) return new { locked = true };
+        if (_desk is not { } desk) return new { locked = true };
         var now = DateTime.UtcNow;
         var air = desk.OnAir;
         var pv = desk.Preview;
         bool obsOn = _obs?.Connected == true;
         var fresh = _capture?.Fresh() ?? new HashSet<string>();
-        // Only without OBS, and only when the caster turned it on (Settings → Team watch): each lobby's own video
-        // (VDO.Ninja, small and muted, like the desk's tiles; the simulation's stand-in from here). The link
-        // carries the host's password, and signing out doesn't take it back, so with OBS it's never sent.
+        // Each lobby's own video, only without OBS and only when the caster turned it on: the link carries the
+        // host's password, and signing out doesn't take it back. (The simulation's stand-in comes from here.)
         var video = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (_caster != null && !obsOn && _settings.WatchHostVideo)
-            foreach (var (lobby, url) in ObsFeeds(_caster, desk))
-                video[lobby] = ObsDirector.IsStandIn(url) ? "/watch/sim?lobby=" + Uri.EscapeDataString(lobby)
-                    : url.Contains("vdo.ninja", StringComparison.OrdinalIgnoreCase) ? url + "&scale=25&noaudio" : url;
+        if (_caster is { } caster && !obsOn && _settings.WatchHostVideo)
+            foreach (var (lobby, url) in SmallFeeds(caster, desk))
+                video[lobby] = ObsDirector.IsStandIn(url) ? "/watch/sim?lobby=" + Uri.EscapeDataString(lobby) : url;
         var health = desk.Health.Lobbies.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var live = desk.Suggestions.Live();
         return new
         {
             locked = false,
@@ -124,7 +106,7 @@ public sealed partial class BroadcastServer
                     }).ToList(),
                     events = desk.Events.Recent(r.Lobby, 8).Select(e => new { kind = e.Kind, text = e.Text, at = e.At.ToString("o"), ago = Math.Max(0, (int)(now - e.At).TotalSeconds) }).ToList(),
                     frame = fresh.Contains(r.Lobby),
-                    video = video.TryGetValue(r.Lobby, out var u) ? u : null,
+                    video = video.GetValueOrDefault(r.Lobby),
                     cam = new { on = camOn && !_settings.CamOff, following },
                 };
             }).ToList(),
@@ -133,99 +115,66 @@ public sealed partial class BroadcastServer
         };
     }
 
-    /// <summary>A "Show this" from the Watch page: the lobby (and the player, for a camera) checked, then into the box.</summary>
-    private (int Status, string Message) WatchSuggest(Watcher who, JsonElement input)
+    /// <summary>A "Show this" from the Watch page.</summary>
+    private Said WatchSuggest(Watcher who, Args a)
     {
-        var desk = _desk;
-        if (desk == null) return (423, "Red Alert is locked.");
-        string Arg(string name) => input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-        int? player = input.TryGetProperty("player", out var pl) && pl.ValueKind == JsonValueKind.Number && pl.TryGetInt32(out var pid) ? pid : null;
-        string asked = Arg("lobby");
-        var rank = desk.Board.Ranking().FirstOrDefault(r => r.Lobby.Same(asked));
-        if (rank == null) return (404, $"No lobby {asked}.");
-        string reason = Arg("reason").Trim().ToLowerInvariant();
-        string? name = null;
-        int? color = null;
-        if (reason == "cam")
-        {
-            if (_settings.CamOff) return (409, "Player cameras are off in Red Alert.");
-            var live = desk.Board.Lobby(rank.Lobby);
-            if (player is not int id || live == null || !live.People.TryGetValue(id, out var p)) return (404, "That player isn't in the lobby.");
-            name = desk.Board.DisplayName(live, p.Id, p.Name);
-            color = p.Color;
-            if (p.Dead == true) return (409, $"{name} is dead: pick a living player.");
-        }
-        var (status, message, _) = desk.Suggestions.Add(who.Id, who.Name, rank.Lobby, reason, Arg("text"), reason == "cam" ? player : null, name, color);
-        return (status, message);
+        if (_desk is not { } desk) return DeckLocked;
+        string asked = a["lobby"], reason = a["reason"].Trim().ToLowerInvariant();
+        if (desk.Board.Ranking().FirstOrDefault(r => r.Lobby.Same(asked))?.Lobby is not { } lobby) return (404, $"No lobby {asked}.");
+        if (reason != "cam") return Sent(desk.Suggestions.Add(who.Id, who.Name, lobby, reason, a["text"]));
+        if (_settings.CamOff) return (409, "Player cameras are off in Red Alert.");
+        if (a.Prop("player") is not { ValueKind: JsonValueKind.Number } player || !player.TryGetInt32(out int id)
+            || desk.Board.Lobby(lobby) is not { } live || !live.People.TryGetValue(id, out var p)) return (404, "That player isn't in the lobby.");
+        string name = desk.Board.DisplayName(live, p.Id, p.Name);
+        if (p.Dead == true) return (409, $"{name} is dead: pick a living player.");
+        return Sent(desk.Suggestions.Add(who.Id, who.Name, lobby, reason, a["text"], id, name, p.Color));
+
+        static Said Sent((int Status, string Message, Suggestion? Made) r) => (r.Status, r.Message);
     }
 
     // ---- Suggestions on the Live desk and the Stream Deck ---------------------------------------------
 
-    /// <summary>A suggestion into Preview: its lobby, or its lobby's camera on the player (as the desk's own Preview does).</summary>
-    private (int Status, string Message) SuggestionToPreview(Suggestion s)
+    private Said SuggestionToPreview(CasterDesk desk, Suggestion s)
     {
-        var desk = _desk!;
-        (int Status, string Message) r;
-        if (s.PlayerId is int id) r = CamPress(s.Lobby, id.ToString(System.Globalization.CultureInfo.InvariantCulture), arm: false, cut: true, transition: null, requireObs: false, preview: true);
-        else
-        {
-            var pv = desk.PreviewOnly(s.Lobby);
-            r = (200, $"Preview: {string.Join(", ", pv.Slots)} ({s.Who}: {s.Label}). Take puts it on.");
-        }
-        if (r.Status is >= 200 and < 300) desk.Suggestions.MarkPreviewed(s.Id);
+        Said r = s.PlayerId is int id ? CamPress(s.Lobby, $"{id}", arm: false, transition: null, requireObs: false, preview: true)
+            : (200, $"Preview: {Names(desk.PreviewOnly(s.Lobby).Slots)} ({s.Who}: {s.Label}). Take puts it on.");
+        if (Done(r.Status)) desk.Suggestions.MarkPreviewed(s.Id);
         return r;
     }
 
-    /// <summary>A suggestion straight on stream (the desk's own direct cut for a lobby, or for its camera).</summary>
-    private (int Status, string Message) SuggestionCut(Suggestion s, string? transition)
+    private Said SuggestionCut(CasterDesk desk, Suggestion s, string? transition)
     {
-        var desk = _desk!;
-        if (s.PlayerId is int id) return CamPress(s.Lobby, id.ToString(System.Globalization.CultureInfo.InvariantCulture), arm: false, cut: true, transition, requireObs: false);
+        if (s.PlayerId is int id) return CamPress(s.Lobby, $"{id}", arm: false, transition, requireObs: false);
         if (!desk.Board.Ranking().Any(r => r.Online && r.Lobby.Same(s.Lobby))) return (409, $"{s.Lobby} isn't sending its game: it can't go on stream.");
-        desk.Show(s.Lobby, "full", null, null, "button", transition);
-        return Switched($"{s.Lobby} is on stream.");
+        desk.Show(s.Lobby, transition: transition);
+        return Switched(desk, $"{s.Lobby} is on stream.");
     }
 
-    /// <summary>POST /app/admin/suggestion: preview, cut or dismiss one.</summary>
-    private (int, string, byte[]) SuggestionAction(string id, string action, string? transition)
+    private Reply SuggestionAction(CasterDesk desk, string id, string action, string? transition)
     {
-        var desk = _desk;
-        if (desk == null) return Say(false, Locked);
-        var s = desk.Suggestions.Find(id);
-        if (s == null || s.Cleared != null && action != "dismiss") return Say(false, "That suggestion has gone.");
+        if (desk.Suggestions.Find(id) is not { } s || s.Cleared != null && action != "dismiss") return Say(false, "That suggestion has gone.");
         switch (action)
         {
             case "dismiss":
                 desk.Suggestions.Dismiss(id);
                 return Say(true, "Dismissed.");
-            case "preview":
-            {
-                var (status, message) = SuggestionToPreview(s);
-                return Say(status is >= 200 and < 300, message);
-            }
-            case "cut":
-            {
-                var (status, message) = SuggestionCut(s, transition is "cut" or "swoosh" or "fade" ? transition : null);
-                return Say(status is >= 200 and < 300, message);
-            }
+            case "preview": return Say(SuggestionToPreview(desk, s));
+            case "cut": return Say(SuggestionCut(desk, s, Transition(transition)));
             default: return Say(false, "Unknown suggestion action.");
         }
     }
 
-    /// <summary>The Stream Deck's suggest/next: the newest team suggestion (not yet put there) into Preview.</summary>
-    private (int Status, string Message) DeckSuggest(string what)
+    private Said DeckSuggest(CasterDesk desk, string what)
     {
         if (what is not ("next" or "")) return (404, "Suggest: next.");
-        var s = _desk!.Suggestions.Next();
-        return s == null ? (409, "No suggestions.") : SuggestionToPreview(s);
+        return desk.Suggestions.Next() is { } s ? SuggestionToPreview(desk, s) : (409, "No suggestions.");
     }
 
-    /// <summary>For the Stream Deck's state: how many suggestions, and the newest (its free text only with the impostor flag).</summary>
-    private object DeckSuggestions()
+    /// <summary>For the Stream Deck's state: how many suggestions, and the one suggest/next would take.</summary>
+    private static object DeckSuggestions(CasterDesk desk)
     {
-        var live = _desk!.Suggestions.Live();
-        var next = live.FirstOrDefault(s => !s.Previewed) ?? live.FirstOrDefault();
-        return new { count = live.Count, next = next == null ? null : new { id = next.Id, lobby = next.Lobby, label = next.Label, who = next.Who, text = next.Text } };
+        var next = desk.Suggestions.Next();
+        return new { count = desk.Suggestions.Live().Count, next = next == null ? null : new { id = next.Id, lobby = next.Lobby, label = next.Label, who = next.Who, text = next.Text } };
     }
 
     // ---- Settings → Team watch ----------------------------------------------------------------------
@@ -234,16 +183,15 @@ public sealed partial class BroadcastServer
     {
         var now = DateTime.UtcNow;
         var w = _watch;
-        int port = w.Listening ? w.Port : 0;
         return new
         {
             on = _settings.TeamWatch,
             hostVideo = _settings.WatchHostVideo,
             listening = w.Listening,
-            port,
+            port = w.Port,
             problem = w.Problem,
             code = w.Code,
-            urls = port == 0 ? new List<string>() : WatchServer.LocalAddresses().Select(a => $"http://{a}:{port}/").ToList(),
+            urls = w.Listening ? WatchServer.LocalAddresses().Select(ip => $"http://{ip}:{w.Port}/").ToList() : new List<string>(),
             watchers = w.Watchers().Select(x => new
             {
                 id = x.Id, name = x.Name, ip = x.Ip,
@@ -254,49 +202,42 @@ public sealed partial class BroadcastServer
         };
     }
 
-    /// <summary>POST /app/admin/teamwatch: on (with a new code), off, a new code, the hosts' own video without OBS, or sign one person out.</summary>
-    private object TeamWatchAction(string action, string id, string on = "")
+    private Reply TeamWatchAction(Args a)
     {
-        switch (action)
+        switch (a["action"])
         {
             case "on":
-            {
                 // A new code each time it's turned on: whoever saw the last one (another day, a screen share) can't sign in with it.
                 if (!_watch.Listening) _settings.WatchCode = _watch.NewCode();
                 _settings.TeamWatch = true;
                 TrySave();
-                if (!_watch.Start()) return new { ok = false, message = _watch.Problem };
+                if (!_watch.Start()) return Say(false, _watch.Problem);
                 Log.Info($"Team watch is on (port {_watch.Port}).");
                 string where = WatchServer.LocalAddresses().FirstOrDefault() is { } ip ? $"http://{ip}:{_watch.Port}/" : $"port {_watch.Port}";
-                return new { ok = true, message = $"Team watch on: your team opens {where} and types the code." };
-            }
+                return Say(true, $"Team watch on: your team opens {where} and types the code.");
             case "off":
                 _settings.TeamWatch = false;
                 TrySave();
                 _watch.Stop();
                 Log.Info("Team watch is off.");
-                return new { ok = true, message = "Team watch off: nobody can watch, and everyone was signed out." };
+                return Say(true, "Team watch off: nobody can watch, and everyone was signed out.");
             case "code":
                 _settings.WatchCode = _watch.NewCode();
                 TrySave();
                 Log.Info("Team watch: a new code (everyone signed out).");
-                return new { ok = true, message = "New code: everyone watching was signed out and types the new one." };
+                return Say(true, "New code: everyone watching was signed out and types the new one.");
             case "hostvideo":
-                _settings.WatchHostVideo = on == "true";
+                _settings.WatchHostVideo = a["on"] == "true";
                 TrySave();
-                return new
-                {
-                    ok = true,
-                    message = _settings.WatchHostVideo ? "Without OBS, the Watch page shows each host's own video." : "The Watch page shows no host video: without OBS, there's no picture.",
-                };
+                return Say(true, _settings.WatchHostVideo ? "Without OBS, the Watch page shows each host's own video." : "The Watch page shows no host video: without OBS, there's no picture.");
             case "signout":
-                return _watch.SignOut(id) ? new { ok = true, message = "Signed out." } : new { ok = false, message = "They'd already gone." };
+                return _watch.SignOut(a["id"]) ? Say(true, "Signed out.") : Say(false, "They'd already gone.");
             default:
-                return new { ok = false, message = "Unknown Team watch action." };
+                return Say(false, "Unknown Team watch action.");
         }
     }
 
-    /// <summary>For the support bundle's versions.txt: Team watch on or off, and how many are signed in (never the code).</summary>
+    /// <summary>For the support bundle (never the code).</summary>
     private string TeamWatchLine()
     {
         var w = _watch;

@@ -26,7 +26,7 @@ public sealed class CasterServer : IDisposable
             try { _server = new OverlayServer(0, NullLog.Instance); } catch (Exception e) { Problem = "The caster overlay couldn't start: " + e.Message; }
         }
         if (_server != null) _server.Extra = Page;
-        organizer.LiveChanged += Update;
+        organizer.LiveChanged += Refresh;
     }
 
     public string? Url => _server?.Url;
@@ -39,75 +39,61 @@ public sealed class CasterServer : IDisposable
     /// <summary>What the REPLAY tag on stream says (set by the replays).</summary>
     public string ReplayNow { get; set; } = "{\"on\":false}";
 
-    /// <summary>
-    /// What's on stream (the full-screen lobby, or slot 1 of a multi-view): the overlay, video and
-    /// multiview pages follow it unless they're pinned.
-    /// </summary>
+    /// <summary>The lobby on stream: the pages follow it unless they're pinned.</summary>
     public Func<string?>? Follow { get; set; }
-    /// <summary>A lobby the pages stay on whatever is on stream, or null (they follow the stream).</summary>
+    /// <summary>A lobby the pages stay on whatever is on stream, or null.</summary>
     public string? Pinned { get { lock (_lock) return _pin; } }
     private string? _pin;
 
-    /// <summary>Pins the pages to a lobby (null: follow the stream again).</summary>
     public void Pin(string? lobby)
     {
         lock (_lock) _pin = string.IsNullOrWhiteSpace(lobby) ? null : lobby;
-        Update();
+        Refresh();
     }
 
-    /// <summary>What's on stream changed: follow it now.</summary>
-    public void Refresh() => Update();
-
-    /// <summary>Picks the lobby the caster overlay shows (tests, and older callers): the same as pinning it.</summary>
-    public void Cast(string lobby) => Pin(lobby);
-
-    private void Update()
+    /// <summary>The overlay brought up to date: what's on stream changed, or a lobby's live data did.</summary>
+    public void Refresh()
     {
         if (_server == null) return;
         var lobbies = _org.LiveLobbies();
-        JsonElement? data;
+        bool Live(string? label) => lobbies.Any(l => l.Label.Same(label));
+        JsonElement data;
         string? want = Pinned ?? Follow?.Invoke();
         lock (_lock)
         {
-            if (want != null && lobbies.Any(l => l.Label.Same(want))) _cast = want;
-            else if (_cast == null || !lobbies.Any(l => l.Label.Same(_cast)))
+            if (Live(want)) _cast = want;
+            else if (!Live(_cast))
                 _cast = lobbies.Where(l => l.Data.GetProperty("phase").GetString() != "Menu").OrderByDescending(l => l.Sent).Select(l => l.Label).FirstOrDefault() ?? _cast;
-            var hit = lobbies.FirstOrDefault(l => l.Label.Same(_cast));
-            data = hit.Label != null ? hit.Data : (JsonElement?)null;
+            if (!Live(_cast)) return;
+            data = lobbies.First(l => l.Label.Same(_cast)).Data;
         }
-        if (data == null) return;
-        _server.SafeJson = JsonSerializer.Serialize(OverlayState(data.Value, full: false), JsonAs.Camel);
-        _server.FullJson = JsonSerializer.Serialize(OverlayState(data.Value, full: true), JsonAs.Camel);
+        _server.SafeJson = JsonSerializer.Serialize(OverlayState(data, full: false), JsonAs.Camel);
+        _server.FullJson = JsonSerializer.Serialize(OverlayState(data, full: true), JsonAs.Camel);
     }
 
+    private List<(string Lobby, string Url)> Links(Func<JsonElement, string?> url) =>
+        _org.LiveLobbies().Select(l => (l.Label, Url: url(l.Data))).Where(x => x.Url != null).Select(x => (x.Label, x.Url!)).ToList();
+
     /// <summary>
-    /// Each sending lobby's VDO.Ninja link with neither picture nor sound: the caster tab joins
-    /// it only for the lobby's live data, which the host's Button sends alongside the video.
+    /// Each sending lobby's VDO.Ninja link with neither picture nor sound: the desk page joins it only for
+    /// the lobby's live data, which the host's Button sends alongside the video.
     /// </summary>
-    public List<(string Lobby, string Url)> DataLinks() => _org.LiveLobbies()
-        .Select(l => (l.Label, Organizer.VideoUrl(l.Data))).Where(x => x.Item2 != null)
-        .Select(x => (x.Label, x.Item2!.Replace("&noaudio&cleanoutput", "&novideo&noaudio&cleanoutput"))).ToList();
+    public List<(string Lobby, string Url)> DataLinks() => Links(d => Organizer.VideoUrl(d)?.Replace("&noaudio&cleanoutput", "&novideo&noaudio&cleanoutput"));
 
     /// <summary>Each sending lobby's VDO.Ninja link with picture and sound, for its OBS source (OBS mutes all but one).</summary>
-    public List<(string Lobby, string Url)> ObsLinks() => _org.LiveLobbies()
-        .Select(l => (l.Label, Organizer.VideoUrl(l.Data))).Where(x => x.Item2 != null)
-        .Select(x => (x.Label, x.Item2!.Replace("&noaudio&cleanoutput", "&cleanoutput"))).ToList();
+    public List<(string Lobby, string Url)> ObsLinks() => Links(d => Organizer.VideoUrl(d)?.Replace("&noaudio&cleanoutput", "&cleanoutput"));
 
     /// <summary>
-    /// Each sending lobby's voice stream (Part 11): its referee's Discord and game sound, sent by
-    /// their Button as its own VDO.Ninja stream (the video's id plus "v"), no picture.
+    /// Each sending lobby's player camera link: OBS keeps it connected, and it shows pictures once the
+    /// camera is on (Red Alert turns it on; the host's page then sends it).
     /// </summary>
-    /// <summary>
-    /// Each lobby's player camera link, for every lobby sending its game: OBS keeps it connected, and
-    /// it shows pictures once the player camera is on (Red Alert turns it on; the host's page then sends it).
-    /// </summary>
-    public List<(string Lobby, string Url)> CamLinks() => _org.LiveLobbies()
-        .Select(l => (l.Label, Organizer.CamUrl(l.Data))).Where(x => x.Item2 != null)
-        .Select(x => (x.Label, x.Item2!)).ToList();
+    public List<(string Lobby, string Url)> CamLinks() => Links(Organizer.CamUrl);
 
-    public List<(string Lobby, string Url)> VoiceLinks() => _org.LiveLobbies()
-        .Select(l => (l.Label, Organizer.VoiceUrl(l.Data))).Where(x => x.Item2 != null)
-        .Select(x => (x.Label, x.Item2!)).ToList();
+    /// <summary>
+    /// Each sending lobby's voice stream: its referee's Discord and game sound, sent by their Button as its
+    /// own VDO.Ninja stream (the video's id plus "v"), no picture.
+    /// </summary>
+    public List<(string Lobby, string Url)> VoiceLinks() => Links(Organizer.VoiceUrl);
 
     /// <summary>What the caster's video pages read: the lobby being cast and every lobby's video. Public for tests.</summary>
     public string FeedsJson()
@@ -138,7 +124,7 @@ public sealed class CasterServer : IDisposable
     private (string Type, byte[] Body)? Page(string path)
     {
         string route = path.Split('?')[0];
-        static byte[] B(string s) => System.Text.Encoding.UTF8.GetBytes(s);
+        static byte[] B(string s) => Encoding.UTF8.GetBytes(s);
         return route switch
         {
             "/feeds" => ("application/json", B(FeedsJson())),
@@ -158,13 +144,13 @@ public sealed class CasterServer : IDisposable
         string S(string name) => d.Str(name) ?? "";
         int I(string name) => d.Int(name) ?? 0;
         string phase = S("phase");
-        bool playing = phase == "Tasks" || phase == "Meeting";
+        bool playing = phase is "Tasks" or "Meeting";
         return new
         {
             Tournament = S("tour"),
             Lobby = S("lobby"),
             Round = I("round"),
-            Played = (int?)I("played"),
+            Played = I("played"),
             PerRound = I("per"),
             Phase = phase,
             Map = S("map"),
@@ -186,7 +172,7 @@ public sealed class CasterServer : IDisposable
 
     public void Dispose()
     {
-        _org.LiveChanged -= Update;
+        _org.LiveChanged -= Refresh;
         _server?.Dispose();
     }
 }
