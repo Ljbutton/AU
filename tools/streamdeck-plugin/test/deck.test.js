@@ -56,6 +56,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function makeDeck(answer = () => ({ status: 200, ok: true, message: "done" })) {
 	const sent = [];
+	const logged = [];
 	const timers = fakeTimers();
 	let release = null;
 	const deck = new Deck({
@@ -65,11 +66,11 @@ function makeDeck(answer = () => ({ status: 200, ok: true, message: "done" })) {
 			if (res === "hold") return new Promise((resolve) => (release = (late) => resolve(late ?? { status: 200, ok: true, message: "late" })));
 			return Promise.resolve(res);
 		},
+		log: (line) => logged.push(line),
 		timers,
 		now: () => 0,
-		scrubGap: 320,
 	});
-	return { deck, sent, timers, release: (late) => release?.(late) };
+	return { deck, sent, logged, timers, release: (late) => release?.(late) };
 }
 
 test("a key is drawn when it appears, and again only when its picture changes", () => {
@@ -89,7 +90,7 @@ test("a key is drawn when it appears, and again only when its picture changes", 
 });
 
 test("a press sends the key's request: a tick when done, the alert when refused", async () => {
-	const { deck, sent } = makeDeck((path) => (path === "lobby/9" ? { status: 404, ok: false, message: "No lobby 9." } : { status: 200, ok: true, message: "ok" }));
+	const { deck, sent, logged } = makeDeck((path) => (path === "lobby/9" ? { status: 404, ok: false, message: "No lobby 9." } : { status: 200, ok: true, message: "ok" }));
 	deck.setState(sampleState(), 0);
 	const good = fakeKey();
 	const bad = fakeKey();
@@ -101,6 +102,7 @@ test("a press sends the key's request: a tick when done, the alert when refused"
 		{ path: "lobby/3", query: { t: "swoosh" } },
 		{ path: "lobby/9", query: {} },
 	]);
+	assert.deepEqual(logged, ["lobby/3 -> 200 ok", "lobby/9 -> 404 No lobby 9."], "the log has the path, never the query");
 	assert.deepEqual(good.calls.at(-1), ["ok"]);
 	assert.deepEqual(bad.calls.at(-1), ["alert"]);
 	const unset = fakeKey();
@@ -145,7 +147,7 @@ test("the Preview dial shows a turn at once, stages the lobby when it rests, and
 	const d = makeDeck();
 	d.deck.setState(sampleState(), 0);
 	const dial = fakeKey();
-	d.deck.appear("d", dial, P + "dial.preview", {}, true);
+	d.deck.appear("d", dial, P + "dial.preview", {});
 	assert.equal(dial.calls[0][0], "feedback", "dials draw on the touch strip");
 	d.deck.dialRotate("d", 1);
 	d.deck.dialRotate("d", 1);
@@ -169,7 +171,7 @@ test("a push whose dialled lobby Red Alert refuses to stage takes nothing", asyn
 	const d = makeDeck((path) => (path === "pvw/lobby/3" ? { status: 404, ok: false, message: "No lobby 3." } : { status: 200, ok: true, message: "ok" }));
 	d.deck.setState(sampleState(), 0);
 	const dial = fakeKey();
-	d.deck.appear("d", dial, P + "dial.preview", {}, true);
+	d.deck.appear("d", dial, P + "dial.preview", {});
 	d.deck.dialRotate("d", 1);
 	await d.deck.keyDown("d");
 	assert.deepEqual(d.sent.map((s) => s.path), ["pvw/lobby/3"], "Preview still holds the old lobby: no Take");
@@ -184,7 +186,7 @@ test("a push after the dialled lobby was already refused takes nothing while the
 	const d = makeDeck((path) => (path === "pvw/lobby/3" ? { status: 404, ok: false, message: "No lobby 3." } : { status: 200, ok: true, message: "ok" }));
 	d.deck.setState(sampleState(), 0);
 	const dial = fakeKey();
-	d.deck.appear("d", dial, P + "dial.preview", {}, true);
+	d.deck.appear("d", dial, P + "dial.preview", {});
 	// Turn, rest (the stage goes and is refused at once), then push a moment later: the usual gesture.
 	d.deck.dialRotate("d", 1);
 	d.timers.run();
@@ -211,7 +213,7 @@ test("a push after the dialled lobby was already refused takes nothing while the
 test("a push while the dialled lobby is still being staged waits for it, and takes nothing if it was refused", async () => {
 	const d = makeDeck((path) => (path.startsWith("pvw/lobby/") ? "hold" : { status: 200, ok: true, message: "ok" }));
 	d.deck.setState(sampleState(), 0);
-	d.deck.appear("d", fakeKey(), P + "dial.preview", {}, true);
+	d.deck.appear("d", fakeKey(), P + "dial.preview", {});
 	d.deck.dialRotate("d", 1);
 	d.timers.run();
 	await flush();
@@ -244,7 +246,7 @@ test("a push while the dialled lobby is still being staged waits for it, and tak
 test("the Player dial arms who the camera follows when it rests, and push cuts to them", async () => {
 	const d = makeDeck();
 	d.deck.setState(sampleState(), 0);
-	d.deck.appear("p", fakeKey(), P + "dial.player", { target: "lobby", lobbyNo: "3" }, true);
+	d.deck.appear("p", fakeKey(), P + "dial.player", { target: "lobby", lobbyNo: "3" });
 	d.deck.dialRotate("p", 1);
 	d.timers.run();
 	await flush();
@@ -259,7 +261,7 @@ test("the Player dial arms who the camera follows when it rests, and push cuts t
 test("the Replay dial scrubs one step at a time, at least 320 ms apart, and stops when nothing plays", async () => {
 	let playing = true;
 	const d = makeDeck(() => (playing ? { status: 200, ok: true, message: "" } : { status: 409, ok: false, message: "No replay on stream." }));
-	d.deck.appear("r", fakeKey(), P + "dial.replay", {}, true);
+	d.deck.appear("r", fakeKey(), P + "dial.replay", {});
 	d.deck.dialRotate("r", 1);
 	d.deck.dialRotate("r", 1);
 	await flush();
@@ -304,7 +306,7 @@ test("new settings forget a half-made dial choice and redraw", () => {
 	const { deck } = makeDeck();
 	deck.setState(sampleState(), 0);
 	const key = fakeKey();
-	deck.appear("d", key, P + "dial.preview", {}, true);
+	deck.appear("d", key, P + "dial.preview", {});
 	deck.dialRotate("d", 1);
 	const before = key.images().length;
 	deck.settings("d", { as: "quad" });
@@ -317,9 +319,9 @@ test("new settings forget a half-made dial choice and redraw", () => {
 test("the settings panel's summary has names and colours, never impostor flags", () => {
 	const s = sampleState();
 	s.lobbies[1].players[0].imp = true;
-	const out = summary(s, "ok");
+	const out = summary(s);
 	assert.deepEqual(out.lobbies.map((l) => l.no), [1, 3, 4, 5]);
 	assert.deepEqual(out.lobbies[1].players[0], { slot: 1, colour: "red", name: "Ann", dead: false });
 	assert.ok(!JSON.stringify(out).includes("imp"));
-	assert.deepEqual(summary(null, "nokey"), { status: "nokey", lobbies: [] });
+	assert.deepEqual(summary(null), { lobbies: [] });
 });
