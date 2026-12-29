@@ -131,6 +131,14 @@ public class CasterPageScriptTests
             Assert.DoesNotContain(gone, graphics);
     }
 
+    /// <summary>The graphics page's own test for a whole screen between rounds, which the ones below use.</summary>
+    private static string Between(string graphics)
+    {
+        var m = Regex.Match(graphics, @"^const BETWEEN = .*$", RegexOptions.Multiline);
+        Assert.True(m.Success);
+        return m.Value + "\n";
+    }
+
     /// <summary>
     /// The grid's tiles (frame and status line) end above the stats ticker, run in Node (skipped where it isn't installed).
     /// </summary>
@@ -142,9 +150,10 @@ public class CasterPageScriptTests
         var bottom = Regex.Match(graphics, @"^const BOTTOM = .*$", RegexOptions.Multiline);
         var tile = Regex.Match(graphics, @"^const tileBottom = .*$", RegexOptions.Multiline);
         Assert.True(bottom.Success && tile.Success);
-        Assert.Contains("top: bottom - 52 * k + 'px'", graphics);
+        Assert.Contains("top: bottom - 52 * k,", graphics);
+        Assert.Contains("el.style[k] = typeof v === 'number' ? v + 'px' : v;", graphics);
         Assert.Contains("height:${bottom - slot.y}px", graphics);
-        string script = "let S;\n" + bottom.Value + "\n" + tile.Value + "\n" + """
+        string script = "let S;\n" + Between(graphics) + bottom.Value + "\n" + tile.Value + "\n" + """
             const assert = (ok, what) => { if (!ok) { console.error(what); process.exit(1); } };
             const lower = { x: 964, y: 541, w: 948, h: 533 }, upper = { x: 8, y: 8, w: 948, h: 533 };
             S = { canvas: { w: 1920, h: 1080 }, layout: 'grid', ticker: [{ title: 'Kills' }] };
@@ -172,8 +181,8 @@ public class CasterPageScriptTests
         var at = Regex.Match(graphics, @"^function top3At\(\) \{.*?\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline);
         Assert.True(busy.Success && at.Success);
         Assert.Contains("const list = S.top3, at = top3At(); if (!at) return;", graphics);
-        Assert.Contains("{ left: at.x + 'px', top: at.y + 'px', fontSize: '26px' }", graphics);
-        string script = "let S;\n" + busy.Value + "\n" + at.Value + "\n" + """
+        Assert.Contains("{ left: at.x, top: at.y, fontSize: 26 }", graphics);
+        string script = "let S;\n" + Between(graphics) + busy.Value + "\n" + at.Value + "\n" + """
             const assert = (ok, what) => { if (!ok) { console.error(what); process.exit(1); } };
             const W = 1920, H = 1080, g = 8, bw = (W - 3 * g) / 2;
             const on = (layout, slots, more) => { S = Object.assign({ canvas: { w: W, h: H }, layout, slots: slots.map((b, i) => ({ lobby: 'L' + i, slot: i + 1, ...b })), top3: [{ lobby: 'L0', rows: [] }], big: null }, more || {}); return top3At(); };
@@ -195,6 +204,7 @@ public class CasterPageScriptTests
             assert(on('full', [{ x: 0, y: 0, w: W, h: H }], { big: { kind: 'standings' } }) === null, 'a big graphic: steps aside');
             assert(on('full', [{ x: 0, y: 0, w: W, h: H }], { top3: [] }) === null, 'nothing to show');
             assert(on('none', []) !== null, 'nothing on stream: stays');
+            for (const l of ['intermission', 'slate', 'replay']) assert(on(l, []) === null, l + ': steps aside');
             console.log('ok');
             """;
         string? output = RunNode(script);
