@@ -22,9 +22,10 @@ public sealed class JpegEncoder
         17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
         99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
     };
-    private static readonly byte[] DcLumCodes = { 0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 };
-    private static readonly byte[] DcLumValues = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
-    private static readonly byte[] AcLumCodes = { 0, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d };
+    /// <summary>How many Huffman codes there are of each length, 1 to 16 bits, and what they stand for.</summary>
+    private static readonly byte[] DcLumCodes = { 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 };
+    private static readonly byte[] DcValues = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    private static readonly byte[] AcLumCodes = { 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d };
     private static readonly byte[] AcLumValues =
     {
         0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
@@ -39,9 +40,8 @@ public sealed class JpegEncoder
         0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
         0xf9, 0xfa,
     };
-    private static readonly byte[] DcChromCodes = { 0, 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
-    private static readonly byte[] DcChromValues = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
-    private static readonly byte[] AcChromCodes = { 0, 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77 };
+    private static readonly byte[] DcChromCodes = { 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
+    private static readonly byte[] AcChromCodes = { 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77 };
     private static readonly byte[] AcChromValues =
     {
         0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
@@ -57,12 +57,22 @@ public sealed class JpegEncoder
         0xf9, 0xfa,
     };
 
+    /// <summary>JPEG and JFIF markers, up to the first quantisation table.</summary>
+    private static readonly byte[] Start =
+    {
+        0xFF, 0xD8, 0xFF, 0xE0, 0, 16, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+        0xFF, 0xDB, 0, 132, 0,
+    };
+    private static readonly byte[] Components = { 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1 };
+    /// <summary>The start of the picture itself.</summary>
+    private static readonly byte[] Scan = { 0xFF, 0xDA, 0, 12, 3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 0x3F, 0 };
+
     // Each value from -32767 to 32767: its size category and its bits.
     private static readonly byte[] Category = new byte[65535];
     private static readonly ushort[] Bits = new ushort[65535];
-    private static readonly (ushort Code, byte Length)[] YDc = Huffman(DcLumCodes, DcLumValues);
+    private static readonly (ushort Code, byte Length)[] YDc = Huffman(DcLumCodes, DcValues);
     private static readonly (ushort Code, byte Length)[] YAc = Huffman(AcLumCodes, AcLumValues);
-    private static readonly (ushort Code, byte Length)[] CDc = Huffman(DcChromCodes, DcChromValues);
+    private static readonly (ushort Code, byte Length)[] CDc = Huffman(DcChromCodes, DcValues);
     private static readonly (ushort Code, byte Length)[] CAc = Huffman(AcChromCodes, AcChromValues);
 
     static JpegEncoder()
@@ -83,7 +93,7 @@ public sealed class JpegEncoder
         int code = 0, at = 0;
         for (int length = 1; length <= 16; length++)
         {
-            for (int j = 0; j < counts[length]; j++) table[values[at++]] = ((ushort)code++, (byte)length);
+            for (int j = 0; j < counts[length - 1]; j++) table[values[at++]] = ((ushort)code++, (byte)length);
             code <<= 1;
         }
         return table;
@@ -94,10 +104,12 @@ public sealed class JpegEncoder
     private readonly float[] _block = new float[64];
     private readonly int[] _zig = new int[64];
     private readonly float[] _y = new float[256], _u = new float[256], _v = new float[256];
-    private readonly float[] _cb = new float[64], _cr = new float[64];
     private int _quality = -1;
     private byte[] _out = new byte[256 * 1024];
     private int _length, _bitBuffer, _bitCount;
+
+    /// <summary>Where the four 8×8 blocks of a 16×16 square start.</summary>
+    private static readonly int[] Corners = { 0, 8, 128, 136 };
 
     /// <summary>
     /// Encodes 8-bit RGBA pixels (width × height, rows top first, or bottom first with
@@ -107,13 +119,13 @@ public sealed class JpegEncoder
     {
         if (width <= 0 || height <= 0 || width > 65535 || height > 65535) throw new ArgumentOutOfRangeException(nameof(width));
         if (rgba.Length < width * height * 4) throw new ArgumentException("Not enough pixels.", nameof(rgba));
-        Quality(Math.Max(1, Math.Min(100, quality)));
+        Quality(Math.Clamp(quality, 1, 100));
         _length = 0;
         _bitBuffer = 0;
         _bitCount = 0;
         Headers(width, height);
 
-        float dcY = 0, dcU = 0, dcV = 0;
+        int dcY = 0, dcU = 0, dcV = 0;
         for (int my = 0; my < height; my += 16)
             for (int mx = 0; mx < width; mx += 16)
             {
@@ -133,27 +145,18 @@ public sealed class JpegEncoder
                         _v[k] = 0.5f * r - 0.41869f * g - 0.08131f * b;
                     }
                 }
-                dcY = Block(_y, 0, dcY, _yScale, YDc, YAc);
-                dcY = Block(_y, 8, dcY, _yScale, YDc, YAc);
-                dcY = Block(_y, 128, dcY, _yScale, YDc, YAc);
-                dcY = Block(_y, 136, dcY, _yScale, YDc, YAc);
-                // Colour at half the size each way.
-                for (int yy = 0; yy < 8; yy++)
-                    for (int xx = 0; xx < 8; xx++)
-                    {
-                        int k = yy * 32 + xx * 2;
-                        _cb[yy * 8 + xx] = (_u[k] + _u[k + 1] + _u[k + 16] + _u[k + 17]) * 0.25f;
-                        _cr[yy * 8 + xx] = (_v[k] + _v[k + 1] + _v[k + 16] + _v[k + 17]) * 0.25f;
-                    }
-                dcU = Block8(_cb, dcU, _uvScale, CDc, CAc);
-                dcV = Block8(_cr, dcV, _uvScale, CDc, CAc);
+                foreach (int corner in Corners)
+                {
+                    for (int row = 0; row < 8; row++) Array.Copy(_y, corner + row * 16, _block, row * 8, 8);
+                    dcY = Code(dcY, _yScale, YDc, YAc);
+                }
+                dcU = Colour(_u, dcU);
+                dcV = Colour(_v, dcV);
             }
 
-        if (_bitCount > 0) Put((1 << (8 - _bitCount)) - 1, 8 - _bitCount);   // pad the last byte with ones
+        while (_bitCount > 0) Put((1, 1));   // pad the last byte with ones
         Byte(0xFF); Byte(0xD9);
-        var result = new byte[_length];
-        Buffer.BlockCopy(_out, 0, result, 0, _length);
-        return result;
+        return _out.AsSpan(0, _length).ToArray();
     }
 
     private void Quality(int quality)
@@ -161,35 +164,34 @@ public sealed class JpegEncoder
         if (quality == _quality) return;
         _quality = quality;
         int sf = quality < 50 ? 5000 / quality : 200 - quality * 2;
+        double[] aan = { 1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.541196100, 0.275899379 };
+        Table(YQ, _yTable, _yScale);
+        Table(UVQ, _uvTable, _uvScale);
+
+        void Table(int[] standard, byte[] table, float[] scale)
+        {
+            for (int i = 0; i < 64; i++)
+            {
+                byte q = (byte)Math.Clamp((standard[i] * sf + 50) / 100, 1, 255);
+                table[ZigZag[i]] = q;
+                scale[i] = (float)(1.0 / (q * aan[i / 8] * aan[i % 8] * 8.0));
+            }
+        }
+    }
+
+    /// <summary>One colour of the 16×16 square, at half the size each way.</summary>
+    private int Colour(float[] plane, int dc)
+    {
         for (int i = 0; i < 64; i++)
         {
-            _yTable[ZigZag[i]] = (byte)Math.Max(1, Math.Min(255, (YQ[i] * sf + 50) / 100));
-            _uvTable[ZigZag[i]] = (byte)Math.Max(1, Math.Min(255, (UVQ[i] * sf + 50) / 100));
+            int k = i / 8 * 32 + i % 8 * 2;
+            _block[i] = (plane[k] + plane[k + 1] + plane[k + 16] + plane[k + 17]) * 0.25f;
         }
-        double[] aan = { 1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.541196100, 0.275899379 };
-        for (int row = 0, k = 0; row < 8; row++)
-            for (int col = 0; col < 8; col++, k++)
-            {
-                _yScale[k] = (float)(1.0 / (_yTable[ZigZag[k]] * aan[row] * aan[col] * 8.0));
-                _uvScale[k] = (float)(1.0 / (_uvTable[ZigZag[k]] * aan[row] * aan[col] * 8.0));
-            }
-    }
-
-    private float Block(float[] plane, int at, float dc, float[] scale, (ushort, byte)[] hDc, (ushort, byte)[] hAc)
-    {
-        for (int y = 0; y < 8; y++)
-            Array.Copy(plane, at + y * 16, _block, y * 8, 8);
-        return Code(dc, scale, hDc, hAc);
-    }
-
-    private float Block8(float[] plane, float dc, float[] scale, (ushort, byte)[] hDc, (ushort, byte)[] hAc)
-    {
-        Array.Copy(plane, _block, 64);
-        return Code(dc, scale, hDc, hAc);
+        return Code(dc, _uvScale, CDc, CAc);
     }
 
     /// <summary>The 8×8 block in _block: transformed, quantised and written. Returns its DC value.</summary>
-    private float Code(float lastDc, float[] scale, (ushort Code, byte Length)[] hDc, (ushort Code, byte Length)[] hAc)
+    private int Code(int lastDc, float[] scale, (ushort Code, byte Length)[] hDc, (ushort Code, byte Length)[] hAc)
     {
         var d = _block;
         for (int o = 0; o < 64; o += 8) Dct(d, o, 1);
@@ -199,35 +201,21 @@ public sealed class JpegEncoder
             float q = d[i] * scale[i];
             _zig[ZigZag[i]] = q > 0 ? (int)(q + 0.5f) : (int)(q - 0.5f);
         }
-        int diff = _zig[0] - (int)lastDc;
-        if (diff == 0) Put(hDc[0].Code, hDc[0].Length);
-        else
-        {
-            int p = 32767 + diff;
-            Put(hDc[Category[p]].Code, hDc[Category[p]].Length);
-            Put(Bits[p], Category[p]);
-        }
+        int p = 32767 + _zig[0] - lastDc;
+        Put(hDc[Category[p]]);
+        Put((Bits[p], Category[p]));
         int end = 63;
         while (end > 0 && _zig[end] == 0) end--;
-        if (end == 0) { Put(hAc[0].Code, hAc[0].Length); return _zig[0]; }
-        int i2 = 1;
-        while (i2 <= end)
+        for (int i = 1; i <= end; i++)
         {
-            int start = i2;
-            while (_zig[i2] == 0 && i2 <= end) i2++;
-            int zeros = i2 - start;
-            if (zeros >= 16)
-            {
-                for (int n = 0; n < zeros >> 4; n++) Put(hAc[0xF0].Code, hAc[0xF0].Length);
-                zeros &= 0xF;
-            }
-            int p = 32767 + _zig[i2];
-            var h = hAc[(zeros << 4) + Category[p]];
-            Put(h.Code, h.Length);
-            Put(Bits[p], Category[p]);
-            i2++;
+            int zeros = 0;
+            for (; _zig[i] == 0; i++) zeros++;
+            for (; zeros >= 16; zeros -= 16) Put(hAc[0xF0]);
+            p = 32767 + _zig[i];
+            Put(hAc[(zeros << 4) + Category[p]]);
+            Put((Bits[p], Category[p]));
         }
-        if (end != 63) Put(hAc[0].Code, hAc[0].Length);
+        if (end != 63) Put(hAc[0]);
         return _zig[0];
     }
 
@@ -261,11 +249,11 @@ public sealed class JpegEncoder
         d[i7] = z11 - z4;
     }
 
-    private void Put(int value, int length)
+    private void Put((ushort Code, byte Length) bits)
     {
-        for (int bit = length - 1; bit >= 0; bit--)
+        for (int bit = bits.Length - 1; bit >= 0; bit--)
         {
-            _bitBuffer = (_bitBuffer << 1) | ((value >> bit) & 1);
+            _bitBuffer = (_bitBuffer << 1) | ((bits.Code >> bit) & 1);
             if (++_bitCount == 8)
             {
                 Byte((byte)_bitBuffer);
@@ -286,38 +274,17 @@ public sealed class JpegEncoder
 
     private void Headers(int width, int height)
     {
-        Word(0xFFD8);
-        // JFIF
-        Word(0xFFE0); Word(16);
-        Byte((byte)'J'); Byte((byte)'F'); Byte((byte)'I'); Byte((byte)'F'); Byte(0);
-        Byte(1); Byte(1); Byte(0); Word(1); Word(1); Byte(0); Byte(0);
-        // Quantisation tables
-        Word(0xFFDB); Word(132);
-        Byte(0); for (int i = 0; i < 64; i++) Byte(_yTable[i]);
-        Byte(1); for (int i = 0; i < 64; i++) Byte(_uvTable[i]);
+        Bytes(Start);
+        Bytes(_yTable); Byte(1); Bytes(_uvTable);
         // The frame: 8 bits, three components, Y at full size, colour at half.
-        Word(0xFFC0); Word(17); Byte(8); Word(height); Word(width); Byte(3);
-        Byte(1); Byte(0x22); Byte(0);
-        Byte(2); Byte(0x11); Byte(1);
-        Byte(3); Byte(0x11); Byte(1);
-        // Huffman tables
+        Word(0xFFC0); Word(17); Byte(8); Word(height); Word(width); Bytes(Components);
         Word(0xFFC4); Word(0x01A2);
-        Table(0x00, DcLumCodes, DcLumValues);
-        Table(0x10, AcLumCodes, AcLumValues);
-        Table(0x01, DcChromCodes, DcChromValues);
-        Table(0x11, AcChromCodes, AcChromValues);
-        // Start of scan
-        Word(0xFFDA); Word(12); Byte(3);
-        Byte(1); Byte(0x00);
-        Byte(2); Byte(0x11);
-        Byte(3); Byte(0x11);
-        Byte(0); Byte(0x3F); Byte(0);
+        Byte(0x00); Bytes(DcLumCodes); Bytes(DcValues);
+        Byte(0x10); Bytes(AcLumCodes); Bytes(AcLumValues);
+        Byte(0x01); Bytes(DcChromCodes); Bytes(DcValues);
+        Byte(0x11); Bytes(AcChromCodes); Bytes(AcChromValues);
+        Bytes(Scan);
     }
 
-    private void Table(byte id, byte[] counts, byte[] values)
-    {
-        Byte(id);
-        for (int i = 1; i <= 16; i++) Byte(counts[i]);
-        foreach (var v in values) Byte(v);
-    }
+    private void Bytes(byte[] bytes) { foreach (byte b in bytes) Byte(b); }
 }

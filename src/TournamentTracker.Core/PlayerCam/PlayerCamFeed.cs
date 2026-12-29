@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace TournamentTracker.PlayerCam;
 
 /// <summary>
@@ -29,15 +31,16 @@ public sealed class PlayerCamFeed : IDisposable
 
     private readonly Func<DateTime> _clock;
     private readonly object _lock = new();
-    private readonly Slot[] _slots = { new Slot(), new Slot() };
+    private readonly Slot[] _slots = { new(), new() };
     private readonly bool _inline;
     private volatile bool _stop;
     private Slot? _taken;
     private long _submitted, _published;
     private DateTime _asked = DateTime.MinValue;
+    /// <summary>Pictures made so far (the newest one's number).</summary>
     private long _seq;
     private byte[]? _latest;
-    private TaskCompletionSource<bool> _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <param name="inline">Encode on the caller's thread (tests).</param>
     public PlayerCamFeed(Func<DateTime>? clock = null, bool inline = false)
@@ -52,9 +55,6 @@ public sealed class PlayerCamFeed : IDisposable
     /// <summary>Whether the game should draw the camera at all.</summary>
     public bool Wanted { get { lock (_lock) return _clock() - _asked < WantedFor; } }
 
-    /// <summary>Pictures made so far (the newest one's number).</summary>
-    public long Seq { get { lock (_lock) return _seq; } }
-
     /// <summary>
     /// A buffer for the next frame's pixels, or null while both threads are still making
     /// pictures (the game then skips this one).
@@ -66,7 +66,7 @@ public sealed class PlayerCamFeed : IDisposable
             foreach (var slot in _slots)
             {
                 if (slot.Busy) continue;
-                if (slot.Buffer == null || slot.Buffer.Length != bytes) slot.Buffer = new byte[bytes];
+                if (slot.Buffer?.Length != bytes) slot.Buffer = new byte[bytes];
                 _taken = slot;
                 return slot.Buffer;
             }
@@ -80,7 +80,7 @@ public sealed class PlayerCamFeed : IDisposable
         Slot slot;
         lock (_lock)
         {
-            if (_taken == null || _taken.Busy || _taken.Buffer == null) return;
+            if (_taken == null) return;
             slot = _taken;
             _taken = null;
             slot.Busy = true;
@@ -92,7 +92,7 @@ public sealed class PlayerCamFeed : IDisposable
         if (_inline) { Encode(slot); return; }
         if (slot.Thread == null)
         {
-            slot.Thread = new Thread(() => Loop(slot)) { IsBackground = true, Name = "TT player cam", Priority = ThreadPriority.Normal };
+            slot.Thread = new Thread(() => Loop(slot)) { IsBackground = true, Name = "TT player cam" };
             slot.Thread.Start();
         }
         slot.Work.Set();
@@ -115,16 +115,16 @@ public sealed class PlayerCamFeed : IDisposable
         byte[]? jpeg = null;
         try { jpeg = slot.Encoder.Encode(slot.Buffer!, slot.W, slot.H, Quality, slot.BottomUp); }
         catch (Exception) { }
-        TaskCompletionSource<bool> done;
+        TaskCompletionSource done;
         lock (_lock)
         {
             // The two threads can finish out of order: an older picture never replaces a newer one.
             if (jpeg != null && slot.Frame > _published) { _published = slot.Frame; _latest = jpeg; _seq++; }
             slot.Busy = false;
             done = _next;
-            _next = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
-        done.TrySetResult(true);
+        done.TrySetResult();
     }
 
     /// <summary>The newest picture after number <paramref name="after"/>, waiting up to <paramref name="wait"/> for one. Null: none yet.</summary>
@@ -138,17 +138,19 @@ public sealed class PlayerCamFeed : IDisposable
             next = _next.Task;
         }
         await Task.WhenAny(next, Task.Delay(wait)).ConfigureAwait(false);
-        if (after > Seq) after = 0;
-        lock (_lock) return _seq > after && _latest != null ? (_seq, _latest) : (_seq, null);
+        lock (_lock)
+        {
+            if (after > _seq) after = 0;
+            return (_seq, _seq > after ? _latest : null);
+        }
     }
 
     /// <summary>The picture with its number in front (8 bytes, little-endian), as sent to The Button.</summary>
     public static byte[] Frame(long seq, byte[] jpeg)
     {
         var bytes = new byte[8 + jpeg.Length];
-        BitConverter.GetBytes(seq).CopyTo(bytes, 0);
-        if (!BitConverter.IsLittleEndian) Array.Reverse(bytes, 0, 8);
-        Buffer.BlockCopy(jpeg, 0, bytes, 8, jpeg.Length);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, seq);
+        jpeg.CopyTo(bytes, 8);
         return bytes;
     }
 
