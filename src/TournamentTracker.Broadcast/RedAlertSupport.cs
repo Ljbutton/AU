@@ -187,8 +187,8 @@ public sealed class RedAlertSupport
     /// </summary>
     public static string ReadTail(string path, long max = MaxBytes)
     {
-        var bytes = SupportBundle.ReadTail(path, max, out long size, out bool cut);
-        if (!cut)
+        var bytes = SupportBundle.ReadTail(path, max, out long size);
+        if (size <= max)
         {
             using var all = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             return all.ReadToEnd();

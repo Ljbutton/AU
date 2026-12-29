@@ -35,6 +35,18 @@ public static class JsonAs
 /// <summary>Reading JSON (Discord, the apps, saved files): a field that's missing or of another type is null, false or nothing.</summary>
 public static class JsonRead
 {
+    /// <summary>The text as JSON; null when it isn't (or there's none).</summary>
+    public static JsonElement? Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException) { return null; }
+    }
+
     /// <summary>The field, or an undefined element (every field of which is missing).</summary>
     public static JsonElement Get(this JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v : default;
@@ -46,6 +58,9 @@ public static class JsonRead
         e.Get(name) is { ValueKind: JsonValueKind.Number } v && v.TryGetInt32(out int n) ? n : null;
     /// <summary>True only when the field is JSON true.</summary>
     public static bool Flag(this JsonElement e, string name) => e.Get(name).ValueKind == JsonValueKind.True;
+    /// <summary>The field when it's of this kind, else null.</summary>
+    public static JsonElement? Get(this JsonElement e, string name, JsonValueKind kind) => e.Get(name) is var v && v.ValueKind == kind ? v : null;
+    public static JsonElement? Obj(this JsonElement e, string name) => e.Get(name, JsonValueKind.Object);
     /// <summary>What's in an array field.</summary>
     public static IEnumerable<JsonElement> Items(this JsonElement e, string name) =>
         e.Get(name) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray() : Enumerable.Empty<JsonElement>();
