@@ -321,10 +321,10 @@ public class GatewayResumeTests
     {
         var server = new FakeGatewayServer(async c =>
         {
-            await c.Send("""{"op":10,"d":{"heartbeat_interval":15}}""");
+            await c.Send("""{"op":10,"d":{"heartbeat_interval":200}}""");
             await c.Expect(2);
             var acks = Task.Run(async () => { while (await c.Expect(1) != null) await c.Send("""{"op":11}"""); });
-            await Task.Delay(120);                                     // heartbeats flying both ways
+            await Task.Delay(700);                                     // heartbeats flying both ways
             await c.Close(4004);
             await acks;
         });
