@@ -87,21 +87,22 @@ internal static class RefereeNoTasksPatch
     }
 }
 
-// Referee ghost slot: the host turns down any kill on the referee (an impostor whose game still
-// shows them can try), the same way the game turns down a kill on someone already dead.
-[Risky]
-[HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CheckMurder))]
-internal static class RefereeNoKillPatch
+internal static class KillOnReferee
 {
-    public static bool Prefix(PlayerControl __instance, PlayerControl __0)
+    /// <summary>
+    /// Whether this kill goes ahead: not one on the referee. That's logged and, when <paramref name="tell"/>,
+    /// turned down for everyone the way the game turns down a kill on someone already dead.
+    /// </summary>
+    public static bool Allowed(PlayerControl killer, PlayerControl victim, bool tell, Func<string> what)
     {
-        if (!Game.IsHost || __instance == null || __0 == null || TournamentPlugin.Session?.RefSlotKey == null) return true;
+        if (!Game.IsHost || victim == null || TournamentPlugin.Session?.RefSlotKey == null) return true;
         try
         {
-            if (RefSlot.RefereeId(fresh: true) != __0.PlayerId) return true;
-            TournamentPlugin.Logger.Warn($"Referee ghost: turned down {__instance.Data?.PlayerName}'s kill on the referee (dead here: {__0.Data?.IsDead}).");
-            NetLog.Sent($"turned-down kill on the referee (RpcMurderPlayer, not a kill) by player {__instance.PlayerId}");
-            __instance.RpcMurderPlayer(__0, false);
+            if (RefSlot.RefereeId(fresh: true) != victim.PlayerId) return true;
+            TournamentPlugin.Logger.Warn("Referee ghost: " + what());
+            if (!tell) return false;
+            NetLog.Sent($"turned-down kill on the referee (RpcMurderPlayer, not a kill) by player {killer.PlayerId}");
+            killer.RpcMurderPlayer(victim, false);
             return false;
         }
         catch (Exception e)
@@ -110,6 +111,16 @@ internal static class RefereeNoKillPatch
             return true;
         }
     }
+}
+
+// Referee ghost slot: the host turns down any kill on the referee (an impostor whose game still
+// shows them can try).
+[Risky]
+[HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CheckMurder))]
+internal static class RefereeNoKillPatch
+{
+    public static bool Prefix(PlayerControl __instance, PlayerControl __0) => __instance == null || KillOnReferee.Allowed(__instance, __0, tell: true,
+        () => $"turned down {__instance.Data?.PlayerName}'s kill on the referee (dead here: {__0.Data?.IsDead}).");
 }
 
 // Second and third fences, in case the kill comes some other way: the host never sends a
@@ -118,43 +129,15 @@ internal static class RefereeNoKillPatch
 [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.RpcMurderPlayer))]
 internal static class RefereeNoKillSentPatch
 {
-    public static bool Prefix(PlayerControl __instance, PlayerControl __0, bool __1)
-    {
-        if (!__1 || !Game.IsHost || __instance == null || __0 == null || TournamentPlugin.Session?.RefSlotKey == null) return true;
-        try
-        {
-            if (RefSlot.RefereeId(fresh: true) != __0.PlayerId) return true;
-            TournamentPlugin.Logger.Warn($"Referee ghost: stopped a kill on the referee by {__instance.Data?.PlayerName} before it was sent.");
-            NetLog.Sent($"turned-down kill on the referee (RpcMurderPlayer, not a kill) by player {__instance.PlayerId}");
-            __instance.RpcMurderPlayer(__0, false);
-            return false;
-        }
-        catch (Exception e)
-        {
-            TournamentPlugin.Logger.Error("Referee kill hook failed: " + e);
-            return true;
-        }
-    }
+    public static bool Prefix(PlayerControl __instance, PlayerControl __0, bool __1) => !__1 || __instance == null || KillOnReferee.Allowed(__instance, __0, tell: true,
+        () => $"stopped a kill on the referee by {__instance.Data?.PlayerName} before it was sent.");
 }
 
 [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.MurderPlayer))]
 internal static class RefereeNoDeathPatch
 {
-    public static bool Prefix(PlayerControl __instance, PlayerControl __0)
-    {
-        if (!Game.IsHost || __0 == null || TournamentPlugin.Session?.RefSlotKey == null) return true;
-        try
-        {
-            if (RefSlot.RefereeId(fresh: true) != __0.PlayerId) return true;
-            TournamentPlugin.Logger.Warn($"Referee ghost: a kill on the referee by {__instance?.Data?.PlayerName} reached the host's game; not played here.");
-            return false;
-        }
-        catch (Exception e)
-        {
-            TournamentPlugin.Logger.Error("Referee kill hook failed: " + e);
-            return true;
-        }
-    }
+    public static bool Prefix(PlayerControl __instance, PlayerControl __0) => KillOnReferee.Allowed(__instance, __0, tell: false,
+        () => $"a kill on the referee by {__instance?.Data?.PlayerName} reached the host's game; not played here.");
 }
 
 // Referee ghost: a player's game without the mod can still show the referee's card in meetings
@@ -174,8 +157,7 @@ internal static class RefereeNotVotedOutPatch
             if (!Game.IsHost || __0 == null || TournamentPlugin.Session?.RefSlotKey == null) return;
             var refId = RefSlot.RefereeId(fresh: true);
             if (refId == null) return;
-            var votes = new List<VoteCast>();
-            for (int i = 0; i < __0.Length; i++) votes.Add(new VoteCast(__0[i].VoterId, __0[i].VotedForId));
+            var votes = MeetingHook.Votes(__0);
             if (!VoteTally.AnyFor(votes, refId.Value)) return;
             var (exiled, tie) = VoteTally.Result(votes, refId.Value);
             __1 = exiled.HasValue && GameData.Instance != null ? GameData.Instance.GetPlayerById(exiled.Value) : null;
@@ -228,8 +210,7 @@ internal static class CamAudioFootstepPatch
 {
     public static bool Prefix(PlayerControl __instance)
     {
-        if (CamAudio.Listener is null) return true;
-        if (__instance == null || CamAudio.Listener != __instance) return true;
+        if (CamAudio.Listener is null || __instance == null || CamAudio.Listener != __instance) return true;
         CamAudio.Footstep(__instance);
         return false;
     }
@@ -268,11 +249,10 @@ internal static class KillPatch
         // A kill blocked by a guardian angel shield still calls MurderPlayer; only count real deaths.
         if (__instance == null || __0 == null || __0.Data == null || !__0.Data.IsDead) return;
         Driver.StartGame();
-        TournamentTracker.Broadcast.FeedPlace? place = null;
+        Broadcast.FeedPlace? place = null;
         try { place = FeedReader.Place(__0); }
         catch (Exception e) { TournamentPlugin.Logger.Warn("Caster feed: couldn't read where the kill was (" + e.Message + ")."); }
         TournamentPlugin.Session.Kill(__instance.PlayerId, __0.PlayerId, place);
-        // The referee ghost (and so the stream's whole-map view) hears every kill.
         KillSound.Play(__instance, __0);
         // Spectator view: did a crewmate have the killer in sight?
         try { SpectatorOverlay.OnKill(__instance, __0); }
@@ -291,6 +271,14 @@ internal static class MeetingHook
         Driver.StartGame();
         TournamentPlugin.Session.MeetingCalled(caller.PlayerId, body == null ? null : body.PlayerId);
     });
+
+    public static List<VoteCast> Votes(Il2CppStructArray<MeetingHud.VoterState>? cards)
+    {
+        var votes = new List<VoteCast>();
+        if (cards != null)
+            foreach (var card in cards) votes.Add(new VoteCast(card.VoterId, card.VotedForId));
+        return votes;
+    }
 }
 
 [Risky]
@@ -334,15 +322,7 @@ internal static class StartMeetingPatch
 internal static class VotingCompletePatch
 {
     public static void Postfix(Il2CppStructArray<MeetingHud.VoterState> __0, NetworkedPlayerInfo __1, bool __2) => Hook.Run("Votes", () =>
-    {
-        var votes = new List<VoteCast>();
-        if (__0 != null)
-        {
-            for (int i = 0; i < __0.Length; i++)
-                votes.Add(new VoteCast(__0[i].VoterId, __0[i].VotedForId));
-        }
-        TournamentPlugin.Session.VotingComplete(votes, __1 == null ? null : __1.PlayerId, __2);
-    });
+        TournamentPlugin.Session.VotingComplete(MeetingHook.Votes(__0), __1 == null ? null : __1.PlayerId, __2));
 }
 
 [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CompleteTask))]
