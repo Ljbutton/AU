@@ -11,7 +11,6 @@ public sealed class TwitchEventSub : IDisposable
 {
     public const string Url = "wss://eventsub.wss.twitch.tv/ws";
     private readonly ITwitchApi _api;
-    private readonly Func<string> _userId;
     private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
 
@@ -20,20 +19,14 @@ public sealed class TwitchEventSub : IDisposable
     public string State { get; private set; } = "off";
     public string? Problem { get; private set; }
 
-    /// <summary>The subscriptions The Button needs (type, version, needs the user too).</summary>
-    public static readonly (string Type, string Version, bool User)[] Types =
+    /// <summary>The subscriptions The Button needs.</summary>
+    public static readonly string[] Types =
     {
-        ("channel.poll.progress", "1", false), ("channel.poll.end", "1", false),
-        ("channel.prediction.progress", "1", false), ("channel.prediction.lock", "1", false), ("channel.prediction.end", "1", false),
-        ("channel.channel_points_custom_reward_redemption.add", "1", false),
-        ("channel.chat.message", "1", true),
+        "channel.poll.progress", "channel.poll.end", "channel.prediction.progress", "channel.prediction.lock", "channel.prediction.end",
+        "channel.channel_points_custom_reward_redemption.add", "channel.chat.message",
     };
 
-    public TwitchEventSub(ITwitchApi api, Func<string> userId)
-    {
-        _api = api;
-        _userId = userId;
-    }
+    public TwitchEventSub(ITwitchApi api) => _api = api;
 
     public void Start() => _loop ??= Task.Run(RunAsync);
 
@@ -83,35 +76,32 @@ public sealed class TwitchEventSub : IDisposable
     {
         using var doc = JsonDocument.Parse(text);
         var root = doc.RootElement;
-        string type = root.GetProperty("metadata").GetProperty("message_type").GetString() ?? "";
         var payload = root.GetProperty("payload");
-        switch (type)
+        switch (root.GetProperty("metadata").GetProperty("message_type").GetString())
         {
             case "session_welcome":
             {
                 string session = payload.GetProperty("session").GetProperty("id").GetString()!;
-                string me = _userId();
                 var failed = new List<string>();
-                foreach (var (t, v, user) in Types)
+                foreach (var t in Types)
                 {
-                    try { await _api.SubscribeAsync(t, v, user ? new { broadcaster_user_id = me, user_id = me } : (object)new { broadcaster_user_id = me }, session).ConfigureAwait(false); }
+                    try { await _api.SubscribeAsync(t, session).ConfigureAwait(false); }
                     catch (TwitchException e) { failed.Add($"{t} ({e.Message})"); }
                 }
                 State = "connected";
                 Problem = failed.Count == 0 ? null : "Twitch didn't allow: " + string.Join("; ", failed);
-                return null;
+                break;
             }
             case "session_reconnect":
                 return payload.GetProperty("session").GetProperty("reconnect_url").GetString();
             case "notification":
                 Event?.Invoke(payload.GetProperty("subscription").GetProperty("type").GetString() ?? "", payload.GetProperty("event").Clone());
-                return null;
+                break;
             case "revocation":
                 Problem = "Twitch stopped sending " + payload.GetProperty("subscription").GetProperty("type").GetString() + ": connect again.";
-                return null;
-            default:
-                return null;                                                    // session_keepalive
+                break;
         }
+        return null;
     }
 
     public void Dispose() => _cts.Cancel();
