@@ -203,7 +203,7 @@ public sealed partial class BroadcastServer
         _settings.CamOff = !on;
         TrySave();
         foreach (var r in desk.Board.Ranking()) SpecOut(r.Lobby, on ? "spec cam on" : "spec cam off");
-        if (!on && desk.OnAir.IsCam) desk.Show(FirstLobby(desk.OnAir) ?? "");
+        if (!on && desk.OnAir.IsCam) desk.Show(desk.OnAir.Slots.FirstOrDefault() ?? "");
         DeckPoke();
         return on ? "Player cameras on: each host sends one (it starts within a few seconds)." : "Player cameras off.";
     }
