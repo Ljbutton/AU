@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -102,7 +103,7 @@ internal sealed class MainForm : Form
         if (step == PageRecovery.Step.None) return;
         try { PageFailed?.Invoke(); } catch (Exception) { }
         // Not from inside WebView2's own event.
-        if (step != PageRecovery.Step.Wait) BeginInvoke(new Action(() => Recover(step)));
+        if (step != PageRecovery.Step.Wait) BeginInvoke(() => Recover(step));
     }
 
     private async void Recover(PageRecovery.Step step)
@@ -170,21 +171,18 @@ internal sealed class MainForm : Form
     {
         try
         {
-            var parts = File.Exists(file) ? File.ReadAllText(file).Trim().Split(',') : Array.Empty<string>();
-            var n = new int[4];
-            if (parts.Length == 5 && Enumerable.Range(0, 4).All(i => int.TryParse(parts[i], out n[i])))
+            var parts = File.ReadAllText(file).Trim().Split(',');
+            var r = new Rectangle(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]));
+            if (r.Width >= MinimumSize.Width && r.Height >= MinimumSize.Height && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(r)))
             {
-                var r = new Rectangle(n[0], n[1], n[2], n[3]);
-                if (r.Width >= MinimumSize.Width && r.Height >= MinimumSize.Height && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(r)))
-                {
-                    StartPosition = FormStartPosition.Manual;
-                    Bounds = r;
-                    if (parts[4].Trim() == "max") WindowState = FormWindowState.Maximized;
-                    return;
-                }
+                bool maximised = parts[4].Trim() == "max";
+                StartPosition = FormStartPosition.Manual;
+                Bounds = r;
+                if (maximised) WindowState = FormWindowState.Maximized;
+                return;
             }
         }
-        catch (Exception) { }
+        catch (Exception) { }      // the first time, or not a file this wrote
         WindowState = FormWindowState.Maximized;
     }
 
@@ -303,10 +301,10 @@ internal sealed class MainForm : Form
         {
             // Maximised, a borderless window would cover the taskbar: keep it to the work area.
             var screen = Screen.FromHandle(Handle);
-            var info = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMethods.MINMAXINFO>(m.LParam);
+            var info = Marshal.PtrToStructure<NativeMethods.MINMAXINFO>(m.LParam);
             info.ptMaxPosition = new NativeMethods.POINT { X = screen.WorkingArea.Left - screen.Bounds.Left, Y = screen.WorkingArea.Top - screen.Bounds.Top };
             info.ptMaxSize = new NativeMethods.POINT { X = screen.WorkingArea.Width, Y = screen.WorkingArea.Height };
-            System.Runtime.InteropServices.Marshal.StructureToPtr(info, m.LParam, false);
+            Marshal.StructureToPtr(info, m.LParam, false);
         }
     }
 }
@@ -320,19 +318,19 @@ internal static class NativeMethods
     public const int WS_MINIMIZEBOX = 0x20000, WS_MAXIMIZEBOX = 0x10000, WS_SYSMENU = 0x80000, CS_DROPSHADOW = 0x20000;
     public const int WS_CAPTION = 0xC00000, WS_THICKFRAME = 0x40000;
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential)]
     public struct POINT { public int X, Y; }
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential)]
     public struct MINMAXINFO { public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     public static extern bool ReleaseCapture();
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     /// <summary>Windows 11's rounded corners (Windows 10 ignores it).</summary>
@@ -341,10 +339,10 @@ internal static class NativeMethods
         try { int round = 2; DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int)); } catch (Exception) { }
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     public static void ShowExisting()
@@ -383,12 +381,17 @@ internal static class AppStart
     /// <summary>Opens a folder, file or web link with Windows.</summary>
     public static void Open(string target) => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
 
+    /// <summary>The running program, as it was at the start (an update renames the running copy).</summary>
+    public static readonly string? Exe = Environment.ProcessPath;
+
+    public static string Version => typeof(AppStart).Assembly.GetName().Version?.ToString(3) ?? "";
+
     /// <summary>Starts the new version (it waits for this one to let go of the single-copy lock), then closes this one.</summary>
-    public static void Restart(string? exe)
+    public static void Restart()
     {
-        if (exe == null) return;
-        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Arguments = "--after-update" });
+        if (Exe == null) return;
+        Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true, Arguments = "--after-update" });
         var form = Application.OpenForms.Count > 0 ? Application.OpenForms[0] : null;
-        if (form != null) form.BeginInvoke(new Action(Application.Exit)); else Application.Exit();
+        if (form != null) form.BeginInvoke(Application.Exit); else Application.Exit();
     }
 }
