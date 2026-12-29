@@ -165,7 +165,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 <body>
 <div class="signin" id="signin" hidden>
   <form class="si-card" id="si-form" autocomplete="off">
-    <div class="brand"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><g stroke="#ff3b30" stroke-width="4.2" stroke-linecap="round"><path d="M32 4.5v7.5"/><path d="M10.5 13.5l5.3 5.3"/><path d="M53.5 13.5l-5.3 5.3"/><path d="M3.5 33h7.5"/><path d="M60.5 33h-7.5"/></g><path d="M16.5 47V36a15.5 15.5 0 0 1 31 0v11z" fill="#e10600"/><rect x="11" y="47" width="42" height="9" rx="2" fill="#f2f2f4"/></svg><b>Red <span>Alert</span></b><i>Team watch</i></div>
+    <div class="brand"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><g id="logo"><g stroke="#ff3b30" stroke-width="4.2" stroke-linecap="round"><path d="M32 4.5v7.5"/><path d="M10.5 13.5l5.3 5.3"/><path d="M53.5 13.5l-5.3 5.3"/><path d="M3.5 33h7.5"/><path d="M60.5 33h-7.5"/></g><path d="M16.5 47V36a15.5 15.5 0 0 1 31 0v11z" fill="#e10600"/><rect x="11" y="47" width="42" height="9" rx="2" fill="#f2f2f4"/></g></svg><b>Red <span>Alert</span></b><i>Team watch</i></div>
     <h1>Who's watching?</h1>
     <label>Your name <input id="si-name" maxlength="24" autocomplete="nickname" placeholder="So the caster knows who's suggesting"></label>
     <label>Watch code <input id="si-code" maxlength="12" spellcheck="false" autocapitalize="characters" placeholder="From the caster"></label>
@@ -176,7 +176,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 </div>
 <div id="app" hidden>
   <header class="wh" id="wh">
-    <div class="brand"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><g stroke="#ff3b30" stroke-width="4.2" stroke-linecap="round"><path d="M32 4.5v7.5"/><path d="M10.5 13.5l5.3 5.3"/><path d="M53.5 13.5l-5.3 5.3"/><path d="M3.5 33h7.5"/><path d="M60.5 33h-7.5"/></g><path d="M16.5 47V36a15.5 15.5 0 0 1 31 0v11z" fill="#e10600"/><rect x="11" y="47" width="42" height="9" rx="2" fill="#f2f2f4"/></svg></div>
+    <div class="brand"><svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#logo"/></svg></div>
     <span class="tn" id="w-tn"></span>
     <span class="sim" id="w-sim" hidden title="Simulation: SIM-1 to SIM-4 are fake lobbies">SIMULATION</span>
     <span class="pill pgm" title="What's on stream now"><span class="k">ON STREAM</span><b id="w-pgm">—</b></span>
@@ -200,44 +200,38 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-of
 <script>
 // ---- Signing in ---------------------------------------------------------------------------------
 // The code gives a token: kept for this tab (and as a cookie for the pictures), sent with every request.
-let TOKEN = null, ME = '';
-const store = {
-  get(k, where) { try { return (where || sessionStorage).getItem(k); } catch (e) { return null; } },
-  set(k, v, where) { try { if (v == null) (where || sessionStorage).removeItem(k); else (where || sessionStorage).setItem(k, v); } catch (e) { } },
-};
+let TOKEN = null;
 function showSignin(message) {
   TOKEN = null; STATE = null;
-  store.set('ttwatch.token', null);
+  store('ttwatch.token', '', 'sessionStorage');
   $('app').hidden = true; $('chooser').hidden = true; $('signin').hidden = false;
-  $('si-err').hidden = !message; $('si-err').textContent = message || '';
-  if (!$('si-name').value) $('si-name').value = store.get('ttwatch.name', localStorage) || '';
+  showLine('si-err', message);
+  $('si-name').value ||= stored('ttwatch.name') || '';
   ($('si-name').value ? $('si-code') : $('si-name')).focus();
 }
 async function call(method, path, body) {
-  const r = await fetch(path, { method, headers: Object.assign({ 'Content-Type': 'application/json' }, TOKEN ? { 'X-Watch-Token': TOKEN } : {}), body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store' });
-  let j = null;
-  try { j = await r.json(); } catch (e) { j = null; }
-  return { status: r.status, body: j || {} };
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', ...TOKEN && { 'X-Watch-Token': TOKEN } }, body: body && JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
+  return { status: r.status, body: await r.json().catch(() => null) || {} };
 }
-$('si-form').addEventListener('submit', async e => {
+listen('si-form', 'submit', async e => {
   e.preventDefault();
   const name = $('si-name').value.trim(), code = $('si-code').value.trim();
-  if (!name) { $('si-err').hidden = false; $('si-err').textContent = 'Type your name first.'; return; }
+  if (!name) return showLine('si-err', 'Type your name first.');
   $('si-go').disabled = true;
   try {
     const r = await call('POST', '/watch/signin', { name, code });
-    if (r.status !== 200 || !r.body.token) { $('si-err').hidden = false; $('si-err').textContent = r.body.message || `That didn't work (${r.status}).`; return; }
-    store.set('ttwatch.name', name, localStorage);
+    if (r.status !== 200 || !r.body.token) return showLine('si-err', r.body.message || `That didn't work (${r.status}).`);
+    store('ttwatch.name', name);
     start(r.body.token, r.body.name);
-  } catch (err) { $('si-err').hidden = false; $('si-err').textContent = "Red Alert didn't answer. Is Team watch on, and are you on the same network?"; }
+  } catch (err) { showLine('si-err', "Red Alert didn't answer. Is Team watch on, and are you on the same network?"); }
   finally { $('si-go').disabled = false; }
 });
-$('w-out').addEventListener('click', async () => { try { await call('POST', '/watch/signout'); } catch (e) { } showSignin('Signed out.'); });
+listen('w-out', 'click', async () => { try { await call('POST', '/watch/signout'); } catch (e) { } showSignin('Signed out.'); });
 function start(token, name) {
-  TOKEN = token; ME = name || '';
-  store.set('ttwatch.token', token);
+  TOKEN = token;
+  store('ttwatch.token', token, 'sessionStorage');
   $('signin').hidden = true; $('app').hidden = false; $('si-code').value = '';
-  $('w-me').textContent = ME;
+  $('w-me').textContent = name || '';
   poll();
 }
 
@@ -257,14 +251,8 @@ async function poll() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && TOKEN) poll(); });
 
 // ---- Drawing ----------------------------------------------------------------------------------
-const sw = c => `<img class="sw" src="${head(+c)}" alt="">`;
-const rich = t => esc(t || '').replace(/\[\[(\d+)\|([^\]]*)\]\]/g, (m, c, n) => `<span class="who">${sw(+c)}${n}</span>`);
-const TIER = { must: 'Must show', veryHigh: 'Very high', high: 'High', medium: 'Medium', low: 'Low', offline: 'Offline' };
 const PHASE = { ingame: 'In game', meeting: 'Meeting', lobby: 'In the lobby', ended: 'Game over', menu: 'Not in a lobby' };
 const KIND = { kill: 'Kill', body: 'Body', meeting: 'Meeting', votes: 'Votes', eject: 'Eject', sabotage: 'Sabotage', start: 'Start', end: 'End' };
-const setText = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
-const setHtml = (el, h) => { if (el && el._h !== h) { el.innerHTML = h; el._h = h; } };
-const setCls = (el, c) => { if (el && el.className !== c) el.className = c; };
 const ago = s => s < 5 ? 'just now' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
 const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const CARDS = new Map();
@@ -283,87 +271,75 @@ function cardEl(l) {
   return c;
 }
 function render() {
-  const s = STATE; if (!s) return;
-  if (s.locked) {
-    setHtml($('w-tn'), 'Red Alert is locked');
-    setHtml($('grid'), '<p class="empty-all">Red Alert is locked: the caster unlocks it with the administration code.</p>');
+  const s = STATE, grid = $('grid');
+  setHtml($('w-tn'), s.locked ? 'Red Alert is locked' : `${esc(s.tournament || 'Team watch')}${s.round ? `<small>Round ${s.round}</small>` : ''}`);
+  if (!s.lobbies?.length) {
+    for (const c of CARDS.values()) c.remove();
     CARDS.clear();
-    return;
+    setHtml(grid, `<p class="empty-all">${s.locked ? 'Red Alert is locked: the caster unlocks it with the administration code.' : 'No lobbies yet. They show here when hosts send their game to the caster.'}</p>`);
   }
-  setHtml($('w-tn'), `${esc(s.tournament || 'Team watch')}${s.round ? `<small>Round ${s.round}</small>` : ''}`);
+  if (s.locked) return;
   $('w-sim').hidden = !s.sim;
   setText($('w-pgm'), s.program.label || '—');
   setText($('w-pvw'), s.preview.label || '—');
-  const grid = $('grid');
-  const lobbies = s.lobbies || [];
-  if (!lobbies.length) {
-    for (const c of CARDS.values()) c.remove();
-    CARDS.clear();
-    setHtml(grid, '<p class="empty-all">No lobbies yet. They show here when hosts send their game to the caster.</p>');
-    return;
-  }
-  if (grid._h) { grid.innerHTML = ''; grid._h = null; }
-  const live = (s.suggestions && s.suggestions.live) || [];
-  const keep = new Set(lobbies.map(l => l.lobby));
+  if (!s.lobbies.length) return;
+  if (grid._h) setHtml(grid, '');
+  const keep = new Set(s.lobbies.map(l => l.lobby));
   for (const [k, c] of CARDS) if (!keep.has(k)) { c.remove(); CARDS.delete(k); }
-  lobbies.forEach((l, i) => {
+  s.lobbies.forEach((l, i) => {
     const c = cardEl(l);
     if (grid.children[i] !== c) grid.insertBefore(c, grid.children[i] || null);
-    drawCard(c, l, live.filter(x => x.lobby === l.lobby), s);
+    drawCard(c, l, s.suggestions.live.filter(x => x.lobby === l.lobby), s);
   });
-  const names = lobbies.map(l => l.lobby).join('|');
+  const names = [...keep].join('|');
   if (names !== layoutFor) layout(names);
   if (!$('chooser').hidden) drawChooser();
 }
 function drawCard(c, l, sugg, s) {
-  const tally = l.tally === 'pgm' ? ' pgm' : l.tally === 'pvw' ? ' pvw' : '';
+  const tally = { pgm: 'ON STREAM', pvw: 'PREVIEW' }[l.tally], q = sel => c.querySelector(sel), text = (sel, t) => setText(q(sel), t || '');
   // With OBS: its pictures only (a lobby without one says "No picture"). Without OBS: the host's own video
   // only when the caster turned that on in Red Alert (then video is sent), else no picture.
   const useFrame = s.obs && l.frame;
   const iframe = !s.obs && !!l.video;
-  setCls(c, 'wc' + tally + (l.online ? '' : ' off') + (useFrame ? '' : ' nopic') + (iframe ? ' iframe' : ''));
-  const q = sel => c.querySelector(sel);
-  setText(q('.no'), String(l.no));
-  setText(q('.nm'), l.lobby);
-  setText(q('.tal'), l.tally === 'pgm' ? (l.onAir && l.onAir.includes('cam') ? 'ON STREAM · CAM' : 'ON STREAM') : l.tally === 'pvw' ? 'PREVIEW' : '');
+  setClass(c, 'wc' + (tally ? ' ' + l.tally : '') + (l.online ? '' : ' off') + (useFrame ? '' : ' nopic') + (iframe ? ' iframe' : ''));
+  text('.no', String(l.no));
+  text('.nm', l.lobby);
+  text('.tal', l.tally === 'pgm' && l.onAir?.includes('cam') ? 'ON STREAM · CAM' : tally);
   q('.tal').hidden = !tally;
-  const ex = q('.wex');
-  setCls(ex, 'wex ' + (l.online ? l.tier : ''));
-  setText(ex, l.online && l.tier !== 'low' && l.tier !== 'offline' ? (TIER[l.tier] || l.tier) : '');
+  setClass(q('.wex'), 'wex ' + (l.online ? l.tier : ''));
+  text('.wex', l.online && l.tier !== 'low' && l.tier !== 'offline' && (TIER_NAME[l.tier] || l.tier));
   // The picture: OBS's (a few times a second), else the host's own video.
-  if (useFrame) { dropFrame(c); pump(c, l.lobby); }
-  else if (iframe) { setFrame(c, l.video); if (!c.style.getPropertyValue('--sc')) scaleFrames(); }
-  else dropFrame(c);
-  setText(q('.nopic'), s.obs ? 'No picture' : "No picture: OBS isn't connected.");
-  setText(q('.wvnote'), "OBS isn't connected: video straight from the host");
-  const down = q('.wdown');
-  setCls(down, 'wdown' + (l.health === 'yellow' ? ' warn' : ''));
-  setHtml(down, !l.online ? '<span>Offline</span>' : l.health === 'red' ? '<span>Down</span>' : '');
+  if (iframe) { setFrame(c, l.video); if (!c.style.getPropertyValue('--sc')) scaleFrames(); } else dropFrame(c);
+  if (useFrame) pump(c, l.lobby);
+  text('.nopic', s.obs ? 'No picture' : "No picture: OBS isn't connected.");
+  text('.wvnote', "OBS isn't connected: video straight from the host");
+  setClass(q('.wdown'), 'wdown' + (l.health === 'yellow' ? ' warn' : ''));
+  setHtml(q('.wdown'), !l.online ? '<span>Offline</span>' : l.health === 'red' ? '<span>Down</span>' : '');
   const sab = l.sabotage;
-  setCls(q('.wsab'), 'wsab' + (sab && sab.left == null ? ' calm' : ''));
-  setText(q('.wsab'), sab ? `${sab.system}${sab.left != null ? ' ' + Math.ceil(sab.left) + ' s' : ' sabotaged'}${sab.fixing ? ' · fixing' : ''}` : '');
+  setClass(q('.wsab'), 'wsab' + (sab && sab.left == null ? ' calm' : ''));
+  text('.wsab', sab && `${sab.system}${sab.left != null ? ' ' + Math.ceil(sab.left) + ' s' : ' sabotaged'}${sab.fixing ? ' · fixing' : ''}`);
   // The game.
   const inGame = l.phase === 'ingame' || l.phase === 'meeting';
-  setCls(q('.ph'), 'ph' + (l.phase === 'meeting' ? ' meeting' : ''));
-  setText(q('.ph'), l.online ? (PHASE[l.phase] || l.phase) : 'Offline');
-  setText(q('.mp'), l.map || '');
-  const hl = q('.hl');
-  setCls(hl, 'hl ' + l.health);
-  setText(hl, l.health === 'red' ? 'Down' : l.health === 'yellow' ? 'Degraded' : '');
-  hl.title = (l.problems || []).join(' · ');
+  setClass(q('.ph'), 'ph' + (l.phase === 'meeting' ? ' meeting' : ''));
+  text('.ph', l.online ? PHASE[l.phase] || l.phase : 'Offline');
+  text('.mp', l.map);
+  setClass(q('.hl'), 'hl ' + l.health);
+  text('.hl', { red: 'Down', yellow: 'Degraded' }[l.health]);
+  q('.hl').title = dots(...l.problems);
   setHtml(q('.wcount'), inGame && l.crew != null ? `<b>${l.crew}</b> crew <span>v</span> <b class="imp">${l.imps}</b> impostor${l.imps === 1 ? '' : 's'}` : '');
   q('.wtask').hidden = !inGame;
   q('.wtask i').style.width = Math.max(0, Math.min(100, l.tasks || 0)) + '%';
-  setText(q('.wtask span'), `Tasks ${l.tasks || 0}%`);
-  setHtml(q('.wppl'), (l.players || []).map(p => `<span class="pc${p.dead ? ' dead' : ''}${p.imp ? ' imp' : ''}" title="${esc(p.name)}${p.imp ? ' (impostor)' : ''}${p.dead ? ' (dead)' : ''}">${sw(p.color)}${esc(p.name)}</span>`).join(''));
-  setHtml(q('.wev'), (l.events || []).length ? l.events.map(e => `<li><time>${clock(e.at)}</time><span class="k ${e.kind}">${KIND[e.kind] || e.kind}</span><span class="tx" title="${esc(e.text.replace(/\[\[(\d+)\|([^\]]*)\]\]/g, '$2'))}">${rich(e.text)}</span></li>`).join('') : '<li class="none">Nothing yet this game.</li>');
+  text('.wtask span', `Tasks ${l.tasks || 0}%`);
+  setHtml(q('.wppl'), l.players.map(p => `<span class="pc${p.dead ? ' dead' : ''}${p.imp ? ' imp' : ''}" title="${esc(p.name)}${p.imp ? ' (impostor)' : ''}${p.dead ? ' (dead)' : ''}">${sw(p.color)}${esc(p.name)}</span>`).join(''));
+  setHtml(q('.wev'), l.events.map(e => `<li><time>${clock(e.at)}</time><span class="k ${e.kind}">${KIND[e.kind] || e.kind}</span><span class="tx" title="${esc(plain(e.text))}">${rich(e.text)}</span></li>`).join('') || '<li class="none">Nothing yet this game.</li>');
   // Why it's worth a look, and what the team has said already.
-  setHtml(q('.wwhy'), l.online && l.reasons && l.reasons.length ? `<b>${esc(TIER[l.tier] || '')}</b> · ${l.reasons.map(rich).join(' · ')}` : l.online ? 'Quiet right now.' : 'No data from this lobby.');
-  setHtml(q('.wsug'), sugg.map(x => `<span class="${x.previewed ? 'pv' : ''}" title="${x.previewed ? 'The caster has it in Preview' : 'Sent to the caster'}">${esc(x.who)}${x.also && x.also.length ? ' +' + x.also.length : ''}: ${x.cam ? 'Cam on ' + sw(x.cam.color) + esc(x.cam.name || '') : esc(x.label)}${x.text ? ' “' + esc(x.text) + '”' : ''} · ${ago(x.ago)}${x.previewed ? ' · IN PREVIEW' : ''}</span>`).join(''));
+  setHtml(q('.wwhy'), !l.online ? 'No data from this lobby.' : l.reasons.length ? dots(`<b>${esc(TIER_NAME[l.tier])}</b>`, ...l.reasons.map(rich)) : 'Quiet right now.');
+  setHtml(q('.wsug'), sugg.map(x => `<span class="${x.previewed ? 'pv' : ''}" title="${x.previewed ? 'The caster has it in Preview' : 'Sent to the caster'}">${esc(x.who)}${x.also.length ? ' +' + x.also.length : ''}: ${suggWhat(x)}${suggWords(x)}${x.previewed ? ' · IN PREVIEW' : ''}</span>`).join(''));
   const btn = q('.wshow');
   btn.disabled = !l.online;
   btn.title = l.onAir === 'LIVE (full)' ? `${l.lobby} is on stream: you can still suggest its camera on a player` : `Suggest ${l.lobby} to the caster`;
 }
+const suggWords = x => `${x.text ? ` “${esc(x.text)}”` : ''} · ${ago(x.ago)}`;
 
 // ---- Pictures: OBS's, one lobby at a time, a few times a second -----------------------------------
 let SEQ = 0;
@@ -372,7 +348,7 @@ function pump(c, lobby) {
   c._pump = true;
   const img = c.querySelector('.wimg');
   const go = () => {
-    const l = STATE && STATE.lobbies && STATE.lobbies.find(x => x.lobby === lobby);
+    const l = STATE?.lobbies?.find(x => x.lobby === lobby);
     if (!c.isConnected || !TOKEN || !l || !STATE.obs || !l.frame) { c._pump = false; return; }
     if (document.hidden) { setTimeout(go, 1000); return; }
     const t0 = performance.now();
@@ -389,15 +365,11 @@ function pump(c, lobby) {
 }
 function setFrame(c, url) {
   let f = c.querySelector('iframe');
-  if (f && f.dataset.src === url) return;
+  if (f?.getAttribute('src') === url) return;
   if (!f) {
-    f = document.createElement('iframe');
-    f.setAttribute('allow', 'autoplay');
-    f.setAttribute('referrerpolicy', 'no-referrer');
-    f.title = 'The host\'s video';
-    c.querySelector('.wv').insertBefore(f, c.querySelector('.wtag'));
+    f = Object.assign(document.createElement('iframe'), { allow: 'autoplay', referrerPolicy: 'no-referrer', title: 'The host\'s video' });
+    c.querySelector('.wtag').before(f);
   }
-  f.dataset.src = url;
   f.src = url;
 }
 function dropFrame(c) { const f = c.querySelector('iframe'); if (f) { f.src = 'about:blank'; f.remove(); } }
@@ -405,7 +377,7 @@ function dropFrame(c) { const f = c.querySelector('iframe'); if (f) { f.src = 'a
 // ---- The grid: as many columns as gives each picture the most room ---------------------------------
 let layoutFor = null;
 function layout(names) {
-  const n = STATE && STATE.lobbies ? STATE.lobbies.length : 0;
+  const n = STATE?.lobbies?.length;
   if (names != null) layoutFor = names;
   const grid = $('grid');
   const hh = $('wh').offsetHeight || 44;
@@ -466,37 +438,35 @@ function openChooser(lobby, card) {
 function closeChooser() { $('chooser').hidden = true; CH = null; }
 function drawChooser() {
   if (!CH || !STATE) return;
-  const l = (STATE.lobbies || []).find(x => x.lobby === CH.lobby);
+  const l = STATE.lobbies?.find(x => x.lobby === CH.lobby);
   if (!l) return closeChooser();
   // On stream already: full screen (a quad tile or the grid can still be suggested).
   const onStream = l.onAir === 'LIVE (full)';
   setHtml($('ch-reasons'), onStream ? `<span class="muted" style="font-size:13px">${esc(l.lobby)} is on stream already: suggest its camera on a player.</span>`
     : REASONS.map(([k, n]) => `<button type="button" class="chip${CH.reason === k ? ' on' : ''}" data-reason="${k}">${n}</button>`).join(''));
-  const living = (l.players || []).filter(p => !p.dead);
-  const camOk = l.cam && l.cam.on && !STATE.camsOff;
+  const living = l.players.filter(p => !p.dead);
   $('ch-cam-h').hidden = $('ch-cams').hidden = !living.length;
-  setText($('ch-cam-h'), camOk ? 'Or the player camera on' : 'Or the player camera on (its camera isn\'t on right now)');
+  setText($('ch-cam-h'), l.cam.on && !STATE.camsOff ? 'Or the player camera on' : 'Or the player camera on (its camera isn\'t on right now)');
   setHtml($('ch-cams'), living.map(p => `<button type="button" class="chip${CH.reason === 'cam' && CH.player === p.id ? ' on' : ''}" data-player="${p.id}" title="Cam on ${esc(p.name)}${p.imp ? ' (impostor)' : ''}">${sw(p.color)}${esc(p.name)}${p.imp ? ' <b style="color:#ff5a50;font-size:11px">IMP</b>' : ''}</button>`).join(''));
-  const said = ((STATE.suggestions && STATE.suggestions.live) || []).filter(x => x.lobby === l.lobby);
-  setHtml($('ch-already'), said.length ? '<span>Already sent for this lobby:</span>' + said.map(x => `<span><b>${esc(x.who)}</b>${x.also && x.also.length ? ' (and ' + esc(x.also.join(', ')) + ')' : ''}: ${x.cam ? 'Cam on ' + esc(x.cam.name || '') : esc(x.label)}${x.text ? ' “' + esc(x.text) + '”' : ''} · ${ago(x.ago)}</span>`).join('') : '');
+  const said = STATE.suggestions.live.filter(x => x.lobby === l.lobby);
+  setHtml($('ch-already'), said.length ? '<span>Already sent for this lobby:</span>' + said.map(x => `<span><b>${esc(x.who)}</b>${x.also.length ? ` (and ${esc(x.also.join(', '))})` : ''}: ${x.cam ? 'Cam on ' + esc(x.cam.name) : esc(x.label)}${suggWords(x)}</span>`).join('') : '');
   $('ch-send').disabled = !(CH.reason || ($('ch-text').value.trim() && !onStream));
 }
-$('chooser').addEventListener('click', e => {
-  const r = e.target.closest('[data-reason]');
-  if (r && CH) { CH.reason = CH.reason === r.dataset.reason ? '' : r.dataset.reason; CH.player = null; drawChooser(); return; }
-  const p = e.target.closest('[data-player]');
-  if (p && CH) { const id = +p.dataset.player; const same = CH.reason === 'cam' && CH.player === id; CH.reason = same ? '' : 'cam'; CH.player = same ? null : id; drawChooser(); }
-});
-$('ch-text').addEventListener('input', drawChooser);
-$('ch-text').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('ch-send').disabled) send(); });
-$('ch-cancel').addEventListener('click', closeChooser);
+// Picked again: not picked.
+function pick(reason, player = null) {
+  CH = CH.reason === reason && CH.player === player ? { lobby: CH.lobby, reason: '', player: null } : { lobby: CH.lobby, reason, player };
+  drawChooser();
+}
+listenIn('chooser', 'click', '[data-reason]', b => pick(b.dataset.reason));
+listenIn('chooser', 'click', '[data-player]', b => pick('cam', +b.dataset.player));
+listen('ch-text', 'input', drawChooser);
+listen('ch-text', 'keydown', e => { if (e.key === 'Enter' && !$('ch-send').disabled) send(); });
+listen('ch-cancel', 'click', closeChooser);
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('chooser').hidden) closeChooser(); });
-document.addEventListener('mousedown', e => { if (!$('chooser').hidden && !e.target.closest('#chooser') && !e.target.closest('.wshow')) closeChooser(); });
-$('ch-send').addEventListener('click', send);
+document.addEventListener('mousedown', e => { if (!$('chooser').hidden && !e.target.closest('#chooser,.wshow')) closeChooser(); });
+listen('ch-send', 'click', send);
 async function send() {
-  if (!CH) return;
-  const body = { lobby: CH.lobby, reason: CH.reason, text: $('ch-text').value.trim() };
-  if (CH.reason === 'cam') body.player = CH.player;
+  const body = { lobby: CH.lobby, reason: CH.reason, text: $('ch-text').value.trim(), ...CH.player != null && { player: CH.player } };
   $('ch-send').disabled = true;
   try {
     const r = await call('POST', '/watch/suggest', body);
@@ -509,10 +479,13 @@ async function send() {
 
 // ---- Off we go: signed in already in this tab (or with the cookie), else the sign-in ---------------
 (async () => {
-  const kept = store.get('ttwatch.token');
-  if (kept) { TOKEN = kept; const r = await call('GET', '/watch/me').catch(() => null); if (r && r.status === 200) return start(kept, r.body.name); TOKEN = null; }
-  const r = await call('GET', '/watch/me').catch(() => null);
-  if (r && r.status === 200 && r.body.token) return start(r.body.token, r.body.name);
+  const me = () => call('GET', '/watch/me').catch(() => null);
+  TOKEN = stored('ttwatch.token', 'sessionStorage');
+  let r = TOKEN && await me();
+  if (r?.status === 200) return start(TOKEN, r.body.name);
+  TOKEN = null;
+  r = await me();
+  if (r?.status === 200 && r.body.token) return start(r.body.token, r.body.name);
   showSignin('');
 })();
 </script>

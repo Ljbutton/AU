@@ -48,8 +48,9 @@ public class LiveDeskPageTests : IAsyncLifetime
         string markup = Regex.Replace(html, "<script>.*?</script>", "", RegexOptions.Singleline);
         var inMarkup = Regex.Matches(markup, "\\sid=\"([^\"$]+)\"").Select(m => m.Groups[1].Value).ToList();
         var all = Regex.Matches(html, "\\sid=\"([^\"$]+)\"").Select(m => m.Groups[1].Value).ToHashSet();
-        var used = Regex.Matches(html, "\\$\\('([A-Za-z0-9_-]+)'\\)|getElementById\\('([A-Za-z0-9_-]+)'\\)")
-            .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).ToHashSet();
+        // By $('id'), or through one of the helpers that take an id (base.js, and the desk's own).
+        var used = Regex.Matches(html, "(?:\\$|getElementById|listen|listenIn|lit|showLine|setBox|fill|dot|pill|deckOptions)\\('([A-Za-z0-9_-]+)'[,)]")
+            .Select(m => m.Groups[1].Value).ToHashSet();
         return (used.Where(id => !all.Contains(id)).OrderBy(x => x).ToList(), inMarkup.GroupBy(x => x).Where(g => g.Count() > 1).Select(g => g.Key).ToList());
     }
 

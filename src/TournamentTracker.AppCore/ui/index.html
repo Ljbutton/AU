@@ -265,11 +265,7 @@ details.advanced summary h2{margin:0}
 <header>
   <div class="brand"><img class="logo" src="/logo.png" alt=""><span class="word"><b>The <span>Button</span></b></span></div>
   <div class="alerts" id="alerts"></div>
-  <div class="winctl" id="winctl" hidden>
-    <button data-win="min" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg></button>
-    <button data-win="max" title="Maximise" aria-label="Maximise"><svg viewBox="0 0 12 12" class="i-max"><rect x="2" y="2" width="8" height="8" rx="1"/></svg><svg viewBox="0 0 12 12" class="i-restore"><rect x="2" y="4" width="6" height="6" rx="1"/><path d="M4 4V2.5a.5.5 0 0 1 .5-.5H9.5a.5.5 0 0 1 .5.5V7.5a.5.5 0 0 1-.5.5H8"/></svg></button>
-    <button data-win="close" class="x" title="Close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
-  </div>
+  <div class="winctl" id="winctl" hidden></div>
 </header>
 <nav id="nav">
   <button data-page="home" class="on">Home</button>
@@ -300,16 +296,16 @@ details.advanced summary h2{margin:0}
       <div class="facts" id="facts"></div>
     </div>
     <div class="checks" id="checks"></div>
-    <div class="home-grid" style="margin-top:8px">
+    <div class="home-grid mt8">
       <div class="left">
       <div class="card">
-        <div class="row" style="justify-content:space-between;align-items:baseline"><h2>Players</h2><span class="muted" style="font-size:12.5px">Press <b>Link</b> under a player, or players type <b>/link</b> in Discord</span></div>
+        <div class="row" style="justify-content:space-between;align-items:baseline"><h2>Players</h2><span class="muted fs125">Press <b>Link</b> under a player, or players type <b>/link</b> in Discord</span></div>
         <div class="players" id="players"></div>
         <form class="row link-row" id="link-row" hidden><span id="link-who"></span><input id="link-name" autocomplete="off" spellcheck="false" style="flex:1;min-width:120px"><button class="b primary">Link</button><button class="b" type="button" id="link-unlink">Unlink</button><button class="b" type="button" id="link-cancel">Cancel</button></form>
       </div>
       <div class="card automute">
         <div class="am-head"><h2>Automute</h2><span class="muted" id="mute-say"></span></div>
-        <p id="mute-problem" class="note bad" hidden style="margin-top:8px;font-size:13px"></p>
+        <p id="mute-problem" class="note bad mt8 fs13" hidden></p>
         <div class="controls" id="mute-controls">
           <button class="round" id="m-enabled"><span class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></span>Automute</button>
           <button class="round" id="m-ref"><span class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 10v4h4l6 4V6L7 10H3z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg></span>Referee</button>
@@ -321,7 +317,7 @@ details.advanced summary h2{margin:0}
       <div class="side">
         <div class="card" id="round-card">
           <h2>Round</h2>
-          <p class="muted" id="round-line" style="margin:0 0 8px"></p>
+          <p class="muted mb8" id="round-line"></p>
           <div class="row"><button class="b primary" id="round-next">Next round</button>
             <input id="round-input" type="number" min="1" style="width:64px" aria-label="Round"><button class="b" id="round-set">Set</button></div>
         </div>
@@ -331,9 +327,9 @@ details.advanced summary h2{margin:0}
           <div class="toggle"><div><b>Referee ghost slot</b><span>With host authority on, players without the mod see the referee as a dead (crossed-out) card in meetings and never on the map; only modded games hide the card completely.</span></div><button class="b" id="t-refslot"></button></div>
           <div class="toggle" id="hostauth-row" hidden title="Needed so players without the mod see the referee as dead. Applies the next time you host from the main menu. Modded lobbies are hidden from public matchmaking, but codes work."><div><b>Host authority</b><span>Players without the mod see the referee as dead. Applies to your next lobby from the main menu; hidden from matchmaking, codes work.</span></div><button class="b" id="t-hostauth"></button></div>
           <div class="toggle"><div><b>Stream overlay</b><span class="mono" id="overlay-url"></span></div><button class="b" id="t-overlay"></button></div>
-          <div class="toggle" id="feed-row"><div><b>Send my game to the caster</b><span id="feed-line">Opens a private VDO.Ninja page in your browser: pick the <b>Among Us window</b> (Window tab) and leave the tab open. The Button sends the game sound and lobby voice.</span></div><div class="row" style="flex-wrap:nowrap"><button class="b" id="feed-again" hidden>Open again</button><button class="b" id="t-feed"></button></div></div>
+          <div class="toggle" id="feed-row"><div><b>Send my game to the caster</b><span id="feed-line">Opens a private VDO.Ninja page in your browser: pick the <b>Among Us window</b> (Window tab) and leave the tab open. The Button sends the game sound and lobby voice.</span></div><div class="row nowrap"><button class="b" id="feed-again" hidden>Open again</button><button class="b" id="t-feed"></button></div></div>
           <!-- Standings: part of Tools, so Home stays on one screen with the host authority switch. -->
-          <div class="row tools-post"><b>Post</b><button class="b sm" data-cmd="leaderboard" title="Post the leaderboard in Discord">Leaderboard</button><button class="b sm" data-cmd="servers" id="post-servers" title="Post the server standings in Discord">Server standings</button><button class="b sm" data-cmd="refresh" title="Post the live lobby message again">Lobby message</button></div>
+          <div class="row tools-post"><b>Post</b><button class="b sm" data-cmd="leaderboard" title="Post the leaderboard in Discord">Leaderboard</button><button class="b sm" data-cmd="servers" title="Post the server standings in Discord">Server standings</button><button class="b sm" data-cmd="refresh" title="Post the live lobby message again">Lobby message</button></div>
         </div>
       </div>
     </div>
@@ -366,7 +362,7 @@ details.advanced summary h2{margin:0}
         <div class="ref-scroll" id="ref-wait-list"></div>
       </div>
       <div class="card ref-games">
-        <div class="card-h"><h2>Games</h2><span class="pill" id="ref-games-n"></span><span class="grow"></span><span class="muted" id="points-sub" style="font-size:12px"></span></div>
+        <div class="card-h"><h2>Games</h2><span class="pill" id="ref-games-n"></span><span class="grow"></span><span class="muted fs12" id="points-sub"></span></div>
         <div class="ref-scroll"><table class="games"><tbody id="ref-games"></tbody></table></div>
       </div>
     </div>
@@ -391,18 +387,18 @@ details.advanced summary h2{margin:0}
     <div><h1>Organiser</h1><p class="sub" id="org-sub"></p></div>
     <div class="card cast-card">
       <div><b>Caster tools moved to Red Alert</b></div>
-      <div class="muted" style="font-size:12.5px">The caster tab, OBS, replays, the caster overlay and the video pages are in their own app now, for whoever runs the stream. Hosts don't need it.</div>
+      <div class="muted fs125">The caster tab, OBS, replays, the caster overlay and the video pages are in their own app now, for whoever runs the stream. Hosts don't need it.</div>
       <div class="row"><button class="b" data-open="broadcast">Get Red Alert</button></div>
     </div>
   </div>
   <p id="org-problem" class="note bad" hidden></p>
   <p id="org-quiet" class="note warn" hidden></p>
-  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Lobbies</h2><label class="muted" style="font-size:13px"><input type="checkbox" id="org-roles"> Show roles and real deaths (staff only)</label></div>
+  <div class="row split"><h2 class="m0">Lobbies</h2><label class="muted fs13"><input type="checkbox" id="org-roles"> Show roles and real deaths (staff only)</label></div>
   <div class="org-lobbies" id="org-lobbies"></div>
-  <h2 style="margin:6px 0 0">Standings</h2>
+  <h2 class="m0 mt6">Standings</h2>
   <div class="points-grid" id="org-standings"></div>
   <div class="card org-rounds" id="org-rounds">
-    <h2 style="margin:0">Rounds</h2>
+    <h2 class="m0">Rounds</h2>
     <p class="muted" style="margin:4px 0 10px;font-size:12.5px">Posted in the private results channel as the administration bot. Every lobby's game switches round; the lead lobby builds the lobbies and pings the players with theirs.</p>
     <div class="row"><span>Round</span><input id="rd-round" type="number" min="1" max="99" style="width:64px" aria-label="Round">
       <button class="b" id="rd-build" title="Everyone who moved on from the round before, snake-seeded into lobbies of up to 10, with the best of the rest as alternates (round 2 or later)">Build its lobbies</button>
@@ -413,14 +409,14 @@ details.advanced summary h2{margin:0}
       <button class="b sm" data-plan="move" title="From the lobby they're in">Move there</button><button class="b sm" data-plan="add" title="An alternate, or someone new">Add there</button><button class="b sm danger" data-plan="drop" title="Out of the lobbies; the best alternates are listed">Drop</button></div>
     <div class="row"><input id="pl-a" list="org-players" placeholder="Player" aria-label="First player to swap" style="flex:1 1 150px"><span>and</span><input id="pl-b" list="org-players" placeholder="Player" aria-label="Second player to swap" style="flex:1 1 150px"><button class="b sm" data-plan="swap" title="Swap their lobbies. One word each: the start of a name is enough.">Swap</button></div>
     <div class="row"><input id="pl-hlobby" list="org-plan-lobbies" placeholder="Lobby (A, B… Final)" aria-label="Lobby" style="width:150px"><span>is hosted by</span><input id="pl-host" list="org-hosts" placeholder="Lobby label (LJ)" aria-label="Host" style="width:150px"><button class="b sm" data-plan="host">Set host</button></div>
-    <p class="muted" style="margin:8px 0 0;font-size:12.5px">Each change posts the new lobbies in the results channel. Build them first, then start the round.</p>
+    <p class="muted m0 mt8 fs125">Each change posts the new lobbies in the results channel. Build them first, then start the round.</p>
     <h3>Standings</h3>
-    <div class="row"><button class="b danger" id="org-reset">Start over…</button><span class="muted" style="font-size:12.5px">Every lobby's combined standings count only games after this. Deleting the reset message in the results channel undoes it.</span></div>
-    <p id="org-reset-confirm" class="note warn" hidden style="margin-top:8px">Start every lobby's combined standings over? <button class="b danger" id="org-reset-go">Reset</button> <button class="b" id="org-reset-cancel">Cancel</button></p>
+    <div class="row"><button class="b danger" id="org-reset">Start over…</button><span class="muted fs125">Every lobby's combined standings count only games after this. Deleting the reset message in the results channel undoes it.</span></div>
+    <p id="org-reset-confirm" class="note warn mt8" hidden>Start every lobby's combined standings over? <button class="b danger" id="org-reset-go">Reset</button> <button class="b" id="org-reset-cancel">Cancel</button></p>
     <datalist id="org-players"></datalist><datalist id="org-plan-lobbies"><option value="A"><option value="B"><option value="C"><option value="D"><option value="Final"></datalist><datalist id="org-hosts"></datalist>
   </div>
   <div class="card">
-    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Awards</h2>
+    <div class="row split"><h2 class="m0">Awards</h2>
       <div class="row"><button class="b on" data-awards="round" id="aw-round">This round</button><button class="b" data-awards="all" id="aw-all">Whole tournament</button><button class="b" id="aw-copy">Copy for Discord</button></div></div>
     <p class="muted" style="margin:4px 0 10px;font-size:12.5px">Candidates from the counted games, top three in each. You pick the winners.</p>
     <div class="awards" id="org-awards"></div>
@@ -436,40 +432,40 @@ details.advanced summary h2{margin:0}
     <div class="card">
       <h2>Among Us</h2>
       <div id="game-found" hidden><dl class="kv"><dt>Folder</dt><dd class="mono" id="game-path"></dd></dl>
-        <div class="row" style="margin-top:10px"><button class="b" data-open="game">Open folder</button><button class="b" id="game-change">Change</button></div></div>
+        <div class="row mt10"><button class="b" data-open="game">Open folder</button><button class="b" id="game-change">Change</button></div></div>
       <p id="game-missing" class="note warn" hidden>Couldn't find Among Us. Paste the folder that has <b>Among Us.exe</b> in it (Steam: right-click Among Us › Manage › Browse local files).</p>
-      <div id="game-pick" class="row" style="margin-top:10px" hidden>
-        <input id="game-input" placeholder="C:\Program Files (x86)\Steam\steamapps\common\Among Us" style="flex:1">
+      <div id="game-pick" class="row mt10" hidden>
+        <input class="grow" id="game-input" placeholder="C:\Program Files (x86)\Steam\steamapps\common\Among Us">
         <button class="b primary" id="game-save">Use it</button>
       </div>
-      <div id="game-candidates" class="row" style="margin-top:8px"></div>
+      <div id="game-candidates" class="row mt8"></div>
     </div>
     <div class="card">
       <h2>Mod and updates</h2>
-      <p id="mod-line" class="muted" style="margin:0 0 8px">…</p>
+      <p id="mod-line" class="muted mb8">…</p>
       <p id="mod-repair" class="note bad" hidden></p>
       <p id="mod-progress" class="note good" hidden></p>
       <p id="mod-result" class="note" hidden></p>
       <p id="mod-pending" class="note warn" hidden>The mod updates as soon as Among Us is closed.</p>
-      <p id="app-error" class="note bad" hidden style="margin-top:8px"></p>
-      <div class="row" style="margin-top:8px"><button class="b primary" id="upd-go" hidden>Update</button><button class="b primary" id="app-restart" hidden>Restart The Button to finish</button><button class="b" id="mod-install" hidden>Reinstall the mod</button><button class="b" data-open="log">Open log</button></div>
-      <div class="toggle" style="margin-top:10px"><div><b>Update automatically</b><span>New versions of The Button and the mod install by themselves (the mod while Among Us is closed).</span></div><button class="b" id="mod-auto"></button></div>
-      <p class="muted" id="conn-line" style="margin:10px 0 0;font-size:12.5px"></p>
+      <p id="app-error" class="note bad mt8" hidden></p>
+      <div class="row mt8"><button class="b primary" id="upd-go" hidden>Update</button><button class="b primary" id="app-restart" hidden>Restart The Button to finish</button><button class="b" id="mod-install" hidden>Reinstall the mod</button><button class="b" data-open="log">Open log</button></div>
+      <div class="toggle mt10"><div><b>Update automatically</b><span>New versions of The Button and the mod install by themselves (the mod while Among Us is closed).</span></div><button class="b" id="mod-auto"></button></div>
+      <p class="muted m0 mt10 fs125" id="conn-line"></p>
     </div>
   </div>
   <div class="card">
     <h2>Setup code</h2>
     <div id="code-summary" hidden>
-      <p style="margin:0 0 8px" id="code-line"></p>
+      <p class="mb8" id="code-line"></p>
       <div class="row"><button class="b" id="code-details-btn">Show details</button><button class="b" id="code-change">Change code</button><button class="b danger" id="code-clear">Remove</button></div>
       <div id="setup-view" hidden style="margin-top:12px"></div>
     </div>
     <div id="code-entry">
-      <p class="muted" style="margin:0 0 8px">The organiser gives you one line starting with TT1-. Paste it here.</p>
+      <p class="muted mb8">The organiser gives you one line starting with TT1-. Paste it here.</p>
       <textarea id="code" rows="2" placeholder="TT1-…"></textarea>
-      <div class="row" style="margin-top:8px"><button class="b primary" id="code-save">Use this code</button><button class="b" id="code-cancel" hidden>Cancel</button></div>
+      <div class="row mt8"><button class="b primary" id="code-save">Use this code</button><button class="b" id="code-cancel" hidden>Cancel</button></div>
     </div>
-    <p id="code-result" class="note" hidden style="margin-top:8px"></p>
+    <p id="code-result" class="note mt8" hidden></p>
   </div>
   <div class="card" id="hd-card">
     <h2>Your Discord</h2>
@@ -480,55 +476,55 @@ details.advanced summary h2{margin:0}
       <label>Public report channel webhook<input id="hd-public" class="mono" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/…"><small id="hd-public-now" class="muted"></small></label>
       <label>Live lobby channel webhook <i class="muted">(optional, with a bot)</i><input id="hd-status" class="mono" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/…"><small id="hd-status-now" class="muted"></small></label>
     </div>
-    <p class="muted" id="hd-hint" style="margin:8px 0 0;font-size:12.5px"></p>
-    <div class="row" style="margin-top:10px"><button class="b primary" id="hd-save">Save and check</button></div>
-    <p id="hd-result" class="note" hidden style="margin-top:8px"></p>
+    <p class="muted m0 mt8 fs125" id="hd-hint"></p>
+    <div class="row mt10"><button class="b primary" id="hd-save">Save and check</button></div>
+    <p id="hd-result" class="note mt8" hidden></p>
   </div>
-  <div class="card" id="net-card">
+  <div class="card">
     <h2>Your connection</h2>
-    <p class="muted" id="net-needs" style="margin:0 0 8px;font-size:12.5px"></p>
-    <div class="row"><button class="b primary" id="net-go">Check my connection</button><button class="b" id="net-stop" hidden>Stop</button><span class="muted" id="net-phase" style="font-size:12.5px"></span></div>
+    <p class="muted mb8 fs125" id="net-needs"></p>
+    <div class="row"><button class="b primary" id="net-go">Check my connection</button><button class="b" id="net-stop" hidden>Stop</button><span class="muted fs125" id="net-phase"></span></div>
     <div class="bar" id="net-bar" hidden><i></i></div>
-    <p class="note bad" id="net-error" hidden style="margin-top:8px"></p>
-    <div id="net-result" hidden style="margin-top:10px"></div>
-    <div class="toggle" style="margin-top:10px"><div><b>What to share</b><span>The Among Us window keeps the rest of your screen private; the lobby voice sends the game sound. Entire screen can carry the sound itself (Share system audio).</span></div>
+    <p class="note bad mt8" id="net-error" hidden></p>
+    <div class="mt10" id="net-result" hidden></div>
+    <div class="toggle mt10"><div><b>What to share</b><span>The Among Us window keeps the rest of your screen private; the lobby voice sends the game sound. Entire screen can carry the sound itself (Share system audio).</span></div>
       <select id="share-mode" aria-label="What to share"><option value="window">The Among Us window</option><option value="screen">Entire screen</option></select></div>
     <div class="toggle"><div><b>Lower quality</b><span>720p at 30 fps, at most 2.5 Mbps instead of 1080p: for a slow upload.</span></div><button class="b" id="share-low"></button></div>
   </div>
-  <div class="card" id="twitch-card">
+  <div class="card">
     <h2>Your Twitch</h2>
-    <p class="muted" style="margin:0 0 8px">Shown on the tournament stream with your lobby, with the Twitch logo, so viewers can find your stream. Sent with your game when you turn on "Send my game to the caster".</p>
+    <p class="muted mb8">Shown on the tournament stream with your lobby, with the Twitch logo, so viewers can find your stream. Sent with your game when you turn on "Send my game to the caster".</p>
     <form class="row" id="twitch-form"><input id="twitch-name" placeholder="your channel name (twitch.tv/…)" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px"><button class="b primary">Save</button></form>
   </div>
   <div class="card" id="tour-card" hidden>
     <h2>Tournament</h2>
-    <div class="toggle"><div><b>Lead lobby</b><span>The lead lobby's game builds the next round's lobbies and pings the players when the organiser starts a round from The Button's Organiser tab. One lobby at a time: usually yours.</span></div><button class="b" id="t-lead"></button></div>
+    <div class="toggle"><div><b>Lead lobby</b><span>The lead lobby's game builds the next round's lobbies and pings the players when the organiser starts a round from The Button's Organiser tab. One lobby at a time: usually yours.</span></div><button class="b" id="t-lead" data-cmd="lead"></button></div>
     <div class="toggle"><div><b>Combined leaderboard</b><span>Starts every lobby's combined leaderboard over. Deleting the reset message in the results channel undoes it.</span></div><button class="b danger" id="reset-lb">Reset…</button></div>
-    <p id="reset-confirm" class="note warn" hidden style="margin-top:8px">Start every lobby's combined leaderboard over? <button class="b danger" data-cmd="resetleaderboard">Reset</button> <button class="b" id="reset-cancel">Cancel</button></p>
+    <p id="reset-confirm" class="note warn mt8" hidden>Start every lobby's combined leaderboard over? <button class="b danger" data-cmd="resetleaderboard">Reset</button> <button class="b" id="reset-cancel">Cancel</button></p>
   </div>
   <div class="settings-grid">
     <div class="card" id="admin-card" hidden>
       <h2>Administration</h2>
-      <p class="muted" id="admin-line" style="margin:0 0 8px"></p>
+      <p class="muted mb8" id="admin-line"></p>
       <div class="row"><button class="b" data-open="generator">Make setup codes</button><button class="b danger" id="admin-lock">Lock</button></div>
-      <div class="toggle" style="margin-top:10px"><div><b>Mod console window</b><span>The black BepInEx window with the mod's log when Among Us starts. Hidden for everyone by default; this only changes it on this PC. The log is always in Mod and updates → Open log.</span></div><button class="b" id="t-console"></button></div>
-      <p class="muted" style="margin:8px 0 0;font-size:12.5px">Only people with an administration code see this. Lock hides it again; paste the code into Setup code to come back.</p>
+      <div class="toggle mt10"><div><b>Mod console window</b><span>The black BepInEx window with the mod's log when Among Us starts. Hidden for everyone by default; this only changes it on this PC. The log is always in Mod and updates → Open log.</span></div><button class="b" id="t-console"></button></div>
+      <p class="muted m0 mt8 fs125">Only people with an administration code see this. Lock hides it again; paste the code into Setup code to come back.</p>
     </div>
   </div>
-  <div class="card" id="help-card">
+  <div class="card">
     <h2>Help</h2>
-    <p class="muted" style="margin:0 0 8px">Something went wrong? Save a support bundle and send it to the organiser: one zip with The Button's and the mod's logs, settings and versions. Bot tokens, webhooks, codes and passwords are taken out first.</p>
+    <p class="muted mb8">Something went wrong? Save a support bundle and send it to the organiser: one zip with The Button's and the mod's logs, settings and versions. Bot tokens, webhooks, codes and passwords are taken out first.</p>
     <div class="row"><button class="b primary" id="support-go">Save support bundle</button></div>
-    <p id="support-result" class="note" hidden style="margin-top:8px"></p>
+    <p id="support-result" class="note mt8" hidden></p>
     <div id="backup-box" hidden>
       <p class="muted" style="margin:14px 0 8px">The Button keeps a copy of the mod's games, links and rounds in its own folder, so reinstalling Among Us loses nothing. Restore backup puts back what's missing or older (close Among Us first). <span id="backup-line"></span></p>
       <div class="row"><button class="b" id="backup-restore">Restore backup</button><button class="b" data-open="backup">Backup folder</button></div>
-      <p id="backup-result" class="note" hidden style="margin-top:8px"></p>
+      <p id="backup-result" class="note mt8" hidden></p>
     </div>
   </div>
   <details class="card advanced">
     <summary><h2>Advanced</h2><span class="muted">Files, for troubleshooting</span></summary>
-    <div class="row" style="margin-top:10px"><button class="b" data-open="data">Data folder</button><button class="b" data-open="config">Config file</button><button class="b" data-open="log">Mod log</button></div>
+    <div class="row mt10"><button class="b" data-open="data">Data folder</button><button class="b" data-open="config">Config file</button><button class="b" data-open="log">Mod log</button></div>
   </details>
 </section>
 </main>
@@ -537,19 +533,24 @@ details.advanced summary h2{margin:0}
 <script src="/base.js"></script>
 <script>
 const TOKEN = '__APP_TOKEN__';
-// For parts drawn on every refresh: only replaced when they changed. Replacing a button between the press and
-// the release of a click loses the click, and resets hover and keyboard focus.
-function setHTML(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 let S = null;
 
 async function api(method, path, body) {
-  const r = await fetch(path, { method, headers: { 'X-App-Token': TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(path, { method, headers: { 'X-App-Token': TOKEN, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   return r.json();
 }
-async function cmd(command) {
-  const r = await api('POST', '/app/command', { command });
-  toast(r.replies && r.replies.length ? r.replies.join(' ') : 'Sent.');
-  refresh();
+// The mod's answer, said, and everything drawn again.
+function replied(r) { toast(r.replies?.length ? r.replies.join(' ') : 'Sent.'); refresh(); }
+const cmd = async command => replied(await api('POST', '/app/command', { command }));
+// A button's request: its answer as a toast, and everything drawn again.
+async function post(path, body) { const r = await tell(path, body); refresh(); return r; }
+// A button that has to be pressed twice (within 5 s): the first press asks. True on the second.
+function sure(b, ask = 'Sure? Click again') {
+  const word = b._word ?? b.textContent, reset = () => { clearTimeout(b._t); b._word = null; b.textContent = word; };
+  if (b._word != null) { reset(); return true; }
+  b._word = word; b.textContent = ask;
+  b._t = setTimeout(reset, 5000);
+  return false;
 }
 
 // ---- Space: drifting stars, like the Among Us menus ------------------------------------
@@ -601,32 +602,29 @@ function go(page) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.page === page));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === page));
   // The Referee tab's results-channel tools need the lobbies (the Organiser's data) for whoever has the administration code.
-  if (page === 'organiser' || (page === 'points' && S && S.admin)) loadOrganiser();
+  if (page === 'organiser' || (page === 'points' && S?.admin)) loadOrganiser();
 }
-$('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.page); });
+listenIn('nav', 'click', 'button', b => go(b.dataset.page));
 document.addEventListener('click', e => {
-  const c = e.target.closest('[data-cmd]'); if (c) { cmd(c.dataset.cmd); if (c.dataset.cmd === 'resetleaderboard') $('reset-confirm').hidden = true; }
-  const o = e.target.closest('[data-open]'); if (o) api('POST', '/app/open', { what: o.dataset.open });
-  const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go);
-  const a = e.target.closest('[data-app]');
-  if (a && a.dataset.app === 'restart') api('POST', '/app/restart').then(r => toast(r.message));
-  if (a && a.dataset.app === 'update') api('POST', '/app/updateall').then(r => { toast(r.message); refresh(); });
+  const { cmd: command, open, go: page, app } = e.target.closest('[data-cmd],[data-open],[data-go],[data-app]')?.dataset || {};
+  if (command) { cmd(command); if (command === 'resetleaderboard') $('reset-confirm').hidden = true; }
+  else if (open) api('POST', '/app/open', { what: open });
+  else if (page) go(page);
+  else if (app === 'restart') tell('/app/restart');
+  else if (app === 'update') post('/app/updateall');
 });
 
 // ---- Top bar: only what needs attention ----------------------------------------------------
 // BepInEx's loader has to be the 64-bit one the newest Among Us needs.
-function needsRepair(m) { return !!(m && m.installed && !m.loaderMatchesGame); }
-function bits(arch) { return arch === 'x64' ? '64-bit' : arch === 'x86' ? '32-bit' : 'missing'; }
+const needsRepair = m => m.installed && !m.loaderMatchesGame;
+const bits = arch => ({ x64: '64-bit', x86: '32-bit' }[arch] || 'missing');
 function renderAlerts() {
-  const g = S.game, m = S.mod, list = [];
+  const m = S.mod, u = S.appUpdate, list = [];
   // Someone who only uses the Organiser tab (the organiser, a referee) doesn't need Among Us here.
   const orgOnly = !!S.organiserPc;
-  if (orgOnly) {}
-  else if (!g.found) list.push(['bad', 'Among Us not found']);
-  else if (!m.installed) list.push(['bad', 'Mod not installed']);
-  else if (needsRepair(m)) list.push(['bad', 'Mod needs repair']);
+  const bad = orgOnly ? '' : !S.game.found ? 'Among Us not found' : !m.installed ? 'Mod not installed' : needsRepair(m) ? 'Mod needs repair' : '';
+  if (bad) list.push(['bad', bad]);
   // One update pill at most: The Button's own update (which brings the mod's with it) wins over the mod's.
-  const u = S.appUpdate || {};
   const appPill = u.ready || u.busy || u.available;
   if (m.installing) list.push(['', m.installing]);
   else if (m.updateAvailable && !appPill) list.push(['', m.auto ? `Mod ${m.latest} installs when Among Us closes` : `Mod update in Among Us: ${m.latest}`]);
@@ -637,129 +635,99 @@ function renderAlerts() {
   else if (u.available) list.push(['', `The Button ${u.available} is out · Update`, null, 'update']);
   if (!S.setup) { if (!orgOnly) list.push(['', 'No setup code installed']); }
   else if (S.setup.error) list.push(['bad', 'Setup code damaged']);
-  const a = S.status && S.status.autoMute;
-  if (a && a.voiceProblem || !S.status && S.bot && S.bot.problem) list.push(['bad', 'Discord bot refused', 'home']);
-  else if (a && a.voiceWarning) list.push(['', 'Round changes not heard', 'home']);
-  if (a && a.liveProblem) list.push(['', 'Live message can\'t post', 'home']);
-  setHTML($('alerts'), list.map(([k, t, page, act]) => act ? `<button class="alert ${k}" data-app="${act}"${act === 'busy' ? ' disabled' : ''} title="${act === 'restart' ? 'Restart The Button now to use the new version' : act === 'update' ? (u.error ? esc(u.error) : 'Download and install it now') : ''}">${esc(t)}</button>`
+  const a = S.status?.autoMute;
+  if (a?.voiceProblem || !S.status && S.bot?.problem) list.push(['bad', 'Discord bot refused', 'home']);
+  else if (a?.voiceWarning) list.push(['', 'Round changes not heard', 'home']);
+  if (a?.liveProblem) list.push(['', 'Live message can\'t post', 'home']);
+  setHtml($('alerts'), list.map(([k, t, page, act]) => act ? `<button class="alert ${k}" data-app="${act}"${act === 'busy' ? ' disabled' : ''} title="${act === 'restart' ? 'Restart The Button now to use the new version' : act === 'update' ? esc(u.error || 'Download and install it now') : ''}">${esc(t)}</button>`
     : `<button class="alert ${k}" data-go="${page || 'settings'}">${esc(t)}</button>`).join(''));
 }
 
 // ---- Home: the lobby ----------------------------------------------------------------------
-// A switch's button: its word and its lit look.
-function lit(el, on, yes = 'On', no = 'Off') { el.textContent = on ? yes : no; el.classList.toggle('on', !!on); }
-function onOff(el, on, command) { lit(el, on); el.onclick = () => cmd(`${command} ${on ? 'off' : 'on'}`); }
-async function feed(on) {
-  const r = await api('POST', '/app/feed', { on: on ? 'true' : 'false' });
-  toast(r.replies && r.replies.length ? r.replies.join(' ') : 'Sent.');
-  refresh();
-}
-$('t-feed').addEventListener('click', () => feed(!(S.status && S.status.feed && S.status.feed.on)));
-$('feed-again').addEventListener('click', () => feed(true));
-$('round-next').addEventListener('click', () => cmd('r' + ((S.status?.round || 0) + 1)));
-$('round-set').addEventListener('click', () => { const n = parseInt($('round-input').value, 10); if (n > 0) cmd('r' + n); });
+// A switch's button (its words are On and Off, or none): pressing it sends the command for the other way.
+function onOff(id, on, command, ...words) { lit(id, on, ...words); $(id).onclick = () => cmd(`${command} ${on ? 'off' : 'on'}`); }
+const feed = async on => replied(await api('POST', '/app/feed', { on: String(on) }));
+listen('t-feed', 'click', () => feed(!S.status?.feed?.on));
+listen('feed-again', 'click', () => feed(true));
+listen('round-next', 'click', () => cmd('r' + ((S.status?.round || 0) + 1)));
+listen('round-set', 'click', () => { const n = parseInt($('round-input').value, 10); if (n > 0) cmd('r' + n); });
 // The one void reason box (in the Referee tab's top line) goes with every Void button on the page.
-$('void').addEventListener('click', () => { cmd(('void ' + $('ref-why').value).trim()); $('ref-why').value = ''; });
-$('unvoid').addEventListener('click', () => cmd('unvoid'));
-$('reset-lb').addEventListener('click', () => $('reset-confirm').hidden = false);
-$('reset-cancel').addEventListener('click', () => $('reset-confirm').hidden = true);
+listen('void', 'click', () => { cmd(('void ' + $('ref-why').value).trim()); $('ref-why').value = ''; });
+listen('unvoid', 'click', () => cmd('unvoid'));
+listen('reset-lb', 'click', () => $('reset-confirm').hidden = false);
+listen('reset-cancel', 'click', () => $('reset-confirm').hidden = true);
 const TITLES = { Menu: 'Main menu', Lobby: 'Lobby', Tasks: 'Tasks', Meeting: 'Discussion', GameOver: 'Game over' };
 
-let playersKey = '';
-// Host checklist: everything a lobby needs before a round, in one line.
+// Host authority, so players without the mod see the referee as dead: null for an older mod, which doesn't report it.
+const hostAuthority = st => typeof st.hostAuthority === 'object' ? st.hostAuthority : null;
+// Host checklist: everything a lobby needs before a round, in one line. Each: its words, its look, the page to go to, why.
 function renderChecks(st) {
-  const m = S.mod, s = S.setup, a = st.autoMute || {}, feed = st.feed || {}, ld = st.liveData || {}, sp = S.sendPage || {};
+  const m = S.mod, s = S.setup, a = st.autoMute || {}, feed = st.feed || {}, ld = st.liveData || {}, sp = S.sendPage;
   const players = (st.players || []).filter(p => !p.referee && !p.disconnected);
   const linked = players.filter(p => p.discordId).length;
   // Host authority switched on, but this lobby was hosted before it was: the referee looks alive to players without the mod.
-  const ha = st.hostAuthority && typeof st.hostAuthority === 'object' ? st.hostAuthority : null;
-  const haLate = !!(ha && st.refSlot && ha.on && ha.active === false && st.phase && st.phase !== 'Menu');
+  const ha = hostAuthority(st), code = s && !s.error, okIf = (ok, not) => ok ? 'ok' : not;
   const items = [
-    haLate && ['Referee', false, 'Restart hosting from the main menu so host authority takes effect', 'bad'],
-    ['Mod', m.installed && !needsRepair(m), needsRepair(m) ? 'Mod needs repair' : m.updateAvailable ? `Mod ${m.latest} is out` : 'Mod up to date', !m.updateAvailable && !needsRepair(m) ? 'ok' : 'warn', 'settings'],
-    ['Code', !!(s && !s.error), s && !s.error ? s.tournamentName : 'No setup code', s && !s.error ? 'ok' : 'bad', 'settings'],
-    st.mode === 'Tournament' && ['Round', st.round > 0, st.round > 0 ? `Round ${st.round}` : 'Round not set', st.round > 0 ? 'ok' : 'bad'],
-    a.configured && ['Voice', a.voiceConnected && !a.voiceProblem, a.voiceProblem ? 'Discord bot problem' : a.voiceConnected ? 'Discord voice connected' : 'Connecting to Discord', a.voiceProblem ? 'bad' : a.voiceConnected ? 'ok' : 'warn'],
-    a.configured && players.length > 0 && ['Links', linked === players.length, `${linked}/${players.length} linked`, linked === players.length ? 'ok' : 'warn'],
-    a.liveProblem && ['Live', false, 'Lobby message can\'t post', 'bad'],
+    ha?.on && ha.active === false && st.refSlot && st.phase && st.phase !== 'Menu' && ['Restart hosting from the main menu so host authority takes effect', 'bad'],
+    [needsRepair(m) ? 'Mod needs repair' : m.updateAvailable ? `Mod ${m.latest} is out` : 'Mod up to date', okIf(!m.updateAvailable && !needsRepair(m), 'warn'), 'settings'],
+    [code ? s.tournamentName : 'No setup code', okIf(code, 'bad'), 'settings'],
+    st.mode === 'Tournament' && [st.round > 0 ? `Round ${st.round}` : 'Round not set', okIf(st.round > 0, 'bad')],
+    a.configured && (a.voiceProblem ? ['Discord bot problem', 'bad'] : a.voiceConnected ? ['Discord voice connected', 'ok'] : ['Connecting to Discord', 'warn']),
+    a.configured && players.length > 0 && [`${linked}/${players.length} linked`, okIf(linked === players.length, 'warn')],
+    a.liveProblem && ['Lobby message can\'t post', 'bad'],
     feed.available && netCheck(),
-    feed.available && ['Video', !!feed.on, feed.on ? (sp.open ? 'Sending video' : 'Sending video (page not open yet)') : 'Not sending video', feed.on ? (sp.open ? 'ok' : 'warn') : 'off'],
-    ld.on && (ld.problem ? ['Data', false, 'Live data not posting', 'bad', null, 'Live data: ' + ld.problem]
-      : ld.ago == null ? ['Data', false, 'Live data: not posted yet', 'warn']
-      : ['Data', true, `Live data posted ${ld.ago < 60 ? ld.ago + ' s' : Math.round(ld.ago / 60) + ' min'} ago`, ld.ago < 180 ? 'ok' : 'warn']),
+    feed.available && (!feed.on ? ['Not sending video', 'off'] : sp.open ? ['Sending video', 'ok'] : ['Sending video (page not open yet)', 'warn']),
+    ld.on && (ld.problem ? ['Live data not posting', 'bad', null, ld.problem] : ld.ago == null ? ['Live data: not posted yet', 'warn']
+      : [`Live data posted ${ld.ago < 60 ? ld.ago + ' s' : Math.round(ld.ago / 60) + ' min'} ago`, okIf(ld.ago < 180, 'warn')]),
   ].filter(Boolean);
-  setHTML($('checks'), items.map(([k, , text, cls, go, why]) => `<span class="chk ${cls}"${go ? ` data-go="${go}"` : ''}${why ? ` title="${esc(why)}"` : ''}><i></i>${esc(text)}${why ? ` <span class="why">${esc(why.replace(/^Live data: /, ''))}</span>` : ''}</span>`).join(''));
+  setHtml($('checks'), items.map(([text, cls, go, why]) => `<span class="chk ${cls}"${go ? ` data-go="${go}"` : ''}${why ? ` title="Live data: ${esc(why)}"` : ''}><i></i>${esc(text)}${why ? ` <span class="why">${esc(why)}</span>` : ''}</span>`).join(''));
   if (sp.note && sp.note !== lastFeedNote) toast(sp.note);
   lastFeedNote = sp.note || '';
 }
 let lastFeedNote = '';
 // The last Check my connection, in the host checklist (Settings has the details, and runs it).
 function netCheck() {
-  const c = S.connCheck || {}, r = c.result;
-  if (c.running) return ['Net', false, 'Checking your connection…', 'warn', 'settings'];
-  if (!r) return ['Net', false, 'Connection not checked', 'warn', 'settings'];
-  const cls = r.level === 'good' || r.level === 'ok' ? 'ok' : r.level;
-  return ['Net', cls === 'ok', r.uploadText ? `Upload ${r.uploadText}` : 'Connection problem', cls, 'settings'];
+  const { running, result: r } = S.connCheck;
+  if (running || !r) return [running ? 'Checking your connection…' : 'Connection not checked', 'warn', 'settings'];
+  return [r.uploadText ? `Upload ${r.uploadText}` : 'Connection problem', r.level === 'good' ? 'ok' : r.level, 'settings'];
 }
-
-// What this window remembers (dismissed, folded, the tab picked); a window without storage remembers nothing.
-function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-function store(key, value) { try { localStorage.setItem(key, value); } catch (e) { } }
 
 // ---- Home: the mod's health (safe mode, a recent disconnect) ----------------------------------------
 const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 let dismissedDc = stored('dc-dismissed') || '';
+// One of Home's cards: a warning, what to do about it, or × to dismiss it.
+const homeCard = (look, title, text, acts) => `<div class="hcard${look}"><div><b>${title}</b><span>${text}</span></div>
+    <div class="acts">${acts}</div></div>`;
+const dismissX = (name, key) => `<button class="x" data-${name}="${esc(key)}" title="Dismiss">✕</button>`;
 function renderHealth() {
-  const h = S.health || {}, sm = h.safeMode, d = h.lastDisconnect, cards = [];
-  if (sm && sm.on) cards.push(`<div class="hcard bad"><div><b>${esc(sm.title)}</b><span>${esc(sm.say)}</span></div>
-    <div class="acts"><button class="b sm danger" data-safemode="off" title="Run the mod's in-game changes on this game version anyway (remembered for this version only; pressed during a game, from the next game)">Run normally anyway</button></div></div>`);
-  else if (sm && sm.overridden) cards.push(`<div class="hcard"><div><b>${esc(sm.title)}</b><span>${esc(sm.say)}</span></div>
-    <div class="acts"><button class="b sm" data-cmd="safemode on" title="Safe mode decides by itself again (pressed during a game, from the next game)">Back to automatic</button></div></div>`);
-  if (d && d.show && d.at !== dismissedDc) {
-    cards.push(`<div class="hcard${d.inGame ? ' bad' : ''}"><div><b>${esc(d.title)}</b><span>${esc(clock(d.at))}${d.minutesAgo > 0 ? ` (${d.minutesAgo} min ago)` : ''} · ${esc(d.explain)}</span></div>
-      <div class="acts"><button class="x" data-dc="${esc(d.at)}" title="Dismiss">✕</button></div></div>`);
-  }
-  setHTML($('health'), cards.join(''));
+  const { safeMode: sm, lastDisconnect: d } = S.health, cards = [];
+  if (sm?.on) cards.push(homeCard(' bad', esc(sm.title), esc(sm.say), '<button class="b sm danger" data-safemode="off" title="Run the mod\'s in-game changes on this game version anyway (remembered for this version only; pressed during a game, from the next game)">Run normally anyway</button>'));
+  else if (sm?.overridden) cards.push(homeCard('', esc(sm.title), esc(sm.say), '<button class="b sm" data-cmd="safemode on" title="Safe mode decides by itself again (pressed during a game, from the next game)">Back to automatic</button>'));
+  if (d?.show && d.at !== dismissedDc) cards.push(homeCard(d.inGame ? ' bad' : '', esc(d.title), dots(esc(clock(d.at)) + (d.minutesAgo > 0 ? ` (${d.minutesAgo} min ago)` : ''), esc(d.explain)), dismissX('dc', d.at)));
+  setHtml($('health'), cards.join(''));
 }
-$('health').addEventListener('click', e => {
-  const x = e.target.closest('[data-dc]');
-  if (x) { dismissedDc = x.dataset.dc; store('dc-dismissed', dismissedDc); renderHealth(); return; }
-  // Run normally anyway: a second click to be sure (Among Us may crash on a version the mod wasn't built for).
-  const b = e.target.closest('[data-safemode]');
-  if (!b) return;
-  if (!b._sure) {
-    b._sure = true; b.textContent = 'Sure? Click again';
-    setTimeout(() => { b._sure = false; b.textContent = 'Run normally anyway'; }, 5000);
-    return;
-  }
-  b._sure = false; b.textContent = 'Run normally anyway';
-  cmd('safemode off');
-});
+listenIn('health', 'click', '[data-dc]', x => { dismissedDc = x.dataset.dc; store('dc-dismissed', dismissedDc); renderHealth(); });
+// Run normally anyway: a second click to be sure (Among Us may crash on a version the mod wasn't built for).
+listenIn('health', 'click', '[data-safemode]', b => { if (sure(b)) cmd('safemode off'); });
 
 // ---- Home: the backup has games Among Us's folder doesn't; a damaged file was set aside ----------------
 let dismissedDamaged = stored('damaged-dismissed') || '';
 const when = t => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 function renderFiles() {
-  const b = S.backup, d = (S.damaged || [])[0], cards = [], one = b && b.missing === 1;
-  if (b && b.missing > 0 && S.game.found) cards.push(`<div class="hcard"><div><b>The backup has ${one ? 'a game' : b.missing + ' games'} that ${one ? 'isn\'t' : 'aren\'t'} in Among Us's folder</b><span>After reinstalling Among Us, say. Close Among Us and press Restore to put ${one ? 'it' : 'them'} back. Removed on purpose? Forget ${one ? 'it' : 'them'}.</span></div>
-    <div class="acts"><button class="b sm primary" data-backup="restore">Restore</button><button class="b sm" data-backup="forget" title="Take ${one ? 'it' : 'them'} out of the backup too">Forget</button></div></div>`);
-  if (d && d.kept !== dismissedDamaged) cards.push(`<div class="hcard"><div><b>A damaged file was set aside</b><span>${esc(d.whose)} ${esc(d.name)} couldn't be read (${esc(when(d.at))}). A copy is kept next to it as ${esc(d.kept)}, so nothing in it is lost.</span></div>
-    <div class="acts"><button class="x" data-damaged="${esc(d.kept)}" title="Dismiss">✕</button></div></div>`);
-  setHTML($('home-files'), cards.join(''));
+  const b = S.backup, d = S.damaged[0], cards = [], one = b?.missing === 1, them = one ? 'it' : 'them';
+  if (b?.missing > 0 && S.game.found) cards.push(homeCard('', `The backup has ${one ? 'a game' : b.missing + ' games'} that ${one ? 'isn\'t' : 'aren\'t'} in Among Us's folder`,
+    `After reinstalling Among Us, say. Close Among Us and press Restore to put ${them} back. Removed on purpose? Forget ${them}.`,
+    `<button class="b sm primary" data-backup="restore">Restore</button><button class="b sm" data-backup="forget" title="Take ${them} out of the backup too">Forget</button>`));
+  if (d && d.kept !== dismissedDamaged) cards.push(homeCard('', 'A damaged file was set aside',
+    `${esc(d.whose)} ${esc(d.name)} couldn't be read (${esc(when(d.at))}). A copy is kept next to it as ${esc(d.kept)}, so nothing in it is lost.`, dismissX('damaged', d.kept)));
+  setHtml($('home-files'), cards.join(''));
 }
-$('home-files').addEventListener('click', async e => {
-  const x = e.target.closest('[data-damaged]');
-  if (x) { dismissedDamaged = x.dataset.damaged; store('damaged-dismissed', dismissedDamaged); renderFiles(); return; }
-  const b = e.target.closest('[data-backup]');
-  if (!b) return;
+listenIn('home-files', 'click', '[data-damaged]', x => { dismissedDamaged = x.dataset.damaged; store('damaged-dismissed', dismissedDamaged); renderFiles(); });
+listenIn('home-files', 'click', '[data-backup]', async b => {
   // Forget: a second click to be sure (the backup's copies of those games go).
-  if (b.dataset.backup === 'forget' && !b._sure) {
-    b._sure = true; b.textContent = 'Sure? Click again';
-    setTimeout(() => { b._sure = false; b.textContent = 'Forget'; }, 5000);
-    return;
-  }
+  if (b.dataset.backup === 'forget' && !sure(b)) return;
   b.disabled = true;
-  try { const r = await api('POST', '/app/backup/' + b.dataset.backup); toast(r.message); refresh(); }
+  try { await post('/app/backup/' + b.dataset.backup); }
   catch (err) { toast('Couldn\'t reach The Button.'); }
   finally { b.disabled = false; }
 });
@@ -769,8 +737,8 @@ function renderTally() {
   const t = S.tally, el = $('tally');
   el.hidden = !t;
   if (!t) return;
-  el.className = 'tally ' + (t.state === 'pvw' ? 'pvw' : 'pgm');
-  setHTML(el, `<b>${esc(t.badge)}</b><span>${esc(t.text)}</span>${t.hint ? `<span class="hint">${esc(t.hint)}</span>` : ''}`);
+  setClass(el, 'tally ' + (t.state === 'pvw' ? 'pvw' : 'pgm'));
+  setHtml(el, `<b>${esc(t.badge)}</b><span>${esc(t.text)}</span>${t.hint ? `<span class="hint">${esc(t.hint)}</span>` : ''}`);
 }
 
 function renderHome() {
@@ -787,72 +755,58 @@ function renderHome() {
       : !S.mod.installed ? ['Mod not installed', 'Install the mod into Among Us from Settings (it takes a minute).']
       : needsRepair(S.mod) ? ['Mod needs repair', `The mod loader in the game folder is ${bits(S.mod.loaderArch)}; the newest Among Us needs the 64-bit one. Repair it in Settings.`]
       : null;
-    $('wait-title').textContent = fix ? fix[0] : 'Waiting for Among Us';
-    $('wait-say').textContent = fix ? fix[1] : 'Start Among Us and host a lobby: The Button connects on its own.';
-    const btn = $('wait-fix'), label = fix && fix[3] || 'Open Settings';
-    btn.hidden = !fix;
-    btn.dataset.go = fix && fix[2] || 'settings';
-    if (btn.textContent !== label) btn.textContent = label;
+    const [title, say, page = 'settings', label = 'Open Settings'] = fix || ['Waiting for Among Us', 'Start Among Us and host a lobby: The Button connects on its own.'];
+    setText($('wait-title'), title);
+    setText($('wait-say'), say);
+    $('wait-fix').hidden = !fix;
+    $('wait-fix').dataset.go = page;
+    setText($('wait-fix'), label);
     document.querySelector('#home-wait .loader').hidden = !!fix;
     // The bot is The Button's: online while it's open, before Among Us starts.
-    const b = S.bot || {};
+    const b = S.bot, [cls, text] = b.problem ? ['bad', b.problem] : b.connected ? ['ok', `Discord bot online${b.name ? ': ' + b.name : ''}`] : ['warn', 'Connecting the Discord bot…'];
     $('wait-bot').hidden = !b.configured;
-    if (b.configured) {
-      const [cls, text] = b.problem ? ['bad', b.problem] : b.connected ? ['ok', `Discord bot online${b.name ? ': ' + b.name : ''}`] : ['warn', 'Connecting the Discord bot…'];
-      setHTML($('wait-bot'), `<span class="chk ${cls}"><i></i>${esc(text)}</span>`);
-    }
+    setHtml($('wait-bot'), `<span class="chk ${cls}"><i></i>${esc(text)}</span>`);
     return;
   }
   renderHealth();
   $('phase-title').textContent = TITLES[st.phase] || st.phase;
   const facts = [['Lobby', st.lobby || '—'], ['Code', st.lobbyCode || '—'], st.server && ['Server', st.server], ['Map', st.map || '—'], st.mode === 'Tournament' && ['Round', st.round || '—'], ['Players', st.players.filter(p => !p.referee).length]].filter(Boolean);
-  setHTML($('facts'), facts.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join(''));
+  setHtml($('facts'), facts.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join(''));
   renderChecks(st);
   $('round-card').hidden = st.mode !== 'Tournament';
   $('round-line').textContent = st.round ? `Round ${st.round}: ${st.gamesThisRound} of ${st.gamesPerRound} games played.` : 'No round yet: start round 1 before the first game.';
-  onOff($('t-lock'), st.lock.on, 'lock'); $('t-lock').disabled = !st.lock.available;
-  onOff($('t-refslot'), st.refSlot, 'refslot');
-  // Host authority: so players without the mod see the referee as dead. It only takes effect when hosting
-  // starts from the main menu. An older mod doesn't report it, and doesn't get the switch.
-  // (While it hasn't taken effect yet in a lobby with the referee slot, the checklist above says so.)
-  const ha = st.hostAuthority && typeof st.hostAuthority === 'object' ? st.hostAuthority : null;
+  onOff('t-lock', st.lock.on, 'lock', 'On', 'Off'); $('t-lock').disabled = !st.lock.available;
+  onOff('t-refslot', st.refSlot, 'refslot', 'On', 'Off');
+  // It only takes effect when hosting starts from the main menu (the checklist above says so while it hasn't yet).
+  const ha = hostAuthority(st);
   $('hostauth-row').hidden = !ha;
-  if (ha) onOff($('t-hostauth'), !!ha.on, 'hostauth');
-  onOff($('t-overlay'), st.overlay.on, 'overlay');
+  onOff('t-hostauth', ha?.on, 'hostauth', 'On', 'Off');
+  onOff('t-overlay', st.overlay.on, 'overlay', 'On', 'Off');
   const feed = st.feed || {};
   $('feed-row').hidden = !feed.available;
-  lit($('t-feed'), feed.on);
+  lit('t-feed', feed.on, 'On', 'Off');
   $('feed-again').hidden = !feed.on;
   // What to pick on the send page: the Among Us window (the lobby voice brings the game sound) or the entire screen.
-  const sh = S.share || {}, start = 'Opens a private VDO.Ninja page in your browser: ';
-  setHTML($('feed-line'), start + (sh.mode === 'screen'
+  const sh = S.share;
+  setHtml($('feed-line'), 'Opens a private VDO.Ninja page in your browser: ' + (sh.mode === 'screen'
     ? (sh.voiceOn ? 'pick <b>Entire screen</b> (leave Share system audio unticked: The Button sends the game sound and lobby voice)' : 'pick <b>Entire screen</b> and tick <b>Share system audio</b> for the game sound')
     : (sh.voiceOn ? 'pick the <b>Among Us window</b> (Window tab). The Button sends the game sound and lobby voice' : 'pick the <b>Among Us window</b> (Window tab) and tick <b>Send lobby voice</b> there for the game sound'))
     + (sh.low ? ', at lower quality' : '') + '. Leave the tab open.');
   $('overlay-url').textContent = st.overlay.on ? st.overlay.url : '';
-  lit($('t-lead'), st.lead, 'Yes', 'Take over'); $('t-lead').disabled = st.lead || !st.shared;
-  $('t-lead').onclick = () => cmd('lead');
-
+  lit('t-lead', st.lead, 'Yes', 'Take over'); $('t-lead').disabled = st.lead || !st.shared;
   renderAutomute(st);
   renderNotices(st);
-
-  // Rebuild the player cards only when they change.
-  const key = JSON.stringify(st.players.map(p => [p.name, p.color, p.dead, p.disconnected, p.discordId, p.discordName, p.isHost, p.referee, p.voice]));
-  if (key === playersKey) return;
-  playersKey = key;
-  $('players').innerHTML = st.players.length ? st.players.map(p => `<div class="pl${p.dead || p.disconnected ? ' dead' : ''}">
+  setHtml($('players'), st.players.map(p => `<div class="pl${p.dead || p.disconnected ? ' dead' : ''}">
       <img src="${head(p.color)}" alt="">
-      <div style="min-width:0"><div class="nm">${esc(p.name)}${p.isHost ? ' <span class="pill">you</span>' : ''}${p.referee ? ' <span class="pill">ref</span>' : ''}${p.disconnected ? ' <span class="pill">left</span>' : ''}</div>
+      <div style="min-width:0"><div class="nm">${esc(p.name)}${[p.isHost && 'you', p.referee && 'ref', p.disconnected && 'left'].filter(Boolean).map(t => ` <span class="pill">${t}</span>`).join('')}</div>
         <button class="dc${p.discordId ? '' : ' none'}" data-link="${p.playerId}" title="Link to a Discord account">${p.discordId ? '@' + esc(p.discordName || p.discordId) : 'Link'}</button></div>
-      ${p.voice ? `<span class="voice ${p.voice}" title="${p.voice}">${VOICE[p.voice]}</span>` : '<span></span>'}</div>`).join('')
-    : '<p class="empty">Nobody in the lobby yet.</p>';
-  $('players').querySelectorAll('[data-link]').forEach(b => b.onclick = () => startLink(+b.dataset.link));
+      ${p.voice ? `<span class="voice ${p.voice}" title="${p.voice}">${VOICE[p.voice]}</span>` : '<span></span>'}</div>`).join('') || '<p class="empty">Nobody in the lobby yet.</p>');
 }
 
 // Linking from the app: "@" is filled in, the host types the rest of the Discord name.
 let linking = null;
-function startLink(id) {
-  const p = S.status.players.find(x => x.playerId === id);
+listenIn('players', 'click', '[data-link]', b => {
+  const id = +b.dataset.link, p = S.status.players.find(x => x.playerId === id);
   if (!p) return;
   linking = id;
   $('link-who').innerHTML = `<img src="${head(p.color)}" alt="" style="width:22px;height:22px;vertical-align:middle"> ${esc(p.name)}`;
@@ -861,7 +815,7 @@ function startLink(id) {
   $('link-unlink').hidden = !p.discordId;
   $('link-row').hidden = false;
   box.focus(); box.setSelectionRange(1, 1);
-}
+});
 function stopLink() { linking = null; $('link-row').hidden = true; }
 $('link-name').oninput = e => { if (!e.target.value.startsWith('@')) { e.target.value = '@' + e.target.value.replace(/^@*/, ''); } };
 $('link-name').onkeydown = e => { if (e.key === 'Escape') stopLink(); };
@@ -876,29 +830,23 @@ $('link-row').onsubmit = async e => {
 };
 
 // ---- Warnings from the game (a player left, extra game, settings put back…) --------------------
-let dismissedNotice = +stored('notice-dismissed') || 0;
-function dismissNotices(upTo) {
-  dismissedNotice = Math.max(dismissedNotice, upTo);
-  store('notice-dismissed', String(dismissedNotice));
-  noticesKey = ''; renderNotices(S.status);
-}
-let noticesKey = '', noticesOpen = false;
+let dismissedNotice = +stored('notice-dismissed') || 0, noticesOpen = false;
 function renderNotices(st) {
   // One line with the newest; "N more" opens the rest. Keeps Home on one screen.
-  const all = (st && st.notices || []).filter(n => n.id > dismissedNotice).reverse();
-  const key = JSON.stringify([all.map(n => n.id), noticesOpen]);
-  if (key === noticesKey) return;
-  noticesKey = key;
+  const all = (st?.notices || []).filter(n => n.id > dismissedNotice).reverse(), many = all.length > 1;
   if (!all.length) noticesOpen = false;
-  const shown = noticesOpen ? all : all.slice(0, 1);
   $('notices').hidden = !all.length;
   $('notices').classList.toggle('open', noticesOpen);
-  $('notices').innerHTML = shown.map((n, i) => `<div class="notice"><span class="when">${clock(n.at)}</span><span class="txt" title="${esc(n.text)}">${esc(n.text)}</span>`
-    + (i === 0 && all.length > 1 ? `<button class="more" data-more>${noticesOpen ? 'Show less' : `${all.length - 1} more`}</button>` : '<span></span>')
-    + `<button title="${i === 0 && all.length > 1 ? 'Dismiss all' : 'Dismiss'}" data-dismiss="${i === 0 ? all[0].id : n.id}">✕</button></div>`).join('');
-  $('notices').querySelectorAll('[data-dismiss]').forEach(b => b.onclick = () => dismissNotices(+b.dataset.dismiss));
-  $('notices').querySelectorAll('[data-more]').forEach(b => b.onclick = () => { noticesOpen = !noticesOpen; noticesKey = ''; renderNotices(S.status); });
+  setHtml($('notices'), all.slice(0, noticesOpen ? undefined : 1).map((n, i) => `<div class="notice"><span class="when">${clock(n.at)}</span><span class="txt" title="${esc(n.text)}">${esc(n.text)}</span>`
+    + (!i && many ? `<button class="more" data-more>${noticesOpen ? 'Show less' : `${all.length - 1} more`}</button>` : '<span></span>')
+    + `<button title="${!i && many ? 'Dismiss all' : 'Dismiss'}" data-dismiss="${n.id}">✕</button></div>`).join(''));
 }
+listenIn('notices', 'click', '[data-dismiss]', b => {
+  dismissedNotice = Math.max(dismissedNotice, +b.dataset.dismiss);
+  store('notice-dismissed', dismissedNotice);
+  renderNotices(S.status);
+});
+listenIn('notices', 'click', '[data-more]', () => { noticesOpen = !noticesOpen; renderNotices(S.status); });
 
 // ---- Automute (on Home) --------------------------------------------------------------------
 const VOICE = {
@@ -906,12 +854,10 @@ const VOICE = {
   deafened: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffb86b" stroke-width="2.4" stroke-linecap="round"><path d="M4 14v-2a8 8 0 0 1 14.3-4.9M20 12v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/><path d="M3 3l18 18"/></svg>',
   open: '<svg viewBox="0 0 24 24" fill="none" stroke="#7ee2b0" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
 };
-function roundBtn(el, on, command) { el.classList.toggle('on', on); el.onclick = () => cmd(`${command} ${on ? 'off' : 'on'}`); }
 function renderAutomute(st) {
   const a = st.autoMute, linked = st.players.filter(p => p.discordId).length;
-  $('mute-problem').hidden = !a.voiceProblem && !a.voiceWarning && !a.liveProblem;
-  $('mute-problem').className = 'note ' + (a.voiceProblem ? 'bad' : 'warn');
-  $('mute-problem').textContent = a.voiceProblem || a.liveProblem || a.voiceWarning || '';
+  showLine('mute-problem', a.voiceProblem || a.liveProblem || a.voiceWarning);
+  setClass($('mute-problem'), 'note mt8 fs13 ' + (a.voiceProblem ? 'bad' : 'warn'));
   $('mute-say').textContent = !a.configured ? 'Off: it needs a Discord bot. Add one in Settings → Your Discord, or use a setup code with a bot in it.'
     : a.voiceProblem ? 'Not working: see below.'
     : !a.enabled ? 'Off: the bot won\'t touch anyone\'s voice (players can use AutoMuteUs). Stays off until you turn it on.'
@@ -919,55 +865,40 @@ function renderAutomute(st) {
     : a.refereeMode ? 'Referee mode: only referees can talk.'
     : `${linked} of ${st.players.length} linked${linked < st.players.length ? ' · the rest type /link in Discord' : ''}`;
   $('mute-controls').hidden = !a.configured;
-  if (a.configured) {
-    roundBtn($('m-enabled'), a.enabled, 'automute');
-    roundBtn($('m-ref'), a.refereeMode, 'ref');
-    roundBtn($('m-spec'), a.muteSpectators, 'spectators');
-  }
+  onOff('m-enabled', a.enabled, 'automute');
+  onOff('m-ref', a.refereeMode, 'ref');
+  onOff('m-spec', a.muteSpectators, 'spectators');
 }
 
 // ---- Points (on the Referee tab): one table at a time, a tab for each -------------------------------
-let pointsKey = '', ptsTab = +stored('ref-pts-tab') || 0;
-$('pts-tabs').addEventListener('click', e => {
-  const b = e.target.closest('[data-ptab]'); if (!b) return;
+let ptsTab = +stored('ref-pts-tab') || 0;
+listenIn('pts-tabs', 'click', '[data-ptab]', b => {
   ptsTab = +b.dataset.ptab;
-  store('ref-pts-tab', String(ptsTab));
+  store('ref-pts-tab', ptsTab);
   renderPoints();
 });
 function renderPoints() {
-  const pts = S.status && S.status.points, key = JSON.stringify([pts || null, ptsTab]);
-  if (key === pointsKey) return;
-  pointsKey = key;
-  const secs = pts && pts.sections || [];
-  if (!secs.length) {
-    $('pts-tabs').innerHTML = ''; $('pts-note').textContent = ''; $('pts-note').title = '';
-    $('points-list').innerHTML = `<p class="empty">${S.status ? 'No games yet.' : 'Start Among Us with the mod to see the points.'}</p>`;
-    return;
-  }
-  const i = Math.min(ptsTab, secs.length - 1), sec = secs[i];
+  const pts = S.status?.points, secs = pts?.sections || [], i = Math.min(ptsTab, secs.length - 1), sec = secs[i];
   // "Round 2 · LJ's lobby" → "LJ's lobby", "Round 2 · every lobby" → "Every lobby", "Running total".
   const label = t => { const s = String(t).replace(/^Round \d+ · /, ''); return s.charAt(0).toUpperCase() + s.slice(1); };
-  $('pts-tabs').innerHTML = secs.length > 1 ? secs.map((s, k) => `<button class="b sm${k === i ? ' on' : ''}" data-ptab="${k}" title="${esc(s.title)}">${esc(label(s.title))}</button>`).join('') : '';
-  const note = `${sec.title}: ${sec.note}` + (pts.voided ? ` ${pts.voided} voided game${pts.voided === 1 ? '' : 's'} left out.` : '');
-  $('pts-note').textContent = note; $('pts-note').title = note;
+  setHtml($('pts-tabs'), secs.length > 1 ? secs.map((s, k) => `<button class="b sm${k === i ? ' on' : ''}" data-ptab="${k}" title="${esc(s.title)}">${esc(label(s.title))}</button>`).join('') : '');
+  setText($('pts-note'), sec ? `${sec.title}: ${sec.note}` + (pts.voided ? ` ${pts.voided} voided game${pts.voided === 1 ? '' : 's'} left out.` : '') : '');
+  $('pts-note').title = $('pts-note').textContent;
   // Columns that don't fit (see the container rules) are still in each row's tooltip.
-  $('points-list').innerHTML = sec.rows.length ? `<table class="pts"><thead><tr><th></th><th class="l">Player</th><th>Points</th>${sec.withTotal ? '<th>Total</th>' : ''}<th class="x2">Games</th><th>W-L</th><th class="x">Imp wins</th><th class="x">Kills</th><th class="x">Votes</th></tr></thead><tbody>
+  setHtml($('points-list'), !sec ? `<p class="empty">${S.status ? 'No games yet.' : 'Start Among Us with the mod to see the points.'}</p>` : sec.rows.length ? `<table class="pts"><thead><tr><th></th><th class="l">Player</th><th>Points</th>${sec.withTotal ? '<th>Total</th>' : ''}<th class="x2">Games</th><th>W-L</th><th class="x">Imp wins</th><th class="x">Kills</th><th class="x">Votes</th></tr></thead><tbody>
     ${sec.rows.map(r => `<tr class="${r.advancing ? 'up' : ''}${sec.cut && r.rank === sec.cut ? ' cut' : ''}" title="${esc(`Games ${r.games} · impostor wins ${r.impostor} · kills ${r.kills} · votes ${r.votes}`)}"><td class="rk">${r.rank}</td>
       <td class="l"><div class="nm"><img src="${head(r.color)}" alt=""><span>${esc(r.name)}</span>${r.discord ? `<span class="at">@${esc(r.discord)}</span>` : ''}</div></td>
       <td class="big">${r2(r.points)}</td>${sec.withTotal ? `<td>${r2(r.total)}</td>` : ''}<td class="x2">${r.games}</td><td>${r.wins}-${r.losses}</td><td class="x">${esc(r.impostor)}</td><td class="x">${r.kills}</td><td class="x">${esc(r.votes)}</td></tr>`).join('')}
-    </tbody></table>` : '<p class="empty">No counted games yet.</p>';
+    </tbody></table>` : '<p class="empty">No counted games yet.</p>');
 }
 
 // ---- Referee: games waiting for Submit, every game's void, points changes, reset --------------
-let gamesKey = '';
 const r2 = v => (Math.round(v * 100) / 100).toString();
 const r3 = v => Math.round(v * 1000) / 1000;
 const pn = v => (v > 0 ? '+' : '') + r3(v);
 // A referee change: any positive amount with up to 3 significant figures (0.125, 1.25, 12.5, 125). Empty means 1.
 function refAmount(text) {
-  const t = String(text || '').trim().replace(',', '.');
-  if (!t) return 1;
-  const n = Number(t);
+  const n = Number(text.trim().replace(',', '.') || 1);
   return n > 0 && n <= 1000 && Number(n.toPrecision(3)) === n ? n : null;
 }
 const BAD_AMOUNT = 'Use a number above 0 with up to 3 significant figures, e.g. 0.125, 1.25, 12.5 or 125.';
@@ -981,93 +912,77 @@ function winLine(g, short) {
 // An amount box: which game and player it's for (the same key as in amounts).
 const amtKey = el => el.closest('[data-game]').dataset.game + '|' + el.closest('[data-key]').dataset.key;
 function renderGames() {
-  const st = S.status, G = st && st.games;
-  const waiting = (G && G.waiting) || [], recent = (G && G.recent) || [];
-  $('nav-waiting').hidden = !waiting.length;
-  $('nav-waiting').textContent = waiting.length;
+  const st = S.status, G = st?.games;
+  const waiting = G?.waiting || [], recent = G?.recent || [];
+  showLine('nav-waiting', waiting.length);
   $('ref-now').hidden = !st;
-  const lg = st && st.lastGame;
-  $('game-line').textContent = !st ? 'Among Us isn\'t running with the mod: games show here once it is.'
-    : st.inGame ? 'A game is running.' : lg ? `Last game ${lg.name}: ${lg.voided ? 'VOID' : lg.winner ? lg.winner + ' win' : 'no result'}.` : 'No game yet.';
-  const key = JSON.stringify(G || null);
-  if (key === gamesKey) return;
-  gamesKey = key;
+  const lg = st?.lastGame;
+  setText($('game-line'), !st ? 'Among Us isn\'t running with the mod: games show here once it is.'
+    : st.inGame ? 'A game is running.' : lg ? `Last game ${lg.name}: ${lg.voided ? 'VOID' : lg.winner ? lg.winner + ' win' : 'no result'}.` : 'No game yet.');
   // Results that aren't held (no results channel, or the code turns checking off) post as each game ends.
-  $('points-sub').textContent = G && G.holds === false ? 'Not held for Submit: games post as they end.' : '';
+  setText($('points-sub'), G?.holds === false ? 'Not held for Submit: games post as they end.' : '');
   $('ref-wait').hidden = !waiting.length;
-  $('ref-wait-n').textContent = waiting.length;
-  $('ref-verify-all').textContent = `Submit all ${waiting.length}`;
+  setText($('ref-wait-n'), String(waiting.length));
+  setText($('ref-verify-all'), `Submit all ${waiting.length}`);
   $('ref-verify-all').hidden = waiting.length < 2;
   // Drawn again while an amount is being typed: the box keeps its focus and the caret stays where it was.
-  const f = document.activeElement, typing = f && f.matches && f.matches('.wp input.amt') ? { key: amtKey(f), from: f.selectionStart, to: f.selectionEnd } : null;
-  $('ref-wait-list').innerHTML = waiting.map(g => `<div class="wg${g.voided ? ' voided' : ''}" data-game="${esc(g.name)}">
+  const f = document.activeElement, typing = f?.matches('.wp input.amt') && { key: amtKey(f), from: f.selectionStart, to: f.selectionEnd };
+  const list = $('ref-wait-list'), drawn = list._h;
+  setHtml(list, waiting.map(g => `<div class="wg${g.voided ? ' voided' : ''}" data-game="${esc(g.name)}">
     <div class="wg-h"><b>Game ${esc(g.name)}</b>${g.round ? `<span class="pill">Round ${g.round}</span>` : ''}${winLine(g)}<span class="muted">${esc(g.map)} · ${Math.round(g.minutes)} min</span>
-      ${g.settingsIssues && g.settingsIssues.length ? `<span class="pill bad" title="${esc(g.settingsIssues.join(', '))}">Wrong settings</span>` : ''}
+      ${g.settingsIssues?.length ? `<span class="pill bad" title="${esc(g.settingsIssues.join(', '))}">Wrong settings</span>` : ''}
       <span class="wg-acts">${voidButton(g)}
       <button class="b sm primary" data-gact="verify">${g.voided ? 'Done (stays off Discord)' : 'Submit points'}</button></span></div>
     <div class="wg-p">${g.players.map(p => `<div class="wp${p.impostor ? ' imp' : ''}" data-key="${esc(p.key)}">
       <img src="${head(p.color)}" alt="" title="${p.impostor ? 'Impostor' : 'Crewmate'}"><span class="nm" title="${esc(p.name)}${p.impostor ? ' (impostor)' : ''}">${esc(p.name)}</span>
       <span class="pt" title="${esc(p.lines.map(l => `${pn(l.points)}  ${l.rule}`).join('\n'))}">${r3(p.points)}</span>
-      <input class="amt" inputmode="decimal" placeholder="1" title="Points to add or take away: any amount up to 3 significant figures" value="${esc(amounts[g.name + '|' + p.key] || '')}" aria-label="Points for ${esc(p.name)}">
+      <input class="amt" inputmode="decimal" placeholder="1" title="Points to add or take away: any amount up to 3 significant figures" aria-label="Points for ${esc(p.name)}">
       <button class="b step" data-step="-1" title="Take these points away">−</button>
-      <button class="b step" data-step="1" title="Add these points">+</button></div>`).join('')}</div></div>`).join('');
-  if (typing) {
-    const box = [...$('ref-wait-list').querySelectorAll('input.amt')].find(b => amtKey(b) === typing.key);
-    if (box) { box.focus(); try { box.setSelectionRange(typing.from, typing.to); } catch (e) { } }
+      <button class="b step" data-step="1" title="Add these points">+</button></div>`).join('')}</div></div>`).join(''));
+  if (list._h !== drawn) for (const box of list.querySelectorAll('input.amt')) {
+    const key = amtKey(box);
+    box.value = amounts[key] || '';
+    if (key === typing?.key) { box.focus(); box.setSelectionRange(typing.from, typing.to); }
   }
-  $('ref-games-n').textContent = recent.length || '';
-  $('ref-games').innerHTML = recent.length ? recent.map(g => {
+  setText($('ref-games-n'), String(recent.length || ''));
+  setHtml($('ref-games'), recent.map(g => {
     const at = new Date(g.ended).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     return `<tr class="${g.voided ? 'voided' : ''}" data-game="${esc(g.name)}">
       <td><b>${esc(g.name)}</b>${g.round ? ` <span class="muted">R${g.round}</span>` : ''}</td><td>${winLine(g, true)}</td>
       <td class="muted when" title="${esc(g.map)} · ${esc(at)}">${esc(g.map)} · ${esc(at)}</td>
       <td class="act">${voidButton(g)}</td></tr>`;
-  }).join('')
-    : `<tr><td class="empty">${waiting.length ? 'Sent games show here.' : 'No games yet. Each game you host shows up here when it ends.'}</td></tr>`;
+  }).join('') || `<tr><td class="empty">${waiting.length ? 'Sent games show here.' : 'No games yet. Each game you host shows up here when it ends.'}</td></tr>`);
 }
-document.addEventListener('click', e => {
-  const act = e.target.closest('[data-gact]');
-  if (act) {
-    const name = act.closest('[data-game]').dataset.game, a = act.dataset.gact;
-    const why = a === 'voidgame' ? ' ' + $('ref-why').value.trim() : '';
-    cmd(`${a} ${name}${why}`.trim());
-    if (a === 'voidgame') $('ref-why').value = '';
-    return;
-  }
-  const step = e.target.closest('[data-step]');
-  if (step) {
-    const name = step.closest('[data-game]').dataset.game, row = step.closest('[data-key]'), key = row.dataset.key;
-    const box = row.querySelector('.amt'), n = refAmount(box.value);
-    if (n === null) { box.classList.add('bad'); box.focus(); return toast(BAD_AMOUNT); }
-    delete amounts[name + '|' + key];
-    box.value = '';
-    cmd(`adjust ${name} ${key} ${step.dataset.step < 0 ? '-' : ''}${n}`);
-  }
+listenIn('points', 'click', '[data-gact]', b => {
+  const name = b.closest('[data-game]').dataset.game, act = b.dataset.gact, voids = act === 'voidgame';
+  cmd(`${act} ${name} ${voids ? $('ref-why').value.trim() : ''}`.trim());
+  if (voids) $('ref-why').value = '';
 });
-document.addEventListener('input', e => {
-  if (!e.target.matches('.wp input.amt')) return;
-  e.target.classList.remove('bad');
-  amounts[amtKey(e.target)] = e.target.value;
+listenIn('ref-wait-list', 'click', '[data-step]', step => {
+  const name = step.closest('[data-game]').dataset.game, row = step.closest('[data-key]'), { key } = row.dataset;
+  const box = row.querySelector('.amt'), n = refAmount(box.value);
+  if (n === null) { box.classList.add('bad'); box.focus(); return toast(BAD_AMOUNT); }
+  delete amounts[amtKey(box)];
+  box.value = '';
+  cmd(`adjust ${name} ${key} ${step.dataset.step < 0 ? '-' : ''}${n}`);
 });
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Enter' || !e.target.matches('.wp input.amt')) return;
-  toast('Press + to add the points or − to take them away.');
-});
-$('ref-verify-all').addEventListener('click', () => cmd('verify all'));
+listenIn('ref-wait-list', 'input', '.amt', box => { box.classList.remove('bad'); amounts[amtKey(box)] = box.value; });
+listenIn('ref-wait-list', 'keydown', '.amt', (box, e) => { if (e.key === 'Enter') toast('Press + to add the points or − to take them away.'); });
+listen('ref-verify-all', 'click', () => cmd('verify all'));
 // Reset points…: opens (or closes again) a small box under the top line; Escape closes it too.
-$('reset-pts').addEventListener('click', () => {
+listen('reset-pts', 'click', () => {
   const c = $('reset-pts-confirm');
-  if (!c.hidden) { c.hidden = true; return; }
-  c.hidden = false; $('reset-pts-word').value = ''; $('reset-pts-go').disabled = true; $('reset-pts-word').focus();
+  c.hidden = !c.hidden;
+  if (!c.hidden) { $('reset-pts-word').value = ''; $('reset-pts-go').disabled = true; $('reset-pts-word').focus(); }
 });
-$('reset-pts-confirm').addEventListener('keydown', e => { if (e.key === 'Escape') $('reset-pts-confirm').hidden = true; });
-$('reset-pts-cancel').addEventListener('click', () => $('reset-pts-confirm').hidden = true);
-$('reset-pts-word').addEventListener('input', e => $('reset-pts-go').disabled = e.target.value.trim().toUpperCase() !== 'RESET');
-$('reset-pts-go').addEventListener('click', () => { $('reset-pts-confirm').hidden = true; cmd('resetpoints'); });
+listen('reset-pts-confirm', 'keydown', e => { if (e.key === 'Escape') $('reset-pts-confirm').hidden = true; });
+listen('reset-pts-cancel', 'click', () => $('reset-pts-confirm').hidden = true);
+listen('reset-pts-word', 'input', e => $('reset-pts-go').disabled = e.target.value.trim().toUpperCase() !== 'RESET');
+listen('reset-pts-go', 'click', () => { $('reset-pts-confirm').hidden = true; cmd('resetpoints'); });
 
 // ---- Organiser (administration code) -------------------------------------------------------------
-let ORG = null, orgKey = '', showRoles = false;
-$('org-roles').addEventListener('change', e => { showRoles = e.target.checked; orgKey = ''; renderOrganiser(); });
+let ORG = null, showRoles = false;
+listen('org-roles', 'change', e => { showRoles = e.target.checked; renderOrganiser(); });
 const PHASE_NAMES = { Lobby: 'Lobby', Tasks: 'In game', Meeting: 'Meeting', GameOver: 'Game over', Menu: 'Closed' };
 let orgLoading = false;
 async function loadOrganiser() {
@@ -1082,24 +997,25 @@ async function loadOrganiser() {
 // The results-channel tools on the Referee tab: for whoever has the administration code (lobbies come from the
 // Organiser's data, loaded when the tab opens, the section unfolds or the lobby list is picked).
 function renderReferee() {
-  $('home-ref').hidden = !(S && S.admin);
+  $('home-ref').hidden = !S?.admin;
   // On an organiser's PC it's the Referee tab's main part: open, unless it was folded before.
-  if (S && S.organiserPc && stored('ref-tools-open') === null && !$('home-ref').open) $('home-ref').open = true;
+  if (S?.organiserPc && stored('ref-tools-open') === null && !$('home-ref').open) $('home-ref').open = true;
   if (!ORG) return;
-  const sel = $('adj-lobby'), cur = sel.value, labels = ORG.lobbies.map(l => l.label);
-  if (sel.dataset.labels !== labels.join('|')) { sel.dataset.labels = labels.join('|'); sel.innerHTML = labels.map(l => `<option>${esc(l)}</option>`).join(''); if (cur) sel.value = cur; }
+  const sel = $('adj-lobby'), cur = sel.value;
+  setHtml(sel, ORG.lobbies.map(l => `<option>${esc(l.label)}</option>`).join(''));
+  if (cur) sel.value = cur;
 }
 // Folded or open as it was left.
 $('home-ref').open = stored('ref-tools-open') === '1';
-$('home-ref').addEventListener('toggle', () => {
+listen('home-ref', 'toggle', () => {
   store('ref-tools-open', $('home-ref').open ? '1' : '0');
   if ($('home-ref').open) loadOrganiser();
 });
-$('adj-lobby').addEventListener('focus', loadOrganiser);
+listen('adj-lobby', 'focus', loadOrganiser);
 let awardsScope = 'round';
-document.querySelectorAll('[data-awards]').forEach(b => b.addEventListener('click', () => { awardsScope = b.dataset.awards; orgKey = ''; renderOrganiser(); }));
-function awardsList() { const a = ORG && ORG.awards; return a ? (awardsScope === 'round' && a.round ? a.round : a.all) : null; }
-$('aw-copy').addEventListener('click', async () => {
+document.querySelectorAll('[data-awards]').forEach(b => b.addEventListener('click', () => { awardsScope = b.dataset.awards; renderOrganiser(); }));
+function awardsList() { const a = ORG?.awards; return a ? (awardsScope === 'round' && a.round ? a.round : a.all) : null; }
+listen('aw-copy', 'click', async () => {
   const list = awardsList(); if (!list) return;
   const text = `**${ORG.tournament} awards${awardsScope === 'round' && ORG.awards.round ? ` · round ${ORG.standingsRound}` : ''}**\n` + list.filter(c => c.top.length)
     .map(c => `${c.title}: ${c.top.map((p, i) => `${i === 0 ? '**' + p.name + '**' : p.name} (${p.value})`).join(', ')}`).join('\n');
@@ -1107,53 +1023,44 @@ $('aw-copy').addEventListener('click', async () => {
 });
 // Every change is sent as its fields ({ kind, game, player… }): The Button builds the command and posts it in the
 // results channel as the administration bot. Nobody types a command.
-async function orgDo(change) { const r = await api('POST', '/app/admin/command', change); toast(r.message); return r; }
+const orgDo = change => tell('/app/admin/command', change);
 function orgAdjust(sign) {
-  const who = $('adj-player').value.trim(), raw = $('adj-points').value.trim(), n = raw ? refAmount(raw) : null;
+  const who = $('adj-player').value.trim(), raw = $('adj-points').value.trim(), n = refAmount(raw);
   if (!who || !raw) return toast('Pick the player and the points.');
   if (n === null) return toast(BAD_AMOUNT);
   const lobby = $('adj-lobby').value, no = $('adj-game').value.trim();
   orgDo({ kind: 'adjust', game: lobby && no ? `${lobby}-${no}` : lobby, player: who, points: sign + n, reason: $('adj-reason').value.trim() });
   $('adj-points').value = '';
 }
-$('adj-plus').addEventListener('click', () => orgAdjust('+'));
-$('adj-minus').addEventListener('click', () => orgAdjust('-'));
-$('void-go').addEventListener('click', () => { const g = $('void-game').value.trim(); if (g) orgDo({ kind: 'void', game: g, reason: $('void-why').value.trim() }); });
-$('unvoid-go').addEventListener('click', () => { const g = $('void-game').value.trim(); if (g) orgDo({ kind: 'unvoid', game: g }); });
+listen('adj-plus', 'click', () => orgAdjust('+'));
+listen('adj-minus', 'click', () => orgAdjust('-'));
+listen('void-go', 'click', () => { const g = $('void-game').value.trim(); if (g) orgDo({ kind: 'void', game: g, reason: $('void-why').value.trim() }); });
+listen('unvoid-go', 'click', () => { const g = $('void-game').value.trim(); if (g) orgDo({ kind: 'unvoid', game: g }); });
 // Rounds (Organiser tab): build the next round's lobbies, change them, then start the round.
-$('rd-build').addEventListener('click', () => orgDo({ kind: 'lobbies', round: $('rd-round').value.trim() }));
+listen('rd-build', 'click', () => orgDo({ kind: 'lobbies', round: $('rd-round').value.trim() }));
 // Starting a round switches every lobby and pings every player: a second click to be sure.
-$('rd-start').addEventListener('click', () => {
-  const b = $('rd-start'), round = $('rd-round').value.trim();
-  if (!round) return toast('Which round?');
-  clearTimeout(b._t);
-  if (!b._sure) {
-    b._sure = true; b.textContent = `Sure? Start round ${round}`;
-    b._t = setTimeout(() => { b._sure = false; b.textContent = 'Start round'; }, 5000);
-    return;
-  }
-  b._sure = false; b.textContent = 'Start round';
-  orgDo({ kind: 'start', round, minutes: $('rd-in').value.trim() });
+listen('rd-start', 'click', () => {
+  const round = $('rd-round').value.trim();
+  if (!round) toast('Which round?');
+  else if (sure($('rd-start'), `Sure? Start round ${round}`)) orgDo({ kind: 'start', round, minutes: $('rd-in').value.trim() });
 });
+// A change to the lobbies: its fields, and the boxes they come from.
 const PLAN_FIELDS = {
-  move: () => ({ player: $('pl-player').value, lobby: $('pl-lobby').value }),
-  add: () => ({ player: $('pl-player').value, lobby: $('pl-lobby').value }),
-  drop: () => ({ player: $('pl-player').value }),
-  swap: () => ({ player: $('pl-a').value, other: $('pl-b').value }),
-  host: () => ({ lobby: $('pl-hlobby').value, host: $('pl-host').value }),
+  move: { player: 'pl-player', lobby: 'pl-lobby' }, add: { player: 'pl-player', lobby: 'pl-lobby' }, drop: { player: 'pl-player' },
+  swap: { player: 'pl-a', other: 'pl-b' }, host: { lobby: 'pl-hlobby', host: 'pl-host' },
 };
-$('org-rounds').addEventListener('click', e => {
-  const b = e.target.closest('[data-plan]');
-  if (b && PLAN_FIELDS[b.dataset.plan]) orgDo({ kind: b.dataset.plan, ...PLAN_FIELDS[b.dataset.plan]() });
+listenIn('org-rounds', 'click', '[data-plan]', b => {
+  const change = { kind: b.dataset.plan };
+  for (const [field, id] of Object.entries(PLAN_FIELDS[change.kind])) change[field] = $(id).value;
+  orgDo(change);
 });
-$('org-reset').addEventListener('click', () => $('org-reset-confirm').hidden = false);
-$('org-reset-cancel').addEventListener('click', () => $('org-reset-confirm').hidden = true);
-$('org-reset-go').addEventListener('click', () => { $('org-reset-confirm').hidden = true; orgDo({ kind: 'reset' }); });
+listen('org-reset', 'click', () => $('org-reset-confirm').hidden = false);
+listen('org-reset-cancel', 'click', () => $('org-reset-confirm').hidden = true);
+listen('org-reset-go', 'click', () => { $('org-reset-confirm').hidden = true; orgDo({ kind: 'reset' }); });
 // Suggestions for the name boxes: this round's players and the lobbies' hosts.
 function orgLists() {
-  const fill = (id, values) => { const el = $(id), k = values.join('\n'); if (el.dataset.k !== k) { el.dataset.k = k; el.innerHTML = values.map(v => `<option value="${esc(v)}">`).join(''); } };
-  const names = new Set((ORG.standings ? ORG.standings.all : []).map(r => r.name));
-  ORG.lobbies.forEach(l => (l.data.p || []).forEach(p => names.add(p[0])));
+  const fill = (id, values) => setHtml($(id), values.map(v => `<option value="${esc(v)}">`).join(''));
+  const names = new Set([...(ORG.standings?.all || []).map(r => r.name), ...ORG.lobbies.flatMap(l => (l.data.p || []).map(p => p[0]))]);
   fill('org-players', [...names].filter(Boolean).sort((a, b) => a.localeCompare(b)));
   fill('org-hosts', ORG.lobbies.map(l => l.label));
   const r = $('rd-round');
@@ -1162,180 +1069,144 @@ function orgLists() {
 const ago = s => s < 60 ? s + 's ago' : Math.round(s / 60) + ' min ago';
 function renderOrganiser() {
   if (!ORG) return;
-  // How long since each lobby was heard from changes every second: that's written in place (orgAges), so the
-  // cards are only drawn again when something else changed.
-  const key = JSON.stringify([{ ...ORG, lobbies: ORG.lobbies.map(({ age, ...l }) => l) }, showRoles]);
-  if (key !== orgKey) { orgKey = key; drawOrganiser(); }
-  orgAges();
-}
-function orgAges() {
-  $('org-lobbies').querySelectorAll('[data-ago]').forEach(s => { const l = ORG.lobbies[+s.dataset.ago]; if (l) s.textContent = ago(l.age); });
-  const quiet = ORG.lobbies.filter(l => l.quiet && l.data.phase !== 'Menu');
-  $('org-quiet').hidden = !quiet.length;
-  $('org-quiet').textContent = quiet.length ? `No news from ${quiet.map(l => `${l.label} for ${Math.max(1, Math.round(l.age / 60))} min`).join(', ')}: check the host's game is still open and online.` : '';
-}
-function drawOrganiser() {
-  $('org-sub').textContent = `${ORG.tournament}${ORG.round ? ' · round ' + ORG.round : ''} · ${ORG.lobbies.filter(l => !l.quiet && l.data.phase !== 'Menu').length} lobbies live`;
+  // How long since each lobby was heard from is written on the cards as they are (it changes every second).
+  setText($('org-sub'), dots(ORG.tournament, ORG.round && 'round ' + ORG.round, ORG.lobbies.filter(l => !l.quiet && l.data.phase !== 'Menu').length + ' lobbies live'));
   orgLists();
-  $('org-problem').hidden = !ORG.problem; $('org-problem').textContent = ORG.problem || '';
-  $('org-lobbies').innerHTML = ORG.lobbies.length ? ORG.lobbies.map((l, i) => {
+  showLine('org-problem', ORG.problem);
+  setHtml($('org-lobbies'), ORG.lobbies.map(l => {
     const d = l.data, ev = (d.f || []).filter(f => showRoles || ['meeting', 'eject', 'end'].includes(f[1])).slice(-2).reverse();
     const heads = (d.p || []).map(p => `<img src="${head(p[1])}" title="${esc(p[0])}" class="${(showRoles ? p[3] : p[2]) ? 'dead' : ''} ${showRoles && p[4] ? 'imp' : ''}" alt="">`).join('');
     const hot = showRoles ? l.hotFull : l.hot;
     return `<div class="lob${hot ? ' hot' : ''}${l.quiet ? ' quiet' : ''}">
       <div class="top"><b>${esc(l.label)}</b><span class="phase-pill ${esc(d.phase)}">${esc(l.quiet ? 'No news' : PHASE_NAMES[d.phase] || d.phase)}</span></div>
-      <div class="meta">${d.round ? `Round ${d.round} · game ${Math.min(d.played + (d.phase === 'Tasks' || d.phase === 'Meeting' ? 1 : 0), d.per)} of ${d.per}` : 'No round'}${d.map ? ' · ' + esc(d.map) : ''}${d.code ? ' · ' + esc(d.code) : ''} · <span data-ago="${i}">${ago(l.age)}</span></div>
+      <div class="meta">${dots(d.round ? `Round ${d.round} · game ${Math.min(d.played + (d.phase === 'Tasks' || d.phase === 'Meeting' ? 1 : 0), d.per)} of ${d.per}` : 'No round', esc(d.map), esc(d.code))} · <span class="age"></span></div>
       <div class="badges">${l.video ? '<span class="vid">Video</span>' : '<span>No video</span>'}${hot ? `<span class="hot">${esc(hot)}</span>` : ''}</div>
-      <div class="heads">${heads || '<span class="muted" style="font-size:12.5px">Nobody in the lobby</span>'}</div>
+      <div class="heads">${heads || '<span class="muted fs125">Nobody in the lobby</span>'}</div>
       <div class="ev">${ev.map(f => `<div><span>${esc(f[0])}</span>${esc(f[2])}</div>`).join('') || '<span>No events yet</span>'}</div>
     </div>`;
-  }).join('') : '<div class="card"><p class="empty">No lobbies yet. Each tournament host\'s game shows up here once it opens a lobby (it needs the private results channel and a bot in its code).</p></div>';
-  $('aw-round').classList.toggle('on', awardsScope === 'round'); $('aw-all').classList.toggle('on', awardsScope === 'all');
-  $('aw-round').disabled = !(ORG.awards && ORG.awards.round);
+  }).join('') || '<div class="card"><p class="empty">No lobbies yet. Each tournament host\'s game shows up here once it opens a lobby (it needs the private results channel and a bot in its code).</p></div>');
+  const ages = $('org-lobbies').querySelectorAll('.age');
+  ORG.lobbies.forEach((l, i) => setText(ages[i], ago(l.age)));
+  const quiet = ORG.lobbies.filter(l => l.quiet && l.data.phase !== 'Menu');
+  showLine('org-quiet', quiet.length && `No news from ${quiet.map(l => `${l.label} for ${Math.max(1, Math.round(l.age / 60))} min`).join(', ')}: check the host's game is still open and online.`);
+  lit('aw-round', awardsScope === 'round'); lit('aw-all', awardsScope === 'all');
+  $('aw-round').disabled = !ORG.awards?.round;
   const aw = awardsList();
-  $('org-awards').innerHTML = !aw ? '<p class="empty">No games yet.</p>' : aw.map(c => `<div class="award"><div class="t">${esc(c.title)}</div><div class="muted" style="font-size:12px">${esc(c.note)}</div>
-    ${c.top.length ? c.top.map((p, i) => `<div class="w${i === 0 ? ' first' : ''}"><img src="${head(p.color)}" alt=""><span>${esc(p.name)}</span><span class="v">${esc(p.value)}</span></div>`).join('') : '<div class="muted" style="font-size:12.5px">Nobody yet</div>'}</div>`).join('');
+  setHtml($('org-awards'), !aw ? '<p class="empty">No games yet.</p>' : aw.map(c => `<div class="award"><div class="t">${esc(c.title)}</div><div class="muted fs12">${esc(c.note)}</div>
+    ${c.top.length ? c.top.map((p, i) => `<div class="w${i === 0 ? ' first' : ''}"><img src="${head(p.color)}" alt=""><span>${esc(p.name)}</span><span class="v">${esc(p.value)}</span></div>`).join('') : '<div class="muted fs125">Nobody yet</div>'}</div>`).join(''));
   const st = ORG.standings;
-  const table = (title, note, rows, cut) => `<div class="card"><h2>${esc(title)}</h2><p class="muted" style="margin:0 0 8px;font-size:12.5px">${esc(note)}</p><div class="pts-wrap"><table class="pts"><thead><tr><th></th><th class="l">Player</th><th>Points</th><th>Total</th><th>Games</th><th>W-L</th></tr></thead><tbody>
+  const table = (title, note, rows, cut) => `<div class="card"><h2>${esc(title)}</h2><p class="muted mb8 fs125">${esc(note)}</p><div class="pts-wrap"><table class="pts"><thead><tr><th></th><th class="l">Player</th><th>Points</th><th>Total</th><th>Games</th><th>W-L</th></tr></thead><tbody>
     ${rows.map(r => `<tr class="${r.advancing ? 'up' : ''}${cut && r.rank === cut ? ' cut' : ''}"><td class="rk">${r.rank}</td><td class="l"><div class="nm" style="display:flex;align-items:center;gap:7px"><img src="${head(r.color)}" alt="" style="width:22px;height:22px"><span>${esc(r.name)}</span></div></td><td class="big">${r2(r.points)}</td><td>${r2(r.total)}</td><td>${r.games}</td><td>${r.wins}-${r.losses}</td></tr>`).join('')}</tbody></table></div></div>`;
-  $('org-standings').innerHTML = !st ? '<div class="card"><p class="empty">No games in this round yet.</p></div>'
+  setHtml($('org-standings'), !st ? '<div class="card"><p class="empty">No games in this round yet.</p></div>'
     : st.lobbies.map(l => table(`${l.lobby}'s lobby`, `Round ${ORG.standingsRound} · ${l.played >= ORG.perRound ? 'final' : `after game ${l.played} of ${ORG.perRound}`} · top ${ORG.advance} move on`, l.rows, ORG.advance)).join('')
-      + table('Every lobby', `Round ${ORG.standingsRound}${ORG.standingsFinal ? ' · final' : ''} · ${st.games} games`, st.all, 0);
+      + table('Every lobby', dots('Round ' + ORG.standingsRound, ORG.standingsFinal && 'final', st.games + ' games'), st.all, 0));
 }
 
 // ---- Settings -------------------------------------------------------------------------------
-// A button's request: its answer as a toast, and everything drawn again.
-async function post(path, body) { const r = await api('POST', path, body); toast(r.message); refresh(); return r; }
 // An answer kept on the page under its button, green or red.
-function showResult(id, r) { const n = $(id); n.hidden = false; n.textContent = r.message; n.className = 'note ' + (r.ok ? 'good' : 'bad'); }
-$('game-change').addEventListener('click', () => { $('game-pick').hidden = false; $('game-input').value = S?.game?.path || ''; $('game-input').focus(); });
-$('game-save').addEventListener('click', async () => { if ((await post('/app/game', { path: $('game-input').value })).ok) $('game-pick').hidden = true; });
-$('mod-install').addEventListener('click', () => post('/app/install'));
+function showResult(id, r) { showLine(id, r.message); setClass($(id), 'note mt8 ' + (r.ok ? 'good' : 'bad')); }
+listen('game-change', 'click', () => { $('game-pick').hidden = false; $('game-input').value = S?.game.path || ''; $('game-input').focus(); });
+listen('game-save', 'click', async () => { if ((await post('/app/game', { path: $('game-input').value })).ok) $('game-pick').hidden = true; });
+listen('mod-install', 'click', () => post('/app/install'));
 // The one Update button: installs or repairs the mod, or updates whatever is out (The Button, the mod, or both).
-$('upd-go').addEventListener('click', () => { const m = S.mod || {}; post(!m.installed || needsRepair(m) ? '/app/install' : '/app/updateall'); });
-$('twitch-form').addEventListener('submit', async e => {
+listen('upd-go', 'click', () => post(!S.mod.installed || needsRepair(S.mod) ? '/app/install' : '/app/updateall'));
+listen('twitch-form', 'submit', async e => {
   e.preventDefault();
   if ((await post('/app/twitch', { name: $('twitch-name').value })).ok) $('twitch-name').blur();
 });
-$('code-save').addEventListener('click', async () => {
+listen('code-save', 'click', async () => {
   const r = await api('POST', '/app/setup', { code: $('code').value });
   showResult('code-result', r);
   if (r.ok) { $('code').value = ''; codeChanging = false; }
   await refresh();
   if (r.admin) go('organiser');
 });
-$('code-clear').addEventListener('click', () => post('/app/setup/clear'));
+listen('code-clear', 'click', () => post('/app/setup/clear'));
 
 // ---- Your Discord: the host's own bots and channels ----------------------------------------
 const hdRemove = new Set();
 function renderHostDiscord() {
-  const h = S.hostDiscord || { bots: [] };
-  if (document.activeElement !== $('hd-guild') && !$('hd-guild')._typed) $('hd-guild').value = h.guildId || '';
-  $('hd-guild').placeholder = h.codeGuild ? `${h.codeGuild} (from your setup code)` : 'right-click your server → Copy Server ID';
-  const box = $('hd-bots');
+  const h = S.hostDiscord, guild = $('hd-guild');
+  if (!guild._typed) fill('hd-guild', h.guildId || '');
+  guild.placeholder = h.codeGuild ? `${h.codeGuild} (from your setup code)` : 'right-click your server → Copy Server ID';
   // Drawn again only when what's saved (or marked for removal) changes, so a token being typed stays.
-  const botsKey = JSON.stringify([h.bots, [...hdRemove]]);
-  if (box._key !== botsKey) {
-    box._key = botsKey;
-    box.innerHTML = [0, 1, 2].map(i => {
-      const b = h.bots[i];
-      const label = `Bot ${i + 1}` + (i ? ' <i class="muted">(optional: faster muting)</i>' : '');
-      return b && !hdRemove.has(i)
-        ? `<label>${label}<div class="hd-bot"><span class="hd-saved"><b>●</b> ${esc(b.name)} <span class="muted mono">…${esc(b.tail)}</span></span><button class="b" data-hdrm="${i}">Remove</button></div></label>`
-        : `<label>${label}<input type="password" class="mono" data-hdtok="${i}" autocomplete="off" placeholder="${hdRemove.has(i) ? 'removed when you save' : 'bot token'}"></label>`;
-    }).join('');
-    box.querySelectorAll('[data-hdrm]').forEach(btn => btn.onclick = () => { hdRemove.add(+btn.dataset.hdrm); renderHostDiscord(); });
-  }
-  for (const k of ['public', 'status']) {
-    const now = $(`hd-${k}-now`), el = $('hd-' + k);
-    setHTML(now, el._cleared ? 'Removed when you save.' : h[k] ? `Saved: ${esc(h[k])}. Paste a new one to change it. <button class="b" data-hdclear="${k}">Remove</button>` : '');
-    const clear = now.querySelector('[data-hdclear]');
-    if (clear) clear.onclick = () => { el._cleared = true; el.value = ''; renderHostDiscord(); };
-  }
-  $('hd-hint').textContent = h.prelim
+  setHtml($('hd-bots'), [0, 1, 2].map(i => {
+    const b = h.bots[i], gone = hdRemove.has(i);
+    return `<label>Bot ${i + 1}${i ? ' <i class="muted">(optional: faster muting)</i>' : ''}${b && !gone
+      ? `<div class="hd-bot"><span class="hd-saved"><b>●</b> ${esc(b.name)} <span class="muted mono">…${esc(b.tail)}</span></span><button class="b" data-hdrm="${i}">Remove</button></div>`
+      : `<input type="password" class="mono" data-hdtok autocomplete="off" placeholder="${gone ? 'removed when you save' : 'bot token'}">`}</label>`;
+  }).join(''));
+  for (const k of ['public', 'status'])
+    setHtml($(`hd-${k}-now`), $('hd-' + k)._cleared ? 'Removed when you save.' : h[k] ? `Saved: ${esc(h[k])}. Paste a new one to change it. <button class="b" data-hdclear="${k}">Remove</button>` : '');
+  setText($('hd-hint'), h.prelim
     ? 'Preliminary: your public channel gets each game\'s results and timeline only. Points breakdowns, standings, the count and the data go to the organiser\'s private channel.'
-    : h.codeBots && !h.bots.length ? `Your setup code has ${h.codeBots} bot${h.codeBots > 1 ? 's' : ''} in it; bots saved here are used instead.` : '';
+    : h.codeBots && !h.bots.length ? `Your setup code has ${botCount(h.codeBots)} in it; bots saved here are used instead.` : '');
 }
-$('hd-guild').addEventListener('input', () => { $('hd-guild')._typed = true; });
-$('hd-save').addEventListener('click', async () => {
-  const tokens = [0, 1, 2].map(i => { const el = document.querySelector(`[data-hdtok="${i}"]`); return el ? el.value.trim() : ''; });
+listenIn('hd-card', 'click', '[data-hdrm]', b => { hdRemove.add(+b.dataset.hdrm); renderHostDiscord(); });
+listenIn('hd-card', 'click', '[data-hdclear]', b => { const el = $('hd-' + b.dataset.hdclear); el._cleared = true; el.value = ''; renderHostDiscord(); });
+listen('hd-guild', 'input', () => { $('hd-guild')._typed = true; });
+listen('hd-save', 'click', async () => {
+  const tokens = [...$('hd-bots').children].map(l => l.querySelector('[data-hdtok]')?.value.trim() || '');
   const body = { guild: $('hd-guild').value.trim(), tokens, remove: [...hdRemove] };
   // An untouched webhook box keeps what's saved; a cleared one (that had something) removes it.
   for (const k of ['public', 'status']) { const el = $('hd-' + k); if (el.value.trim() || el._cleared) body[k] = el.value.trim(); }
   $('hd-save').disabled = true; $('hd-save').textContent = 'Checking with Discord…';
   try {
     showResult('hd-result', await api('POST', '/app/hostdiscord', body));
-    hdRemove.clear(); $('hd-guild')._typed = false; $('hd-public').value = ''; $('hd-status').value = '';
-    $('hd-public')._cleared = $('hd-status')._cleared = false;
-    $('hd-bots')._key = '';
+    hdRemove.clear(); $('hd-guild')._typed = false;
+    for (const el of [$('hd-public'), $('hd-status')]) { el.value = ''; el._cleared = false; }
+    $('hd-bots')._h = null;
     await refresh();
   } finally { $('hd-save').disabled = false; $('hd-save').textContent = 'Save and check'; }
 });
 
 // ---- Your connection: Check my connection, what to share, lower quality ----------------------------
-$('net-go').addEventListener('click', () => post('/app/conncheck', { action: 'start' }));
-$('net-stop').addEventListener('click', () => post('/app/conncheck', { action: 'cancel' }));
-$('share-mode').addEventListener('change', e => post('/app/share', { mode: e.target.value }));
-$('share-low').addEventListener('click', () => post('/app/share', { low: String(!(S.share && S.share.low)) }));
-let netKey = '';
+listen('net-go', 'click', () => post('/app/conncheck', { action: 'start' }));
+listen('net-stop', 'click', () => post('/app/conncheck', { action: 'cancel' }));
+listen('share-mode', 'change', e => post('/app/share', { mode: e.target.value }));
+listen('share-low', 'click', () => post('/app/share', { low: String(!S.share.low) }));
 function renderConnection() {
-  const c = S.connCheck || {}, sh = S.share || {};
-  $('net-needs').textContent = (c.needs || '') + ' The check sends at most 30 MB and takes about 15 seconds.';
-  $('net-go').hidden = !!c.running; $('net-stop').hidden = !c.running;
-  $('net-phase').textContent = c.running ? c.phase : '';
-  $('net-bar').hidden = !c.running;
-  $('net-bar').firstElementChild.style.width = Math.round((c.progress || 0) * 100) + '%';
-  $('net-error').hidden = !c.error; $('net-error').textContent = c.error || '';
-  if (document.activeElement !== $('share-mode')) $('share-mode').value = sh.mode === 'screen' ? 'screen' : 'window';
-  lit($('share-low'), sh.low);
-  const r = c.result, key = JSON.stringify(r || null);
-  if (key === netKey) return;
-  netKey = key;
+  const c = S.connCheck, sh = S.share, r = c.result;
+  setText($('net-needs'), c.needs + ' The check sends at most 30 MB and takes about 15 seconds.');
+  $('net-go').hidden = c.running;
+  $('net-stop').hidden = $('net-bar').hidden = !c.running;
+  setText($('net-phase'), c.running ? c.phase : '');
+  $('net-bar').firstElementChild.style.width = Math.round(c.progress * 100) + '%';
+  showLine('net-error', c.error);
+  fill('share-mode', sh.mode === 'screen' ? 'screen' : 'window');
+  lit('share-low', sh.low, 'On', 'Off');
   $('net-result').hidden = !r;
-  if (!r) { $('net-result').innerHTML = ''; return; }
-  const cls = r.level === 'good' || r.level === 'ok' ? 'good' : r.level === 'warn' ? 'warn' : 'bad';
-  const at = clock(r.at);
-  $('net-result').innerHTML = `<p class="note ${cls}"><b>${esc(r.headline)}</b></p>
+  setHtml($('net-result'), !r ? '' : `<p class="note ${{ good: 'good', ok: 'good', warn: 'warn' }[r.level] || 'bad'}"><b>${esc(r.headline)}</b></p>
     <ul>${r.facts.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
-    ${r.advice.length ? `<p style="margin:8px 0 0"><b>What helps</b></p><ul>${r.advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
-    <p class="muted" style="margin:6px 0 0;font-size:12px">Checked at ${esc(at)} · sent ${esc(r.sent)}</p>`;
+    ${r.advice.length ? `<p class="m0 mt8"><b>What helps</b></p><ul>${r.advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+    <p class="muted m0 mt6 fs12">Checked at ${esc(clock(r.at))} · sent ${esc(r.sent)}</p>`);
 }
 // ---- Help: the support bundle --------------------------------------------------------------------
-$('support-go').addEventListener('click', async () => {
-  const b = $('support-go'); b.disabled = true; b.textContent = 'Saving…';
-  try {
-    showResult('support-result', await api('POST', '/app/support'));
-  } catch (e) { toast('Couldn\'t save the support bundle.'); }
-  finally { b.disabled = false; b.textContent = 'Save support bundle'; }
-});
+// A button that works on something for a moment (busy: its words meanwhile) and says how it went under itself.
+async function workOn(id, out, path, failed, busy) {
+  const b = $(id), word = b.textContent; b.disabled = true; b.textContent = busy || word;
+  try { showResult(out, await api('POST', path)); refresh(); } catch (e) { toast(failed); }
+  finally { b.disabled = false; b.textContent = word; }
+}
+listen('support-go', 'click', () => workOn('support-go', 'support-result', '/app/support', 'Couldn\'t save the support bundle.', 'Saving…'));
+listen('backup-restore', 'click', () => workOn('backup-restore', 'backup-result', '/app/backup/restore', 'Couldn\'t restore the backup.'));
 
 function renderSettings() {
   const g = S.game, m = S.mod;
-  if (document.activeElement !== $('twitch-name')) $('twitch-name').value = S.twitch || '';
+  fill('twitch-name', S.twitch || '');
   $('game-found').hidden = !g.found; $('game-missing').hidden = g.found;
   if (!g.found) $('game-pick').hidden = false;
-  $('game-path').textContent = g.path || '';
-  setHTML($('game-candidates'), g.found ? '' : (g.candidates || []).map(c => `<button class="b" data-path="${esc(c.path)}">${esc(c.store)}: ${esc(c.path)}</button>`).join(''));
-  $('game-candidates').querySelectorAll('[data-path]').forEach(b => b.onclick = async () => { await api('POST', '/app/game', { path: b.dataset.path }); refresh(); });
-  $('mod-repair').hidden = !needsRepair(m);
-  $('mod-repair').textContent = `The mod loader in the game folder is ${bits(m.loaderArch)}, but the newest Among Us needs the 64-bit one, so the mod can't load. Repair installs it.`;
-  $('mod-install').hidden = !g.found || !m.installed || needsRepair(m) || !!m.updateAvailable;
+  setText($('game-path'), g.path || '');
+  setHtml($('game-candidates'), g.candidates.map(c => `<button class="b" data-path="${esc(c.path)}">${esc(c.store)}: ${esc(c.path)}</button>`).join(''));
+  showLine('mod-repair', needsRepair(m) && `The mod loader in the game folder is ${bits(m.loaderArch)}, but the newest Among Us needs the 64-bit one, so the mod can't load. Repair installs it.`);
+  $('mod-install').hidden = !g.found || !m.installed || needsRepair(m) || m.updateAvailable;
   $('mod-install').disabled = !!m.installing;
-  $('mod-progress').hidden = !m.installing; $('mod-progress').textContent = m.installing;
-  $('mod-result').hidden = !m.installResult; $('mod-result').textContent = m.installResult;
-  $('mod-result').className = 'note ' + (/^(Installed|Updated|Repaired)/.test(m.installResult) ? 'good' : 'bad');
-  // One switch for both: The Button's own updates and the mod's.
-  const u = S.appUpdate || {}, autoOn = !!m.auto && (!u.supported || !!u.auto);
-  lit($('mod-auto'), autoOn);
-  $('mod-auto').onclick = async () => {
-    const on = String(!autoOn);
-    await api('POST', '/app/modauto', { on });
-    if (u.supported) await api('POST', '/app/autoupdate', { on });
-    toast(on === 'true' ? 'The Button and the mod update themselves.' : 'Automatic updates are off: Settings shows when a new version is out.');
-    refresh();
-  };
-  $('tour-card').hidden = !(S.status && S.status.mode === 'Tournament' && S.status.shared);
-  $('conn-line').textContent = S.status ? `Connected to the mod in Among Us (mod ${S.status.version}).` : 'Among Us isn\'t running with the mod right now.';
+  showLine('mod-progress', m.installing);
+  showLine('mod-result', m.installResult);
+  setClass($('mod-result'), 'note ' + (/^(Installed|Updated|Repaired)/.test(m.installResult) ? 'good' : 'bad'));
+  lit('mod-auto', autoOn(), 'On', 'Off');
+  $('tour-card').hidden = !(S.status?.mode === 'Tournament' && S.status.shared);
+  setText($('conn-line'), S.status ? `Connected to the mod in Among Us (mod ${S.status.version}).` : 'Among Us isn\'t running with the mod right now.');
   renderSetup();
   renderConnection();
   renderHostDiscord();
@@ -1343,58 +1214,61 @@ function renderSettings() {
   renderAdmin();
   renderBackup();
 }
+// One switch for both: The Button's own updates and the mod's.
+const autoOn = () => S.mod.auto && (!S.appUpdate.supported || S.appUpdate.auto);
+listen('mod-auto', 'click', async () => {
+  const on = String(!autoOn()), app = S.appUpdate.supported;
+  await api('POST', '/app/modauto', { on });
+  if (app) await api('POST', '/app/autoupdate', { on });
+  toast(on === 'true' ? 'The Button and the mod update themselves.' : 'Automatic updates are off: Settings shows when a new version is out.');
+  refresh();
+});
+listenIn('game-candidates', 'click', '[data-path]', async b => { await api('POST', '/app/game', { path: b.dataset.path }); refresh(); });
 // Help: the backup of the mod's games, links and rounds (in The Button's own folder).
 function renderBackup() {
   const b = S.backup;
   $('backup-box').hidden = !b || !S.game.found;
-  if (!b) return;
-  $('backup-line').textContent = (b.files ? `It holds ${b.files} file${b.files === 1 ? '' : 's'}${b.copiedAt ? ', last copied at ' + clock(b.copiedAt) : ''}.` : 'Nothing copied yet: it starts with the mod\'s first saved game.') + (b.problem ? ' ' + b.problem : '');
+  if (b) setText($('backup-line'), (b.files ? `It holds ${b.files} file${b.files === 1 ? '' : 's'}${b.copiedAt ? ', last copied at ' + clock(b.copiedAt) : ''}.` : 'Nothing copied yet: it starts with the mod\'s first saved game.') + (b.problem ? ' ' + b.problem : ''));
 }
-$('backup-restore').addEventListener('click', async () => {
-  const b = $('backup-restore'); b.disabled = true;
-  try { showResult('backup-result', await api('POST', '/app/backup/restore')); refresh(); }
-  catch (e) { toast('Couldn\'t restore the backup.'); }
-  finally { b.disabled = false; }
-});
 function renderAdmin() {
   const on = !!S.admin;
   $('admin-card').hidden = !on;
-  lit($('t-console'), S.modConsole, 'Shown', 'Hidden');
-  $('t-console').onclick = () => post('/app/modconsole', { on: String(!S.modConsole) });
-  $('admin-line').textContent = on ? `Unlocked: ${S.admin.tournament}. The Organiser tab is open.` : '';
+  lit('t-console', S.modConsole, 'Shown', 'Hidden');
+  setText($('admin-line'), on ? `Unlocked: ${S.admin.tournament}. The Organiser tab is open.` : '');
   $('nav-organiser').hidden = !on;
   if (!on && $('organiser').classList.contains('on')) go('settings');
 }
-$('admin-lock').addEventListener('click', () => post('/app/admin/code', { code: '' }));
+listen('t-console', 'click', () => post('/app/modconsole', { on: String(!S.modConsole) }));
+listen('admin-lock', 'click', () => post('/app/admin/code', { code: '' }));
 
 // Both versions on one line, and one button for whatever needs doing.
 function renderAppUpdate() {
-  const u = S.appUpdate || {}, m = S.mod || {}, g = S.game || {};
-  const appNew = !!(u.available && !u.ready && !u.busy), modNew = !!(m.installed && m.updateAvailable && !needsRepair(m));
+  const u = S.appUpdate, m = S.mod, g = S.game, repair = needsRepair(m);
+  const appNew = u.available && !u.ready && !u.busy, modNew = m.installed && m.updateAvailable && !repair;
   const app = `The Button ${S.app || '?'}` + (u.ready ? ` (${u.ready} is ready: restart to use it)` : u.busy ? ' (downloading the new version…)' : appNew ? ` (${u.available} is out)` : '');
   const mod = S.organiserPc ? 'Organiser PC: Among Us isn\'t needed here.'
     : !g.found ? 'Find Among Us first to install the mod.'
     : !m.installed ? 'The mod isn\'t installed yet.'
     : `${m.gameArch ? bits(m.gameArch) + ' Among Us with ' : ''}the mod ${m.installedVersion || '?'}` + (modNew ? ` (${m.latest} is out)` : '');
-  const upToDate = !appNew && !u.ready && !u.busy && m.installed && !modNew && !needsRepair(m);
-  $('mod-line').textContent = !g.found || !m.installed ? `${app}. ${mod}` : `${app}, ${mod}.` + (upToDate && m.latest ? ' Everything is up to date.' : '');
-  const go = $('upd-go');
-  go.hidden = !g.found || !(!m.installed || needsRepair(m) || modNew || appNew);
-  go.textContent = !m.installed ? 'Install the mod' : needsRepair(m) ? 'Repair the mod'
-    : modNew && appNew ? `Update both to ${u.available}` : modNew ? `Update the mod to ${m.latest}` : `Update The Button to ${u.available}`;
-  go.disabled = !!m.installing || !!u.busy;
-  $('mod-pending').hidden = !(m.pending && modNew && !m.installing);
+  const upToDate = m.latest && !u.available && !u.ready && !u.busy && !m.updateAvailable && !repair;
+  setText($('mod-line'), !g.found || !m.installed ? `${app}. ${mod}` : `${app}, ${mod}.` + (upToDate ? ' Everything is up to date.' : ''));
+  $('upd-go').hidden = !g.found || !(!m.installed || repair || modNew || appNew);
+  setText($('upd-go'), !m.installed ? 'Install the mod' : repair ? 'Repair the mod'
+    : modNew && appNew ? `Update both to ${u.available}` : modNew ? `Update the mod to ${m.latest}` : `Update The Button to ${u.available}`);
+  $('upd-go').disabled = !!m.installing || u.busy;
+  $('mod-pending').hidden = !m.pending || !modNew || !!m.installing;
   $('app-restart').hidden = !u.ready;
-  $('app-error').hidden = !u.error; $('app-error').textContent = u.error || '';
+  showLine('app-error', u.error);
 }
-$('app-restart').addEventListener('click', async () => { const r = await api('POST', '/app/restart'); toast(r.message); });
+listen('app-restart', 'click', () => tell('/app/restart'));
 
-function yesNo(v) { return v ? 'On' : 'Off'; }
+const yesNo = v => v ? 'On' : 'Off';
 const SETTINGS = [['impostors','Impostors'],['killCooldown','Kill cooldown (s)'],['killDistance','Kill distance',v => ['Short','Medium','Long'][v] ?? v],['playerSpeed','Player speed'],['crewmateVision','Crewmate vision'],['impostorVision','Impostor vision'],
   ['emergencyMeetings','Emergency meetings'],['emergencyCooldown','Emergency cooldown (s)'],['discussionTime','Discussion (s)'],['votingTime','Voting (s)'],['confirmEjects','Confirm ejects',yesNo],['anonymousVotes','Anonymous votes',yesNo],['visualTasks','Visual tasks',yesNo],
   ['commonTasks','Common tasks'],['longTasks','Long tasks'],['shortTasks','Short tasks'],['taskBarMode','Task bar',v => ['Always','In meetings','Never'][v] ?? v],['ghostsDoTasks','Ghosts do tasks',yesNo],
   ['rolesOff','Special roles',v => v ? 'Off unless listed' : 'Allowed'],['roles','Roles on'],['roleOptions','Role options']];
-let setupKey = '', codeChanging = false, codeDetails = false;
+const botCount = n => `${n} bot${n > 1 ? 's' : ''}`;
+let damagedSaid = '', codeChanging = false, codeDetails = false;
 function renderSetup() {
   const s = S.setup, inUse = !!(s && !s.error);
   $('code-summary').hidden = !inUse;
@@ -1402,30 +1276,24 @@ function renderSetup() {
   $('code-cancel').hidden = !inUse;
   $('code').placeholder = inUse ? 'Paste the new code here; it replaces the one in use.' : 'TT1-…';
   $('setup-view').hidden = !codeDetails;
-  $('code-details-btn').textContent = codeDetails ? 'Hide details' : 'Show details';
-  const key = JSON.stringify(s);
-  if (key === setupKey) return;
-  setupKey = key;
-  if (!s) { $('setup-view').innerHTML = ''; return; }
-  if (s.error) {
-    const n = $('code-result'); n.hidden = false; n.className = 'note bad'; n.textContent = 'The saved code is damaged: ' + s.error + ' Paste it again.';
-    return;
-  }
-  $('code-line').innerHTML = [`<b>${esc(s.tournamentName)}</b>`, esc(s.kind), s.server && esc(s.server),
-    s.bots ? `automute on (${s.bots} bot${s.bots > 1 ? 's' : ''})` : 'no bot', s.settings ? 'lobby settings locked' : 'settings not locked',
-    s.lead && 'lead lobby'].filter(Boolean).join(' · ');
+  setText($('code-details-btn'), codeDetails ? 'Hide details' : 'Show details');
+  // Said once (Use this code says how it went in the same place).
+  if (s?.error && s.error !== damagedSaid) showResult('code-result', { ok: false, message: `The saved code is damaged: ${s.error} Paste it again.` });
+  damagedSaid = s?.error;
+  if (!inUse) return;
+  setHtml($('code-line'), dots(`<b>${esc(s.tournamentName)}</b>`, esc(s.kind), esc(s.server), s.bots ? `automute on (${botCount(s.bots)})` : 'no bot', s.settings ? 'lobby settings locked' : 'settings not locked', s.lead && 'lead lobby'));
   const info = [['Kind', s.kind], ['Tournament', s.tournamentName], ['Tournament ID', s.tournamentId], s.server && ['Server', s.server],
-    ['Automute', s.bots ? `On (${s.bots} bot${s.bots > 1 ? 's' : ''})` : 'No bot (players can use AutoMuteUs)'], s.advanceCount && ['Move on per lobby', s.advanceCount],
+    ['Automute', s.bots ? `On (${botCount(s.bots)})` : 'No bot (players can use AutoMuteUs)'], s.advanceCount && ['Move on per lobby', s.advanceCount],
     s.gamesPerRound && ['Games per round', s.gamesPerRound], ['Impostor rotation', yesNo(s.rotation)], s.kind !== 'Preliminary' && ['Lead lobby', s.lead ? 'Yes' : 'No']].filter(Boolean);
-  const settings = s.settings ? SETTINGS.filter(([k]) => s.settings[k] != null).map(([k, l, f]) => `<tr><td>${l}</td><td style="text-align:right">${esc(f ? f(s.settings[k]) : s.settings[k])}</td></tr>`).join('') : '';
-  $('setup-view').innerHTML = `<div class="settings-grid">
+  const settings = SETTINGS.filter(([k]) => s.settings?.[k] != null).map(([k, l, f]) => `<tr><td>${l}</td><td style="text-align:right">${esc(f ? f(s.settings[k]) : s.settings[k])}</td></tr>`).join('');
+  setHtml($('setup-view'), `<div class="settings-grid">
     <div><h3 class="sub-h">The code</h3><dl class="kv">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
     <div><h3 class="sub-h">Lobby settings${s.settings ? ' (locked)' : ''}</h3>${settings ? `<table>${settings}</table>` : '<p class="muted">This code doesn\'t lock any settings.</p>'}</div>
-  </div>`;
+  </div>`);
 }
-$('code-details-btn').addEventListener('click', () => { codeDetails = !codeDetails; renderSetup(); });
-$('code-change').addEventListener('click', () => { codeChanging = true; renderSetup(); $('code').focus(); });
-$('code-cancel').addEventListener('click', () => { codeChanging = false; $('code').value = ''; renderSetup(); });
+listen('code-details-btn', 'click', () => { codeDetails = !codeDetails; renderSetup(); });
+listen('code-change', 'click', () => { codeChanging = true; renderSetup(); $('code').focus(); });
+listen('code-cancel', 'click', () => { codeChanging = false; $('code').value = ''; renderSetup(); });
 
 // ---- Refresh ------------------------------------------------------------------------------
 
@@ -1451,7 +1319,7 @@ setInterval(poll, 1500);
 let orgTick = 0;
 setInterval(() => {
   orgTick++;
-  if ($('organiser').classList.contains('on') || (orgTick % 5 === 0 && S && S.admin && $('points').classList.contains('on') && $('home-ref').open)) loadOrganiser();
+  if ($('organiser').classList.contains('on') || (orgTick % 5 === 0 && S?.admin && $('points').classList.contains('on') && $('home-ref').open)) loadOrganiser();
 }, 2000);
 </script>
 </body>

@@ -61,3 +61,15 @@ tr:last-child td{border-bottom:0}
 #toast{position:fixed;right:18px;bottom:18px;max-width:420px;background:var(--panel-solid);color:var(--fg);border:2px solid var(--edge);padding:10px 14px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;z-index:5}
 #toast.show{opacity:1;transform:none}
 [hidden]{display:none!important}
+/* Small steps used all over the pages. */
+.split{justify-content:space-between}
+.grow{flex:1}
+.nowrap{flex-wrap:nowrap}
+.fs12{font-size:12px}
+.fs125{font-size:12.5px}
+.fs13{font-size:13px}
+.m0{margin:0}
+.mb8{margin:0 0 8px}
+.mt6{margin-top:6px}
+.mt8{margin-top:8px}
+.mt10{margin-top:10px}

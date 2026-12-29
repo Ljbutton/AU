@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using TournamentTracker.App;
 using TournamentTracker.App.Broadcast;
 using Xunit;
 
@@ -55,9 +56,9 @@ public class CasterPageScriptTests
         // Not the hold's reason: a hold left as "Panic" (another lobby taken by hand, the hold kept) would
         // turn the next Panic into Undo, which switches lobbies instead of going to be right back.
         string page = Page();
-        Assert.Contains("if (DESK && DESK.panic) { deckDo('undo'); return; }", Block(page, "function panicPress()"));
-        Assert.Contains("$('pill-hold').addEventListener('click', () => { if (DESK && DESK.panic) deckDo('undo'); else holdToggle(); });", page);
-        Assert.Contains("panic = !!d.panic;", Block(page, "function renderBreaks()"));
+        Assert.Contains("if (DESK?.panic) { deckDo('undo'); return; }", Block(page, "function panicPress()"));
+        Assert.Contains("listen('pill-hold', 'click', () => { if (DESK?.panic) deckDo('undo'); else holdToggle(); });", page);
+        Assert.Contains("panic = !!d.panic,", Block(page, "function renderBreaks()"));
         Assert.DoesNotContain("why === 'Panic') deckDo", page);
         Assert.DoesNotContain("why === 'Panic') { deckDo", page);
     }
@@ -82,7 +83,7 @@ public class CasterPageScriptTests
     {
         string page = Page();
         Assert.Contains("if (d.armedDropped && d.armedDropped.at !== droppedSaid)", page);
-        Assert.Contains("api('POST', '/app/admin/numbers', body)", page);
+        Assert.Contains("tell('/app/admin/numbers', body)", page);
         Assert.Contains("deckNumbers({ action: 'renumber' })", page);
     }
 
@@ -114,7 +115,7 @@ public class CasterPageScriptTests
         Assert.Contains(".rp-ready{display:flex;flex-wrap:wrap;gap:20px 4px;align-items:center;overflow:hidden;flex:none;height:28px}", css);
         Assert.Matches(@"\.rpc\{[^}]*min-width:0;[^}]*text-overflow:ellipsis", css);
         // Starting soon: the start time on one line, the on-screen line and its Set on the next.
-        string soonCard = Block(page, "function renderSoon(d)");
+        string soonCard = Block(page, "function renderSoon()");
         Assert.Equal(2, Regex.Matches(soonCard, "<div class=\"r\">").Count);
         Assert.Contains(".soon-card .r{display:flex;gap:8px;align-items:center;min-width:0}", css);
     }
@@ -161,6 +162,8 @@ public class CasterPageScriptTests
             assert(tileBottom(upper) === 541, 'an upper tile keeps its own bottom: ' + tileBottom(upper));
             S.ticker = [];
             assert(tileBottom(lower) === 1074, 'no ticker: the whole tile: ' + tileBottom(lower));
+            S.ticker = [{ title: 'Kills' }]; S.layout = 'slate';
+            assert(tileBottom(lower) === 1074, 'be right back has no ticker');
             console.log('ok');
             """;
         string? output = RunNode(script);
@@ -253,7 +256,10 @@ public class CasterPageScriptTests
         string page = Page();
         var m = Regex.Match(page, "function syncList\\(.*?\\n\\}\\n", RegexOptions.Singleline);
         Assert.True(m.Success);
-        string script = Dom + m.Value + Checks;
+        // Pressed lists are left alone by the same check as every other part of the pages (base.js).
+        var held = Regex.Match(UiFiles.Text(typeof(BroadcastServer).Assembly, "ui/base.js"), @"^const held = .*$", RegexOptions.Multiline);
+        Assert.True(held.Success);
+        string script = Dom + held.Value + "\n" + m.Value + Checks;
         string? output = RunNode(script);
         if (output == null) return;              // no Node here
         Assert.Equal("ok", output.Trim());
@@ -300,6 +306,14 @@ public class CasterPageScriptTests
         assert(box.children.length === 2, 'title and text: ' + box.children.length);
         syncList(box, [], x => x.title, html, 'none');
         assert(box.children.length === 0 && box.inner === 'none', 'empty');
+        // While the mouse is down on one of its items it isn't touched (the click would be lost); then it catches up.
+        syncList(box, two, x => x.title, html, 'none');
+        ptrDown = box.children[0];
+        syncList(box, [], x => x.title, html, 'none');
+        assert(box.children.length === 2 && ptrAgain, 'left alone while pressed: ' + box.children.length);
+        ptrDown = null;
+        syncList(box, [], x => x.title, html, 'none');
+        assert(box.children.length === 0, 'caught up once let go');
         console.log('ok');
         """;
 

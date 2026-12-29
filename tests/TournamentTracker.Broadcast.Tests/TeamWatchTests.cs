@@ -1013,7 +1013,7 @@ public class SuggestionsColumnTests : IDisposable
         int items = page.IndexOf("id=\"desk-cards\"", StringComparison.Ordinal), team = page.IndexOf("id=\"sugg-list\"", StringComparison.Ordinal), earlier = page.IndexOf("id=\"sugg-earlier\"", StringComparison.Ordinal);
         Assert.True(items > 0 && items < team && team < earlier);
         // The desk's own items keep their buttons: decide, watch the game, into Preview, dismiss.
-        Assert.Contains("const items = d.cards.filter(c => c.system);", page);
+        Assert.Contains("items = d.cards.filter(c => c.system);", page);
         foreach (var button in new[] { "data-decide=\"count\"", "data-decide=\"void\"", "data-decide=\"replay\"", "data-grwatch=", "data-cardshow=", "data-dismiss=" })
             Assert.Contains(button, page);
         // The team's: Into Preview, Cut, Dismiss.
@@ -1023,10 +1023,11 @@ public class SuggestionsColumnTests : IDisposable
         Assert.Contains("<summary><b>Plays</b>", page);
         string drawer = page.Substring(page.IndexOf("function renderHistory()", StringComparison.Ordinal));
         drawer = drawer.Substring(0, drawer.IndexOf("function renderSuggestions()", StringComparison.Ordinal));
-        foreach (var bit in new[] { "replayButton(c)", "data-cardshow", "data-pcard", "data-watch" }) Assert.Contains(bit, drawer);
+        foreach (var bit in new[] { "replayButton(c)", "data-cardshow", "cardButton(c.people[0], c.lobby, 'Card')", "data-watch" }) Assert.Contains(bit, drawer);
+        Assert.Contains("const cardButton = (p, lobby, label) => `<button data-pcard=", page);
         // The after-game prompts are still in the action panel; the count on the menu is new suggestions.
         Assert.Contains("id=\"ag-prompts\"", page);
-        Assert.Contains("new suggestion${fresh.length === 1 ? '' : 's'} from your team", page);
+        Assert.Contains("new suggestion${fresh === 1 ? '' : 's'} from your team", page);
         // Settings → Team watch, with the firewall said.
         Assert.Contains("id=\"team-card\"", page);
         Assert.Contains("Windows Firewall asks", page);
