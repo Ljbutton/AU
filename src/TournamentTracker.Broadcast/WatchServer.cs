@@ -92,7 +92,7 @@ public sealed class WatchServer : IDisposable
     /// <summary>A lobby's latest picture (a small JPEG), or null.</summary>
     public Func<string, byte[]?>? Frame { get; set; }
     /// <summary>A "Show this" from a watcher: the HTTP status and what to say.</summary>
-    public Func<Watcher, JsonElement, (int Status, string Message)>? Suggest { get; set; }
+    internal Func<Watcher, Args, Said>? Suggest { get; set; }
     /// <summary>Said in Red Alert's log (sign-ins, wrong codes: never the code itself).</summary>
     public Action<string>? Log { get; set; }
 
@@ -531,10 +531,9 @@ public sealed class WatchServer : IDisposable
             case ("POST", "/watch/suggest"):
             {
                 if (Suggest == null) return Say(423, "Red Alert is locked.");
-                JsonElement input = default;
-                try { if (body.Length > 0) input = JsonDocument.Parse(body).RootElement.Clone(); } catch (Exception) { return Say(400, "That wasn't a suggestion."); }
-                if (input.ValueKind != JsonValueKind.Object) return Say(400, "That wasn't a suggestion.");
-                var (status, message) = Suggest(watcher, input);
+                var sent = Args.Parse(body);
+                if (sent.Json.ValueKind != JsonValueKind.Object) return Say(400, "That wasn't a suggestion.");
+                var (status, message) = Suggest(watcher, sent);
                 return Say(status, message);
             }
             case ("POST", "/watch/signout"):

@@ -1,9 +1,8 @@
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>
-/// Settings → Updates: Red Alert looks for a new version of itself (its releases are tagged
-/// broadcast-v…) but only installs one when the caster presses Update, never by itself, so
-/// nothing changes mid-broadcast. The new version runs from the next start (Restart).
+/// Settings → Updates: Red Alert looks for a new version of itself, but only installs one when the caster
+/// presses Update, so nothing changes mid-broadcast. The new version runs from the next start.
 /// </summary>
 public sealed partial class BroadcastServer
 {
@@ -18,17 +17,13 @@ public sealed partial class BroadcastServer
 
     private bool UpdateAvailable => _env.ExePath != null && _latestRelease is { } l && _updateReady == null && AppUpdater.Newer(l.Tag, _env.Version, TagPrefix);
 
-    /// <summary>
-    /// The newest broadcast release with a RedAlert.exe, from the repository's release list, with
-    /// the size and SHA-256 it lists for it (the download is checked against them).
-    /// </summary>
+    /// <summary>The newest broadcast release with a RedAlert.exe, from the repository's release list.</summary>
     public static (string Tag, ReleaseAsset Exe)? PickRelease(JsonElement releases)
     {
         foreach (var r in releases.EnumerateArray())
         {
-            string tag = r.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-            if (!tag.StartsWith(TagPrefix, StringComparison.Ordinal) || (r.TryGetProperty("draft", out var d) && d.GetBoolean())) continue;
-            if (!r.TryGetProperty("assets", out var assets)) continue;
+            string tag = r.Str("tag_name") ?? "";
+            if (!tag.StartsWith(TagPrefix, StringComparison.Ordinal) || r.Flag("draft") || !r.TryGetProperty("assets", out var assets)) continue;
             foreach (var a in assets.EnumerateArray())
                 if (ReleaseAsset.From(a) is { Name: ExeName } exe) return (tag, exe);
         }
@@ -55,38 +50,36 @@ public sealed partial class BroadcastServer
 
     private async Task InstallUpdateAsync()
     {
-        var release = _latestRelease;
-        string? exe = _env.ExePath;
-        if (_updating || release == null || exe == null) return;
+        if (_updating || _latestRelease is not { } release || _env.ExePath is not { } exe) return;
         _updating = true;
         _updateError = null;
         try
         {
-            string error = await AppUpdater.InstallAsync(_http, release.Value.Exe, exe, "Red Alert", Log).ConfigureAwait(false);
+            string error = await AppUpdater.InstallAsync(_http, release.Exe, exe, "Red Alert", Log).ConfigureAwait(false);
             if (error.Length > 0) _updateError = error;
-            else _updateReady = release.Value.Tag;
+            else _updateReady = release.Tag;
         }
         finally { _updating = false; }
     }
 
-    /// <summary>Update pressed (or "Check now" with check=true).</summary>
-    private object StartUpdate(bool checkOnly)
+    /// <summary>Update (or "Check now") pressed.</summary>
+    private Reply StartUpdate(bool checkOnly)
     {
-        if (_env.ExePath == null) return new { ok = false, message = "This copy of Red Alert can't update itself." };
-        if (checkOnly || _latestRelease == null)
+        if (_env.ExePath == null) return Say(false, "This copy of Red Alert can't update itself.");
+        if (checkOnly || _latestRelease is not { } latest)
         {
             _ = Task.Run(CheckForUpdateAsync);
-            return new { ok = true, message = "Checking for a new version…" };
+            return Say(true, "Checking for a new version…");
         }
-        if (_updateReady != null) return new { ok = false, message = $"{Plain(_updateReady)} is ready: restart Red Alert to use it." };
-        if (!UpdateAvailable) return new { ok = false, message = "Red Alert is up to date." };
+        if (_updateReady != null) return Say(false, $"{Plain(_updateReady)} is ready: restart Red Alert to use it.");
+        if (!UpdateAvailable) return Say(false, "Red Alert is up to date.");
         _ = Task.Run(InstallUpdateAsync);
-        return new { ok = true, message = $"Downloading Red Alert {Plain(_latestRelease.Value.Tag)}…" };
+        return Say(true, $"Downloading Red Alert {Plain(latest.Tag)}…");
     }
 
     private static string Plain(string tag) => tag.Replace(TagPrefix, "v");
 
-    /// <summary>For Settings (checked every 30 minutes while Red Alert is open; never installed by itself).</summary>
+    /// <summary>For Settings; looks for a new version every 30 minutes.</summary>
     private object UpdateState()
     {
         if (_env.ExePath != null && DateTime.UtcNow - _releaseChecked > TimeSpan.FromMinutes(30))
