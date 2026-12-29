@@ -92,22 +92,16 @@ public sealed partial class TournamentSession
     /// </summary>
     private async Task SettleVoidsAsync(SharedLoad load)
     {
-        if (Shared == null || load.Unsettled.Count == 0) return;
         string lobby = LobbyLabel();
-        foreach (var file in load.Unsettled)
+        foreach (var (game, file, commands) in load.Unsettled)
         {
-            var game = load.GameRecords.FirstOrDefault(g => g.Id == file.Key);
-            if (game == null || !game.Host.Same(lobby)) continue;
-            var commands = load.Voids.Where(v => v.Game == game && !v.Settled).ToList();
-            string key = string.Join(",", commands.Select(c => c.Command.MessageId));
-            if (!_settledVoids.Add(key)) continue;
-            if (!await Shared.SettleVoidAsync(Shared.ChannelId, game, file.Value, commands).ConfigureAwait(false))
-            {
-                _settledVoids.Remove(key);
-                continue;
-            }
+            if (!game.Host.Same(lobby)) continue;
             var built = commands.Select(c => c.Command.MessageId).ToList();
-            _mainThread.Enqueue(() => MatchLocal(game.Id, game.Voided, game.VoidReason, built));
+            string key = string.Join(",", built);
+            if (!_settledVoids.Add(key)) continue;
+            if (await Shared!.SettleVoidAsync(Shared.ChannelId, game, file, commands).ConfigureAwait(false))
+                _mainThread.Enqueue(() => MatchLocal(game.Id, game.Voided, game.VoidReason, built));
+            else _settledVoids.Remove(key);
         }
     }
 

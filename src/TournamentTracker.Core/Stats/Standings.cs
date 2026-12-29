@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using TournamentTracker.Discord;
 
 namespace TournamentTracker.Stats;
 
@@ -34,7 +35,7 @@ public sealed class RefereeAdjustment
             Game = m.Groups["game"].Value,
             Player = m.Groups["player"].Value.Trim(),
             Points = double.Parse(m.Groups["pts"].Value.Replace(',', '.'), CultureInfo.InvariantCulture),
-            Reason = m.Groups["reason"].Success ? m.Groups["reason"].Value.Trim() : "",
+            Reason = m.Groups["reason"].Value.Trim(),
         };
     }
 
@@ -74,7 +75,7 @@ public sealed class RefereeVoid
             TimeUtc = timeUtc,
             Game = m.Groups["game"].Value,
             Void = m.Groups["cmd"].Value.Same("void"),
-            Reason = m.Groups["reason"].Success ? m.Groups["reason"].Value.Trim() : "",
+            Reason = m.Groups["reason"].Value.Trim(),
         };
     }
 }
@@ -120,11 +121,13 @@ public sealed class CutTiebreak
     public string DecidedBy { get; set; } = "";
     public bool Settled => DecidedBy.Length > 0;
 
-    public string Describe() => Settled
-        ? $"Round {Round} · {Host}: {string.Join(", ", Tied)} tied on {Fmt(Points)} at the cut. {string.Join(", ", Bumped)} move{(Bumped.Count == 1 ? "s" : "")} on by {DecidedBy}: +{Fmt(Standings.TiebreakBump)} added to the round total, not shown publicly."
-        : $"Round {Round} · {Host}: {string.Join(", ", Tied)} tied on {Fmt(Points)} at the cut and level on impostor wins, vote % and task %. A referee needs to decide: give one of them +{Fmt(Standings.TiebreakBump)} in The Button's Referee tab (reason: tiebreak).";
-
-    private static string Fmt(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    public string Describe()
+    {
+        string tie = $"Round {Round} · {Host}: {string.Join(", ", Tied)} tied on {ReportFormatter.Pts(Points)} at the cut", bump = "+" + ReportFormatter.Pts(Standings.TiebreakBump);
+        return Settled
+            ? $"{tie}. {string.Join(", ", Bumped)} move{(Bumped.Count == 1 ? "s" : "")} on by {DecidedBy}: {bump} added to the round total, not shown publicly."
+            : $"{tie} and level on impostor wins, vote % and task %. A referee needs to decide: give one of them {bump} in The Button's Referee tab (reason: tiebreak).";
+    }
 }
 
 public sealed class ServerStanding
@@ -145,14 +148,14 @@ public static class Standings
         var results = new List<AdjustmentResult>();
         foreach (var a in adjustments.OrderBy(a => a.TimeUtc))
         {
-            var result = new AdjustmentResult { Adjustment = a, Game = FindGame(games, a.Game, a.TimeUtc) };
-            result.Player = result.Game == null ? null : FindPlayer(result.Game, a.Player);
-            if (result.Player != null)
+            var game = FindGame(games, a.Game, a.TimeUtc);
+            var player = game == null ? null : FindPlayer(game, a.Player);
+            if (player != null)
             {
-                result.Player.PointBreakdown.Add(new PointLine(PointLine.RefereeRule(a.Reason), a.Points));
-                result.Player.Points += a.Points;
+                player.PointBreakdown.Add(new PointLine(PointLine.RefereeRule(a.Reason), a.Points));
+                player.Points += a.Points;
             }
-            results.Add(result);
+            results.Add(new AdjustmentResult { Adjustment = a, Game = game, Player = player });
         }
         return results;
     }
@@ -167,38 +170,26 @@ public static class Standings
         foreach (var c in commands.OrderBy(c => c.TimeUtc))
         {
             var game = FindGame(games, c.Game, c.TimeUtc);
-            var result = new VoidResult { Command = c, Game = game };
-            if (game != null && game.VoidCommands.Contains(c.MessageId))
-                result.Settled = true;
-            else if (game != null)
+            bool settled = game != null && game.VoidCommands.Contains(c.MessageId);
+            if (game != null && !settled)
             {
                 game.Voided = c.Void;
                 game.VoidReason = c.Void ? c.Reason : "";
             }
-            results.Add(result);
+            results.Add(new VoidResult { Command = c, Game = game, Settled = settled });
         }
         return results;
     }
 
-    private static GameRecord? FindGame(IReadOnlyList<GameRecord> games, string text, DateTime timeUtc)
-    {
-        var named = games.FirstOrDefault(g => g.Name.Same(text)
-                                           || g.Id.Same(text));
-        if (named != null) return named;
+    private static GameRecord? FindGame(IReadOnlyList<GameRecord> games, string text, DateTime timeUtc) =>
+        games.FirstOrDefault(g => g.Name.Same(text) || g.Id.Same(text))
         // Just the lobby label: the game that lobby had started when the referee typed it.
-        return games.Where(g => g.Host.Same(text) && g.StartedUtc <= timeUtc)
-                    .OrderByDescending(g => g.StartedUtc)
-                    .FirstOrDefault();
-    }
+        ?? games.Where(g => g.Host.Same(text) && g.StartedUtc <= timeUtc).MaxBy(g => g.StartedUtc);
 
     private static GamePlayer? FindPlayer(GameRecord game, string text)
     {
-        var color = Colors.Parse(text);
-        if (color.HasValue && game.Players.FirstOrDefault(p => p.ColorId == color.Value) is GamePlayer byColor) return byColor;
-        var exact = game.Players.Where(p => p.Name.Same(text)).ToList();
-        if (exact.Count == 1) return exact[0];
-        var prefix = game.Players.Where(p => p.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
-        return prefix.Count == 1 ? prefix[0] : null;
+        int? color = Colors.Parse(text);
+        return game.Players.FirstOrDefault(p => p.ColorId == color) ?? game.Players.ByName(text, p => p.Name);
     }
 
     public static StatsStore Build(IEnumerable<GameRecord> games, string tournament)
@@ -240,7 +231,7 @@ public static class Standings
     {
         var totals = Build(all, "").Players;
         var rows = Build(scope, "").Leaderboard()
-            .Select(t => new StandingRow { Stats = t, Total = totals.TryGetValue(t.Key, out var total) ? total.Points : t.Points })
+            .Select(t => new StandingRow { Stats = t, Total = totals[t.Key].Points })
             .ToList();
         foreach (var b in bumps)
             foreach (var key in b.BumpedKeys)
@@ -250,8 +241,7 @@ public static class Standings
                 row.Total += TiebreakBump;
                 if (inScope(b)) row.Stats.Points += TiebreakBump;
             }
-        rows = rows.OrderByDescending(r => r.Stats.Points).ThenByDescending(r => r.Stats.Wins).ThenByDescending(r => r.Stats.Kills)
-            .ThenBy(r => r.Stats.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        rows = StatsStore.Rank(rows, r => r.Stats);
         for (int i = 0; i < rows.Count; i++) rows[i].Advancing = i < advance;
         return rows;
     }
@@ -274,13 +264,6 @@ public static class Standings
         return result;
     }
 
-    private static readonly (string Name, Func<PlayerTotals, double> Value)[] TiebreakOrder =
-    {
-        ("impostor wins", t => t.ImpostorWins),
-        ("vote %", t => t.VoteAccuracy),
-        ("task %", t => t.TaskCompletion),
-    };
-
     private static CutTiebreak? CutTie(IReadOnlyList<PlayerTotals> ranked, int advance)
     {
         if (ranked.Count <= advance) return null;
@@ -289,22 +272,22 @@ public static class Standings
         var tied = ranked.Where(t => Math.Abs(t.Points - line) < 1e-9).ToList();
         int above = advance - ranked.Count(t => t.Points > line + 1e-9);
 
-        var order = tied.OrderByDescending(t => TiebreakOrder[0].Value(t))
-                        .ThenByDescending(t => TiebreakOrder[1].Value(t))
-                        .ThenByDescending(t => TiebreakOrder[2].Value(t))
-                        .ToList();
-        var tie = new CutTiebreak { Points = line, Tied = tied.Select(t => t.Name).ToList() };
+        var order = tied.OrderByDescending(t => t.ImpostorWins).ThenByDescending(t => t.VoteAccuracy).ThenByDescending(t => t.TaskCompletion).ToList();
+        // What sets the last one above the line apart from the first one below it.
         PlayerTotals last = order[above - 1], first = order[above];
-        foreach (var (name, value) in TiebreakOrder)
+        string decidedBy = last.ImpostorWins != first.ImpostorWins ? "impostor wins"
+            : Math.Abs(last.VoteAccuracy - first.VoteAccuracy) >= 1e-9 ? "vote %"
+            : Math.Abs(last.TaskCompletion - first.TaskCompletion) >= 1e-9 ? "task %"
+            : "";
+        var bumped = decidedBy.Length > 0 ? order.Take(above).ToList() : new();
+        return new CutTiebreak
         {
-            if (Math.Abs(value(last) - value(first)) < 1e-9) continue;
-            tie.DecidedBy = name;
-            break;
-        }
-        if (!tie.Settled) return tie;
-        tie.Bumped = order.Take(above).Select(t => t.Name).ToList();
-        tie.BumpedKeys = order.Take(above).Select(t => t.Key).ToList();
-        return tie;
+            Points = line,
+            Tied = tied.Select(t => t.Name).ToList(),
+            DecidedBy = decidedBy,
+            Bumped = bumped.Select(t => t.Name).ToList(),
+            BumpedKeys = bumped.Select(t => t.Key).ToList(),
+        };
     }
 
     /// <summary>
@@ -338,10 +321,8 @@ public static class Standings
             .GroupBy(t => home[t.Key])
             .Select(server =>
             {
-                int best = server.Max(t => furthest.TryGetValue(t.Key, out var r) ? r : 0);
-                var top = server.Where(t => (furthest.TryGetValue(t.Key, out var r) ? r : 0) == best)
-                                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-                                .First();
+                var top = server.OrderByDescending(t => furthest[t.Key]).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase).First();
+                int best = furthest[top.Key];
                 return new ServerStanding
                 {
                     Server = server.Key,

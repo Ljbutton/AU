@@ -232,10 +232,10 @@ public sealed partial class TournamentSession
         {
             sb.Append($"\n\n**{lobby.Name}** · {(lobby.Host.Length > 0 ? "host " + lobby.Host : "no host yet")} · {lobby.Players.Count} player{(lobby.Players.Count == 1 ? "" : "s")}\n");
             sb.Append(string.Join("\n", lobby.Players.Select((p, i) =>
-                $"`{i + 1,2}.` {p.Name} — {LobbyPlan.Pts(p.Points)} ({p.From}){(p.DiscordId == null ? " · not linked" : "")}")));
+                $"`{i + 1,2}.` {p.Name} — {ReportFormatter.Pts(p.Points)} ({p.From}){(p.DiscordId == null ? " · not linked" : "")}")));
         }
         if (plan.Alternates.Count > 0)
-            sb.Append("\n\n**Alternates:** " + string.Join(", ", plan.Alternates.Take(5).Select(p => $"{p.Name} ({LobbyPlan.Pts(p.Points)})")));
+            sb.Append("\n\n**Alternates:** " + string.Join(", ", plan.Alternates.Take(5).Select(p => $"{p.Name} ({ReportFormatter.Pts(p.Points)})")));
         sb.Append($"\n\nChange them in The Button's Organiser tab (Rounds), then start round {plan.Round} there.");
         await Shared!.PostNoteAsync(ReportFormatter.Clip(sb.ToString(), 2000)).ConfigureAwait(false);
     }

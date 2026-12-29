@@ -9,48 +9,34 @@ namespace TournamentTracker.Stats;
 /// leaderboard message per preliminary up to date, edited in place, with the count of
 /// impostor against crew points across every lobby (see <see cref="PrelimCount"/>).
 /// </summary>
-public sealed class PrelimLeaderboards
+public sealed class PrelimLeaderboards(DiscordRest rest, string botToken, ILog log)
 {
     public const string TitleSuffix = " — Preliminary leaderboard";
-    private readonly DiscordRest _rest;
-    private readonly string _token;
-    private readonly ILog _log;
-
-    public PrelimLeaderboards(DiscordRest rest, string botToken, ILog log)
-    {
-        _rest = rest;
-        _token = botToken;
-        _log = log;
-    }
 
     /// <summary>Updates the leaderboards for each channel. Returns how many messages were posted or edited.</summary>
     /// <param name="postTo">Where leaderboards go; empty: into the same preliminary channel.</param>
-    public async Task<int> UpdateAsync(IEnumerable<string> channels, string? postTo = null, int size = 15)
+    public async Task<int> UpdateAsync(IEnumerable<string> channels, string? postTo = null)
     {
         int changed = 0;
-        var reader = new SharedResults(_rest, _token, "", _log);
-        foreach (var channel in channels.Where(c => c.Trim().Length > 0).Select(c => c.Trim()))
+        var reader = new SharedResults(rest, botToken, "", log);
+        foreach (var channel in channels.Select(c => c.Trim()).Where(c => c.Length > 0))
         {
             var data = await reader.ReadAsync(channel).ConfigureAwait(false);
             if (data == null) continue;
             if (data.MissingContentIntent)
-                _log.Warn($"Channel {channel}: some messages came back empty. Turn on the bot's Message Content Intent.");
+                log.Warn($"Channel {channel}: some messages came back empty. Turn on the bot's Message Content Intent.");
             var games = data.Games.Where(g => g.Mode == nameof(TrackerMode.Preliminary)).ToList();
             var voids = Standings.ApplyVoids(games, data.Voids);
-            foreach (var file in SharedResults.UnsettledFiles(voids))
-            {
-                var game = games.First(g => g.Id == file.Key);
-                await reader.SettleVoidAsync(channel, game, file.Value, voids.Where(v => v.Game == game && !v.Settled)).ConfigureAwait(false);
-            }
+            foreach (var (game, file, commands) in SharedResults.Unsettled(voids))
+                await reader.SettleVoidAsync(channel, game, file, commands).ConfigureAwait(false);
             Standings.Apply(games.Where(g => g.Counted).ToList(), data.Adjustments);
-            string target = string.IsNullOrWhiteSpace(postTo) ? channel : postTo!.Trim();
-            var existing = await _rest.GetMessagesAsync(_token, target).ConfigureAwait(false) ?? new List<ChannelMessage>();
+            string target = string.IsNullOrWhiteSpace(postTo) ? channel : postTo.Trim();
+            var existing = await rest.GetMessagesAsync(botToken, target).ConfigureAwait(false) ?? Array.Empty<ChannelMessage>();
 
             foreach (var prelim in games.GroupBy(g => g.TournamentId.Length > 0 ? g.TournamentId : g.Tournament))
             {
                 string name = prelim.OrderByDescending(g => g.StartedUtc).First().Tournament;
-                if (await PostOrEditAsync(target, existing, Board(name, prelim.ToList(), size), name + " leaderboard").ConfigureAwait(false)) changed++;
-                // The balance check: impostor against crew points, every lobby together and each on its own line.
+                if (await PostOrEditAsync(target, existing, Board(name, prelim.ToList(), size: 15), name + " leaderboard").ConfigureAwait(false)) changed++;
                 if (await PostOrEditAsync(target, existing, PrelimCount.AllMessage(name, prelim.ToList()), name + " count").ConfigureAwait(false)) changed++;
             }
         }
@@ -64,9 +50,9 @@ public sealed class PrelimLeaderboards
         var mine = existing.FirstOrDefault(m => m.AuthorIsBot && m.EmbedTitle == embed.Title);
         if (mine != null && mine.EmbedDescription == embed.Description && mine.EmbedFooter == embed.Footer?.Text) return false;
         var result = mine == null
-            ? await _rest.PostEmbedsAsync(_token, channel, message).ConfigureAwait(false)
-            : await _rest.EditEmbedsAsync(_token, channel, mine.Id, message).ConfigureAwait(false);
-        if (!result.Ok) _log.Error($"Could not update the {what}: {result}");
+            ? await rest.PostEmbedsAsync(botToken, channel, message).ConfigureAwait(false)
+            : await rest.EditEmbedsAsync(botToken, channel, mine.Id, message).ConfigureAwait(false);
+        if (!result.Ok) log.Error($"Could not update the {what}: {result}");
         return result.Ok;
     }
 
@@ -80,7 +66,7 @@ public sealed class PrelimLeaderboards
         int lobbies = games.Select(g => g.Host).Distinct().Count();
         embed.Footer = new EmbedFooter
         {
-            Text = $"{store.GamesRecorded} game{(store.GamesRecorded == 1 ? "" : "s")} · {lobbies} lobb{(lobbies == 1 ? "y" : "ies")}"
+            Text = $"{store.GamesRecorded.Of("game")} · {lobbies} lobb{(lobbies == 1 ? "y" : "ies")}"
                  + (servers.Count > 0 ? " · " + string.Join(", ", servers) : "") + " · updates every few minutes",
         };
         return message;

@@ -181,12 +181,12 @@ public class MultiHostTests : IDisposable
 
         var s = Session(c => c.ResultsChannelId = "results");
         await s.PendingPosts;
-        Assert.Equal(1, s.Combined!.Games);
+        Assert.Equal(1, s.Combined!.Store.GamesRecorded);
 
         Play(s, Lobby());                                      // LJ's game
         await s.PendingPosts;
 
-        Assert.Equal(2, s.Combined!.Games);
+        Assert.Equal(2, s.Combined!.Store.GamesRecorded);
         Assert.Equal(2, s.Combined.Hosts);
         var carl = s.Standings.Players.Values.Single(p => p.Name == "Carl");
         Assert.Equal(2, carl.Games);                           // one game in each lobby
@@ -207,13 +207,13 @@ public class MultiHostTests : IDisposable
 
         var s = Session(c => c.ResultsChannelId = "results");
         await s.PendingPosts;
-        Assert.Equal(1, s.Combined!.Games);
+        Assert.Equal(1, s.Combined!.Store.GamesRecorded);
         Assert.True(s.Combined.SinceReset);
 
         channel.Messages.RemoveAll(m => m.Content == "!resetleaderboard");
         Assert.True(s.RunCommand("!leaderboard"));
         await s.PendingPosts;
-        Assert.Equal(2, s.Combined!.Games);
+        Assert.Equal(2, s.Combined!.Store.GamesRecorded);
     }
 
     [Fact]
@@ -227,7 +227,7 @@ public class MultiHostTests : IDisposable
 
         var s = Session(c => c.ResultsChannelId = "results");
         await s.PendingPosts;
-        Assert.Equal(2, s.Combined!.Games);
+        Assert.Equal(2, s.Combined!.Store.GamesRecorded);
         Assert.False(s.Combined.SinceReset);
     }
 
@@ -243,7 +243,7 @@ public class MultiHostTests : IDisposable
         Assert.True(s.RunCommand("!resetleaderboard"));
         await s.PendingPosts;
         Assert.StartsWith("!resetleaderboard\n(Leaderboard reset by LJ.", channel.Messages[0].Content);
-        Assert.Equal(0, s.Combined!.Games);
+        Assert.Equal(0, s.Combined!.Store.GamesRecorded);
     }
 
     [Fact]

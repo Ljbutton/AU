@@ -4,23 +4,14 @@ namespace TournamentTracker.Stats;
 /// Turns the stream of game events the host sees into a <see cref="GameRecord"/>.
 /// Every method is safe to call when no game is running; it simply does nothing.
 /// </summary>
-public sealed class GameTracker
+public sealed class GameTracker(ScoringRules rules)
 {
-    private readonly ScoringRules _rules;
     private GameRecord? _game;
     private MeetingRecord? _openMeeting;
     private readonly Dictionary<(byte, string), DateTime> _recentSabotages = new();
 
-    public GameTracker(ScoringRules rules)
-    {
-        _rules = rules;
-    }
-
     public GameRecord? Current => _game;
     public bool InGame => _game != null;
-
-    /// <summary>Raised for every timeline entry, for the live feed.</summary>
-    public event Action<TimelineEvent>? EventRecorded;
 
     public GameRecord Start(int gameNumber, string tournament, string lobbyCode, string map,
         IEnumerable<PlayerSnapshot> players, DateTime nowUtc)
@@ -32,14 +23,7 @@ public sealed class GameTracker
             LobbyCode = lobbyCode,
             Map = map,
             StartedUtc = nowUtc,
-        };
-        _openMeeting = null;
-        _recentSabotages.Clear();
-
-        foreach (var s in players)
-        {
-            if (s.Disconnected) continue;
-            _game.Players.Add(new GamePlayer
+            Players = players.Where(s => !s.Disconnected).Select(s => new GamePlayer
             {
                 PlayerId = s.PlayerId,
                 Key = s.Key,
@@ -51,8 +35,10 @@ public sealed class GameTracker
                 TasksCompleted = s.IsImpostor ? 0 : s.TasksCompleted,
                 LongTasksTotal = s.IsImpostor ? 0 : s.LongTasksTotal,
                 LongTasksCompleted = s.IsImpostor ? 0 : s.LongTasksCompleted,
-            });
-        }
+            }).ToList(),
+        };
+        _openMeeting = null;
+        _recentSabotages.Clear();
 
         var impostors = _game.Players.Where(p => p.IsImpostor).Select(p => p.Label);
         Add(nowUtc, "start", $"Game started on {map}. Impostors: {string.Join(", ", impostors)}");
@@ -76,8 +62,7 @@ public sealed class GameTracker
             if (firstBlood) killer.FirstBlood = true;
         }
 
-        string who = killer?.Label ?? "Someone";
-        Add(nowUtc, "kill", $"{who} killed {victim.Label}{(firstBlood ? " (first blood)" : "")}");
+        Add(nowUtc, "kill", $"{killer?.Label ?? "Someone"} killed {victim.Label}{(firstBlood ? " (first blood)" : "")}");
     }
 
     /// <summary>A meeting was called. <paramref name="bodyId"/> is null for the emergency button.</summary>
@@ -85,17 +70,10 @@ public sealed class GameTracker
     {
         if (_game == null || _openMeeting != null) return;
 
-        var caller = callerId.HasValue ? _game.ById(callerId.Value) : null;
-        var body = bodyId.HasValue ? _game.ById(bodyId.Value) : null;
-
-        _openMeeting = new MeetingRecord
-        {
-            Number = _game.Meetings.Count + 1,
-            AtSeconds = Elapsed(nowUtc),
-            CallerKey = caller?.Key,
-            BodyKey = body?.Key,
-        };
-        _game.Meetings.Add(_openMeeting);
+        GamePlayer? caller = _game.ById(callerId), body = _game.ById(bodyId);
+        _openMeeting = NewMeeting(nowUtc);
+        _openMeeting.CallerKey = caller?.Key;
+        _openMeeting.BodyKey = body?.Key;
 
         if (caller != null)
         {
@@ -112,7 +90,7 @@ public sealed class GameTracker
     public void VotingComplete(IReadOnlyList<VoteCast> votes, byte? exiledId, bool tie, DateTime nowUtc)
     {
         if (_game == null) return;
-        var meeting = _openMeeting ?? StartUnattributedMeeting(nowUtc);
+        var meeting = _openMeeting ?? NewMeeting(nowUtc);
         _openMeeting = null;
 
         foreach (var v in votes)
@@ -149,7 +127,7 @@ public sealed class GameTracker
         }
 
         meeting.Tie = tie;
-        var exiled = exiledId.HasValue ? _game.ById(exiledId.Value) : null;
+        var exiled = _game.ById(exiledId);
         string tally = string.Join(", ", meeting.Votes.Select(DescribeVote));
 
         if (exiled != null)
@@ -165,8 +143,7 @@ public sealed class GameTracker
             if (exiled.IsImpostor)
             {
                 exiled.ImpostorEjectOrder = 1 + _game.Players.Count(p => p.ImpostorEjectOrder.HasValue);
-                var caller = meeting.CallerKey == null ? null : _game.ByKey(meeting.CallerKey);
-                if (caller != null && !caller.IsImpostor) caller.CaughtKiller++;
+                if (_game.ByKey(meeting.CallerKey) is { IsImpostor: false } caller) caller.CaughtKiller++;
             }
 
             meeting.EjectedKey = exiled.Key;
@@ -239,8 +216,7 @@ public sealed class GameTracker
             if (!p.IsImpostor && s.TasksTotal > 0)
             {
                 p.TasksTotal = s.TasksTotal;
-                p.TasksCompleted = Math.Max(p.TasksCompleted, s.TasksCompleted);
-                p.TasksCompleted = Math.Min(p.TasksCompleted, p.TasksTotal);
+                p.TasksCompleted = Math.Min(Math.Max(p.TasksCompleted, s.TasksCompleted), p.TasksTotal);
                 p.LongTasksTotal = Math.Min(s.LongTasksTotal, p.TasksTotal);
                 p.LongTasksCompleted = Math.Min(s.LongTasksCompleted, p.LongTasksTotal);
             }
@@ -257,16 +233,7 @@ public sealed class GameTracker
         }
 
         game.EndedUtc = nowUtc;
-        game.EndReason = reason;
-        game.Winner = winner;
-
-        foreach (var p in game.Players)
-        {
-            p.Survived = p.DeathCause == null;
-            p.Won = winner != null && p.IsImpostor == (winner == Outcome.Impostors) && p.DeathCause != "Disconnected";
-        }
-        Scoring.ScoreGame(game, _rules);
-
+        Scoring.Finish(game, reason, winner, rules);
         Add(nowUtc, "end", winner != null
             ? $"{winner} win ({Outcome.Describe(reason)})"
             : $"Game ended without a result ({reason})");
@@ -276,33 +243,19 @@ public sealed class GameTracker
         return game;
     }
 
-    private MeetingRecord StartUnattributedMeeting(DateTime nowUtc)
+    private MeetingRecord NewMeeting(DateTime nowUtc)
     {
         var m = new MeetingRecord { Number = _game!.Meetings.Count + 1, AtSeconds = Elapsed(nowUtc) };
         _game.Meetings.Add(m);
         return m;
     }
 
-    private string DescribeVote(VoteRecord v)
-    {
-        string voter = Short(v.VoterKey);
-        if (v.Skipped) return voter + "→skip";
-        if (v.Missed) return voter + "→none";
-        return voter + "→" + Short(v.TargetKey!);
-    }
+    private string DescribeVote(VoteRecord v) => Short(v.VoterKey) + "→" + (v.Skipped ? "skip" : v.Missed ? "none" : Short(v.TargetKey));
 
-    private string Short(string key)
-    {
-        var p = _game?.ByKey(key);
-        return p == null ? "?" : Colors.Name(p.ColorId);
-    }
+    private string Short(string? key) => _game?.ByKey(key) is { } p ? Colors.Name(p.ColorId) : "?";
 
     private double Elapsed(DateTime nowUtc) => Math.Max(0, (nowUtc - _game!.StartedUtc).TotalSeconds);
 
-    private void Add(DateTime nowUtc, string kind, string text)
-    {
-        var e = new TimelineEvent { AtSeconds = Math.Round(Elapsed(nowUtc), 1), Kind = kind, Text = text };
-        _game!.Timeline.Add(e);
-        EventRecorded?.Invoke(e);
-    }
+    private void Add(DateTime nowUtc, string kind, string text) =>
+        _game!.Timeline.Add(new TimelineEvent { AtSeconds = Math.Round(Elapsed(nowUtc), 1), Kind = kind, Text = text });
 }
