@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>
@@ -5,18 +7,16 @@ namespace TournamentTracker.App.Broadcast;
 /// Deck press while the first is still swooshing replaces it, so OBS can never end on an older
 /// pick than the desk shows. A switch is one round trip (an obs-websocket batch: the moves, shows,
 /// hides, mutes and the scene change together), runs the source upkeep only when a lobby going on
-/// has no source yet, and only mutes what changed. The upkeep reads each scene's items once and
-/// keeps them until OBS says that scene changed.
+/// has no source yet, and only mutes what changed.
 /// </summary>
 public sealed partial class ObsDirector
 {
     // ---- One switch at a time, the newest wins --------------------------------------------------
 
+    private sealed record Want(OnAir Air, string? Transition, TaskCompletionSource Done);
     private readonly object _wantLock = new();
-    private (OnAir Air, string? Transition, long Seq)? _want;
-    private long _wantSeq;
-    private bool _draining;
-    private readonly List<(long Seq, TaskCompletionSource Done)> _waiting = new List<(long, TaskCompletionSource)>();
+    private volatile Want? _want;
+    private volatile bool _draining;
 
     /// <summary>
     /// Puts what's on stream in OBS: shows the on-air lobbies in their slots in the layout's scene,
@@ -26,45 +26,36 @@ public sealed partial class ObsDirector
     /// </summary>
     public Task ApplyAsync(OnAir air, string? transition = null)
     {
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool start = false;
         lock (_wantLock)
         {
-            long seq = ++_wantSeq;
-            _want = (air, transition ?? air.Transition, seq);
-            _waiting.Add((seq, done));
-            if (!_draining) { _draining = true; start = true; }
+            // One still waiting is replaced: whoever asked for it waits for this one.
+            var done = _want?.Done ?? new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _want = new(air, transition ?? air.Transition, done);
+            if (!_draining) { _draining = true; _ = Task.Run(DrainAsync); }
+            return done.Task;
         }
-        if (start) _ = Task.Run(DrainAsync);
-        return done.Task;
     }
 
     /// <summary>A newer switch is waiting: the one under way can stop.</summary>
-    private bool Superseded() { lock (_wantLock) return _want != null; }
+    private bool Superseded => _want != null;
 
-    /// <summary>No switch is waiting or under way (for tests).</summary>
-    public bool Switching { get { lock (_wantLock) return _draining; } }
+    /// <summary>A switch is waiting or under way (for tests).</summary>
+    public bool Switching => _draining;
 
     private async Task DrainAsync()
     {
         while (true)
         {
-            (OnAir Air, string? Transition, long Seq) next;
+            Want next;
             lock (_wantLock)
             {
-                if (_want is not { } w) { _draining = false; return; }
-                next = w;
+                if (_want == null) { _draining = false; return; }
+                next = _want;
                 _want = null;
             }
             try { await ApplyNowAsync(next.Air, next.Transition).ConfigureAwait(false); }
             catch (Exception e) { Problem = "OBS: " + e.Message; }
-            List<TaskCompletionSource> finished;
-            lock (_wantLock)
-            {
-                finished = _waiting.Where(x => x.Seq <= next.Seq).Select(x => x.Done).ToList();
-                _waiting.RemoveAll(x => x.Seq <= next.Seq);
-            }
-            foreach (var f in finished) f.TrySetResult();
+            next.Done.TrySetResult();
         }
     }
 
@@ -72,17 +63,11 @@ public sealed partial class ObsDirector
     private bool NeedsSources(OnAir air)
     {
         var feeds = _feeds();
-        bool Sent(string l) => feeds.Any(f => f.Lobby.Same(l));
-        foreach (var l in air.Slots)
-        {
-            if (l == null || !Sent(l)) continue;
-            if (!Settings.Sources.TryGetValue(l, out var name) || _dead.Contains(name)) return true;
-            if (_sourceProblems.TryGetValue(l, out var p) && DateTime.UtcNow >= p.RetryAt) return true;
-        }
-        if (air.IsCam && CamFeeds?.Invoke() is { } cams)
-            foreach (var l in air.Slots)
-                if (l != null && !Settings.CamSources.ContainsKey(l) && cams.Any(f => f.Lobby.Same(l))) return true;
-        return false;
+        var cams = air.IsCam ? CamFeeds?.Invoke() : null;
+        return air.Slots.OfType<string>().Any(l =>
+            feeds.Any(f => f.Lobby.Same(l)) && (!Settings.Sources.TryGetValue(l, out var name) || _dead.Contains(name)
+                || _sourceProblems.TryGetValue(l, out var p) && DateTime.UtcNow >= p.RetryAt)
+            || cams?.Any(f => f.Lobby.Same(l)) == true && !Settings.CamSources.ContainsKey(l));
     }
 
     private async Task ApplyNowAsync(OnAir air, string? transition)
@@ -90,8 +75,7 @@ public sealed partial class ObsDirector
         var obs = _obs;
         if (obs == null || !Settings.Scenes.TryGetValue(air.Layout == "cams" ? "cam" : air.Layout, out var scene)) return;
         // From here until OBS confirms, its item events are ours (arranging the scene), not a switch by hand.
-        var ex = new Expect { Scene = scene, Air = air, Asked = DateTime.UtcNow };
-        _expect = ex;
+        var ex = _expect = new(scene, air);
         // Neither the upkeep nor the swoosh may lose the switch: OBS being slow there is only noted.
         if (NeedsSources(air))
         {
@@ -104,202 +88,133 @@ public sealed partial class ObsDirector
         string key = AirKey(air);
         bool camCut = air.IsCam || Scene == Settings.Scenes.GetValueOrDefault("cam");
         bool sceneChange = Scene != scene;
-        bool swoosh = transition == "swoosh" || transition == null && !camCut;
-        if (swoosh && (key != _airKey || sceneChange))
+        if ((transition == "swoosh" || transition == null && !camCut) && (key != _airKey || sceneChange))
         {
             try { await SwooshAsync(sceneChange).ConfigureAwait(false); }
             catch (Exception) { }
         }
         // A newer switch came in meanwhile (a second press): it goes on instead, at this swoosh's cut.
-        if (Superseded()) { if (_expect == ex) _expect = null; return; }
+        if (Superseded) { Settle(ex); return; }
         _airKey = key;
         bool applied = false;
         await _busy.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (Superseded()) { if (_expect == ex) _expect = null; return; }
-            var boxes = Slots(air.Layout, Width, Height, air.Layout == "full" ? 0 : Settings.Gap, air.Slots.Count);
-            // The live scene as it is now (read fresh: someone may have moved things by hand).
-            var items = await ItemsAsync(obs, scene).ConfigureAwait(false);
+            if (Superseded) { Settle(ex); return; }
+            // Where the lobbies' pictures go, and their player cameras (full screen under everything, or side by side or in a quad).
+            var boxes = Slots(air.Layout, Width, Height, Settings.Gap, air.Slots.Count);
+            var camBoxes = CamBoxes(air);
             var batch = new List<(string Type, object? Data)>();
             var camStarts = new List<string>();
-            object Place(Item item, Box b) => Transform(scene, item.Id, b.X, b.Y, b.W, b.H);
-            // Already where it should be (within half a pixel, as just read from OBS): not moved again.
-            static bool There(Item item, Box b) => Math.Abs(item.X - b.X) < 0.5 && Math.Abs(item.Y - b.Y) < 0.5 && Math.Abs(item.W - b.W) < 0.5 && Math.Abs(item.H - b.H) < 0.5;
-            var camBoxes = CamBoxes(air);
-            foreach (var item in items)
+            // The live scene as it is now (read fresh: someone may have moved things by hand).
+            foreach (var item in await ItemsAsync(obs, scene).ConfigureAwait(false))
             {
-                // The player camera scene: the on-air lobby's camera full screen, under everything; or
-                // several lobbies' cameras side by side (two) or in a quad (three or four).
-                if (CamLobbyOf(item.Source) is string camLobby)
-                {
-                    int camSlot = air.IsCam ? air.Slots.FindIndex(s => s.Same(camLobby)) : -1;
-                    bool showCam = camSlot >= 0 && camSlot < camBoxes.Count;
-                    if (showCam && !There(item, camBoxes[camSlot])) batch.Add(("SetSceneItemTransform", Place(item, camBoxes[camSlot])));
-                    if (item.Enabled != showCam)
-                    {
-                        batch.Add(("SetSceneItemEnabled", new { sceneName = scene, sceneItemId = item.Id, sceneItemEnabled = showCam }));
-                        // Hidden, the camera's Source Record buffer got no pictures (and never wrote a
-                        // file): started as it goes on stream, so a replay has the camera angle.
-                        if (showCam) camStarts.Add(camLobby);
-                    }
-                    continue;
-                }
-                string? lobby = LobbyOf(item.Source);
+                string? cam = CamLobbyOf(item.Source), lobby = cam ?? LobbyOf(item.Source);
                 if (lobby == null) continue;                     // not ours: leave it alone
+                var places = cam != null ? camBoxes : boxes;
                 int slot = air.Slots.FindIndex(s => s.Same(lobby));
-                bool show = slot >= 0 && slot < boxes.Count;
-                if (show && !There(item, boxes[slot])) batch.Add(("SetSceneItemTransform", Place(item, boxes[slot])));
-                if (item.Enabled != show) batch.Add(("SetSceneItemEnabled", new { sceneName = scene, sceneItemId = item.Id, sceneItemEnabled = show }));
+                bool show = slot >= 0 && slot < places.Count;
+                if (show && !There(item.At, places[slot])) batch.Add(("SetSceneItemTransform", Transform(scene, item.Id, places[slot])));
+                if (item.Enabled == show) continue;
+                batch.Add(("SetSceneItemEnabled", new { sceneName = scene, sceneItemId = item.Id, sceneItemEnabled = show }));
+                // Hidden, a camera's Source Record buffer got no pictures (and never wrote a file):
+                // started as it goes on stream, so a replay has the camera angle.
+                if (show && cam != null && HasCamReplay(cam)) camStarts.Add(Settings.CamSources[cam]);
             }
             // Only one lobby's game sound at a time: the full-screen one, or slot 1. Only what changes
             // is sent (OBS says when a mute is changed by hand, so what's known stays true).
             string? loud = Settings.Audio == "slot1" ? air.Slots.FirstOrDefault(s => s != null) : null;
-            var mutes = new List<(string Source, bool Muted)>();
-            foreach (var (lobby, source) in Settings.Sources.ToList())
-            {
-                if (_dead.Contains(source)) continue;
-                bool muted = !lobby.Same(loud);
-                if (KnownMute(source) == muted) continue;
-                mutes.Add((source, muted));
-                batch.Add(("SetInputMute", new { inputName = source, inputMuted = muted }));
-            }
+            var mutes = Settings.Sources.Select(s => (Source: s.Value, Muted: !s.Key.Same(loud)))
+                .Where(m => !_dead.Contains(m.Source) && !(_gameMuted.TryGetValue(m.Source, out bool known) && known == m.Muted)).ToList();
+            batch.AddRange(mutes.Select(m => ("SetInputMute", (object?)new { inputName = m.Source, inputMuted = m.Muted })));
             // A cut or a fade on a scene change: OBS's own transition for it, put back afterwards.
-            (string? Use, string? Restore) swap = (null, null);
-            if (sceneChange && transition is "cut" or "fade") swap = await TransitionForAsync(obs, transition).ConfigureAwait(false);
-            var (use, restore) = swap;
-            if (use != null) batch.Add(("SetCurrentSceneTransition", new { transitionName = use }));
-            int sceneAt = batch.Count;
+            var swap = sceneChange && transition is "cut" or "fade" ? await SwapForAsync(obs, transition).ConfigureAwait(false) : null;
+            if (swap != null) batch.Add(("SetCurrentSceneTransition", new { transitionName = swap.Use }));
             batch.Add(("SetCurrentProgramScene", new { sceneName = scene }));
-            ex.Asked = DateTime.UtcNow;
             var results = await obs.BatchAsync(batch).ConfigureAwait(false);
-            if (results.Count <= sceneAt || !results[sceneAt].Ok)
-                throw results.Count > sceneAt ? results[sceneAt].Error() : new InvalidOperationException("OBS didn't do the switch.");
-            // Mutes: noted as done (a source OBS refused was removed there: not asked again until it's back).
-            foreach (var (source, muted) in mutes) KnowMute(source, muted);
-            var failed = results.Take(sceneAt).Where(r => !r.Ok && r.Type != "SetInputMute").ToList();
-            Problem = failed.Count == 0 ? null : "OBS: " + failed[0].Error().Message;
-            if (use != null) TransitionSwapped(obs, use, restore, transition == "fade" ? 1500 : 400);
-            foreach (var l in camStarts) await StartCamBufferAsync(obs, l).ConfigureAwait(false);
+            if (results.Count < batch.Count) throw new InvalidOperationException("OBS didn't do the switch.");
+            if (!results[^1].Ok) throw results[^1].Error();
+            // Noted as done, a refused one too (that source was removed there: not asked again until it's back).
+            foreach (var (source, muted) in mutes) _gameMuted[source] = muted;
+            Problem = results.Where(r => !r.Ok && r.Type != "SetInputMute").Select(r => "OBS: " + r.Error().Message).FirstOrDefault();
+            if (swap != null) _ = PutBackAsync(obs, swap, transition == "fade" ? 1500 : 400);
+            foreach (var source in camStarts) await RestartBufferAsync(obs, source).ConfigureAwait(false);
             // Already on that scene (the pictures moved within it): OBS sends no scene change, so check.
-            var cur = await obs.RequestAsync("GetCurrentProgramScene").ConfigureAwait(false);
-            if (ProgramName(cur) == scene) Confirm(ex);
+            if (await obs.ProgramSceneAsync().ConfigureAwait(false) == scene) Confirm(ex);
             else _ = Task.Delay(SwitchTimeout).ContinueWith(_ => TimedOut(ex));
             applied = true;
         }
         catch (Exception e)
         {
             Problem = "OBS: " + e.Message;
-            if (_expect == ex) { _expect = null; SwitchProblem = $"OBS didn't switch to {scene}: {e.Message}"; }
-            _ = Task.Run(async () => { try { await ReadBackAsync().ConfigureAwait(false); } catch (Exception) { } });
+            if (Settle(ex)) SwitchProblem = $"OBS didn't switch to {scene}: {e.Message}";
+            ReadBackSoon();
         }
         finally { _busy.Release(); }
         // The voice follows the picture (also when OBS refused: it says what the desk asked for).
-        if (applied || !Superseded()) await SetVoicesAsync(air).ConfigureAwait(false);
+        if (applied || !Superseded) await SetVoicesAsync(air).ConfigureAwait(false);
+    }
+
+    /// <summary>Already where it should be (within half a pixel, as just read from OBS): not moved again.</summary>
+    private static bool There(Box a, Box b)
+    {
+        static bool Near(double x, double y) => Math.Abs(x - y) < 0.5;
+        return Near(a.X, b.X) && Near(a.Y, b.Y) && Near(a.W, b.W) && Near(a.H, b.H);
     }
 
     // ---- OBS's own scene transition for a cut or a fade ------------------------------------------
 
-    private readonly object _transitionLock = new();
-    // While a cut or fade of ours is in for a moment: the caster's own transition (put back after it),
-    // ours, and the one put-back that's due (only the newest runs).
-    private string? _userTransition, _ourTransition;
-    private CancellationTokenSource? _restoreCts;
+    /// <summary>A cut or fade of ours in OBS for one switch, and the caster's own transition to put back after it (null: nothing to).</summary>
+    private sealed class Swap(string use, string? restore)
+    {
+        public readonly string Use = use;
+        public readonly string? Restore = restore;
+    }
+    private Swap? _swap;                // the one in OBS now, until it's put back (only the newest is)
 
     /// <summary>
-    /// The transition to use for a "cut" or "fade" scene change, and the caster's own one to put back
-    /// after; nulls when theirs is already that kind. One of ours still in from a switch just before
-    /// (its put-back not yet done) isn't taken for theirs, so overlapping switches end on theirs.
+    /// The transition to use for a "cut" or "fade" scene change, or null when the caster's own is
+    /// already that kind. One of ours still in from a switch just before (its put-back not yet
+    /// done) isn't taken for theirs, so overlapping switches end on theirs.
     /// </summary>
-    private async Task<(string? Use, string? Restore)> TransitionForAsync(ObsClient obs, string kind)
+    private async Task<Swap?> SwapForAsync(ObsClient obs, string kind)
     {
         try
         {
-            var list = await obs.RequestAsync("GetSceneTransitionList").ConfigureAwait(false);
-            string current = list.TryGetProperty("currentSceneTransitionName", out var c) ? c.GetString() ?? "" : "";
-            string want = kind == "fade" ? "fade_transition" : "cut_transition";
-            var kinds = new Dictionary<string, string>(StringComparer.Ordinal);
-            string? first = null;
-            foreach (var t in list.GetProperty("transitions").EnumerateArray())
-            {
-                string name = t.GetProperty("transitionName").GetString() ?? "", k = t.TryGetProperty("transitionKind", out var tk) ? tk.GetString() ?? "" : "";
-                if (k == want && first == null) first = name;
-                kinds[name] = k;
-            }
-            string user;
-            lock (_transitionLock) user = _userTransition != null && current == _ourTransition ? _userTransition : current;
-            string? use = kinds.GetValueOrDefault(user) == want ? user : first;
-            if (use == null) return (null, null);
+            var (current, all) = await obs.TransitionsAsync().ConfigureAwait(false);
+            var fits = all.Where(t => t.Kind == kind + "_transition").Select(t => t.Name).ToList();
+            string user = _swap is { Restore: { } theirs } last && current == last.Use ? theirs : current;
+            string? use = fits.Contains(user) ? user : fits.FirstOrDefault();
             string? restore = user.Length > 0 && user != use ? user : null;
             // Theirs, and already in: nothing to do (a put-back still due sets theirs anyway).
-            if (restore == null && current == use) return (null, null);
-            return (use, restore);
+            return use == null || restore == null && current == use ? null : new(use, restore);
         }
-        catch (ObsException) { return (null, null); }
+        catch (ObsException) { return null; }
     }
 
     /// <summary>
     /// After a cut or a fade went to OBS: the caster's own transition put back once it has played.
-    /// Only the newest put-back runs (an older one due is dropped), and only while ours is still in
-    /// (one picked in OBS meanwhile stays).
+    /// Only the newest put-back runs, and only while ours is still in (one picked in OBS meanwhile stays).
     /// </summary>
-    private void TransitionSwapped(ObsClient obs, string use, string? restore, int ms)
+    private async Task PutBackAsync(ObsClient obs, Swap swap, int ms)
     {
-        CancellationTokenSource? cts = null;
-        lock (_transitionLock)
+        _swap = swap;
+        if (swap.Restore == null) return;
+        try
         {
-            _restoreCts?.Cancel();
-            _restoreCts = null;
-            _userTransition = _ourTransition = null;
-            if (restore == null) return;
-            _restoreCts = cts = new CancellationTokenSource();
-            _userTransition = restore;
-            _ourTransition = use;
+            await Task.Delay(ms).ConfigureAwait(false);
+            if (_swap != swap) return;
+            var (current, _) = await obs.TransitionsAsync().ConfigureAwait(false);
+            if (_swap == swap && current == swap.Use)
+                await obs.RequestAsync("SetCurrentSceneTransition", new { transitionName = swap.Restore }).ConfigureAwait(false);
         }
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(ms, cts.Token).ConfigureAwait(false);
-                var list = await obs.RequestAsync("GetSceneTransitionList").ConfigureAwait(false);
-                string current = list.TryGetProperty("currentSceneTransitionName", out var c) ? c.GetString() ?? "" : "";
-                if (!cts.IsCancellationRequested && current == use)
-                    await obs.RequestAsync("SetCurrentSceneTransition", new { transitionName = restore }).ConfigureAwait(false);
-            }
-            catch (Exception) { }
-            finally
-            {
-                lock (_transitionLock)
-                    if (_restoreCts == cts) { _restoreCts = null; _userTransition = _ourTransition = null; }
-                cts.Dispose();
-            }
-        });
+        catch (Exception) { }
+        finally { Interlocked.CompareExchange(ref _swap, null, swap); }
     }
 
     // ---- What's known in OBS: lobby sources' mutes, and each scene's items ------------------------
 
-    private readonly Dictionary<string, bool> _gameMuted = new(StringComparer.Ordinal);
-
-    private bool? KnownMute(string source) { lock (_gameMuted) return _gameMuted.TryGetValue(source, out var m) ? m : null; }
-    private void KnowMute(string source, bool muted) { lock (_gameMuted) _gameMuted[source] = muted; }
-
-    /// <summary>
-    /// An input made, removed or renamed (in OBS or by the upkeep): its mute isn't known any more (one
-    /// made again under the same name starts unmuted), so the next switch sets it.
-    /// </summary>
-    private void ForgetMute(string? source)
-    {
-        if (string.IsNullOrEmpty(source)) return;
-        lock (_gameMuted) _gameMuted.Remove(source);
-    }
-
-    /// <summary>A mute changed in OBS (by us or by hand): noted, so the next switch sends only what's different.</summary>
-    private void OnMuteKnown(JsonElement data)
-    {
-        string name = data.TryGetProperty("inputName", out var n) ? n.GetString() ?? "" : "";
-        if (name.Length == 0 || !data.TryGetProperty("inputMuted", out var m) || m.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return;
-        lock (_gameMuted) if (_gameMuted.ContainsKey(name)) _gameMuted[name] = m.GetBoolean();
-    }
+    private readonly ConcurrentDictionary<string, bool> _gameMuted = new(StringComparer.Ordinal);
 
     private readonly object _itemsLock = new();
     private readonly Dictionary<string, List<Item>> _items = new(StringComparer.Ordinal);
@@ -324,7 +239,7 @@ public sealed partial class ObsDirector
         return list;
     }
 
-    /// <summary>Forgets what's known of a scene's items (or every scene's).</summary>
+    /// <param name="scene">Null: every scene.</param>
     private void ForgetItems(string? scene = null)
     {
         lock (_itemsLock)
@@ -334,39 +249,13 @@ public sealed partial class ObsDirector
         }
     }
 
-    /// <summary>OBS's events that change which items a scene has.</summary>
-    private void OnItemsEvent(string type, JsonElement data)
-    {
-        switch (type)
-        {
-            case "SceneItemCreated":
-            case "SceneItemRemoved":
-            case "SceneItemListReindexed":
-                ForgetItems(data.ValueKind == JsonValueKind.Object && data.TryGetProperty("sceneName", out var sn) ? sn.GetString() : null);
-                break;
-            case "InputCreated":
-            case "InputRemoved":
-            case "InputNameChanged":
-                if (data.ValueKind == JsonValueKind.Object)
-                    foreach (var p in new[] { "inputName", "oldInputName" })
-                        if (data.TryGetProperty(p, out var name) && name.ValueKind == JsonValueKind.String) ForgetMute(name.GetString());
-                if (type != "InputCreated") CueGone(data);
-                ForgetItems();
-                break;
-            case "SceneCreated":
-            case "SceneRemoved":
-            case "SceneNameChanged":
-                ForgetItems();
-                break;
-        }
-    }
+    // ---- The upkeep's own checks: a full look now and then, a light one in between ---------------
 
-    // ---- The upkeep's own checks: a full look every 30 s, a light one in between ----------------
-
-    /// <summary>How often the upkeep checks every source's link again (in between, only what's new).</summary>
-    public static TimeSpan FullCheckEvery { get; set; } = TimeSpan.FromSeconds(30);
+    /// <summary>How often every source's link is checked again (in between, only what's new).</summary>
+    private static readonly TimeSpan FullCheckEvery = TimeSpan.FromSeconds(30);
     private DateTime _lastFullCheck;
-    private readonly Dictionary<string, string> _verified = new(StringComparer.Ordinal);
+    /// <summary>Source → the link it had when last checked.</summary>
+    private readonly ConcurrentDictionary<string, string> _verified = new(StringComparer.Ordinal);
 
     /// <summary>Whether this upkeep is a full one (links checked again, camera sources muted again).</summary>
     private bool FullCheckDue(bool now)
@@ -377,22 +266,20 @@ public sealed partial class ObsDirector
         return true;
     }
 
-    /// <summary>The link check for an input, unless it was checked with this same link since the last full look.</summary>
-    private Func<string, Task>? CheckLink(ObsClient obs, string url, bool full) => async n =>
+    /// <summary>Gives a source its link when it has another, unless it was checked with this same link since the last full look.</summary>
+    private async Task CheckLinkAsync(ObsClient obs, string input, string url, bool full)
     {
-        lock (_verified) if (!full && _verified.TryGetValue(n, out var was) && was == url) return;
-        var cur = await obs.RequestAsync("GetInputSettings", new { inputName = n }).ConfigureAwait(false);
-        string? has = cur.TryGetProperty("inputSettings", out var st) && st.TryGetProperty("url", out var u) ? u.GetString() : null;
-        if (has != url) await obs.RequestAsync("SetInputSettings", new { inputName = n, inputSettings = new { url } }).ConfigureAwait(false);
-        lock (_verified) _verified[n] = url;
-    };
+        if (!full && _verified.GetValueOrDefault(input) == url) return;
+        if (await obs.UrlAsync(input).ConfigureAwait(false) != url) await obs.SetInputAsync(input, new { url }).ConfigureAwait(false);
+        _verified[input] = url;
+    }
 
-    /// <summary>Everything known about OBS's state goes (a new connection, or OBS restarted).</summary>
+    /// <summary>A new connection: OBS may have restarted.</summary>
     private void ForgetKnown()
     {
         ForgetItems();
-        lock (_gameMuted) _gameMuted.Clear();
-        lock (_verified) _verified.Clear();
+        _gameMuted.Clear();
+        _verified.Clear();
         _lastFullCheck = default;
     }
 }

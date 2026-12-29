@@ -14,30 +14,29 @@ public sealed partial class ObsDirector
         public bool Known, Streaming, Reconnecting, Recording, RecordPaused;
         public string? StreamTime, RecordTime;
         public double? Kbps, DroppedPct, Congestion, Cpu, Fps, DiskGb, RenderLagPct, EncoderLagPct;
-        public DateTime At;
     }
 
+    private readonly object _outLock = new();
     private Outputs _out = new();
     private (long Bytes, DateTime At)? _lastBytes;
     private (long Skipped, long Total)? _lastDropped, _lastRender, _lastEncoder;
     private DateTime? _streamStoppedAt;
     /// <summary>Under this much free disk (GB) the desk warns; under a quarter of it, in red.</summary>
-    public static double LowDiskGb { get; set; } = 20;
+    private const double LowDiskGb = 20;
 
     /// <summary>The stream or the recording started or stopped (OBS's Outputs events): noted at once.</summary>
     private void OnOutputEvent(string type, JsonElement data)
     {
         bool active = data.Flag("outputActive");
-        string state = data.TryGetProperty("outputState", out var s) ? s.GetString() ?? "" : "";
+        string state = data.Str("outputState") ?? "";
         lock (_outLock)
         {
             if (type == "StreamStateChanged")
             {
-                bool was = _out.Streaming;
+                if (active) _streamStoppedAt = null;
+                else if (_out.Streaming && state.EndsWith("STOPPED", StringComparison.Ordinal)) _streamStoppedAt = DateTime.UtcNow;
                 _out.Streaming = active;
                 _out.Reconnecting = state.EndsWith("RECONNECTING", StringComparison.Ordinal);
-                if (state.EndsWith("STOPPED", StringComparison.Ordinal) && was) _streamStoppedAt = DateTime.UtcNow;
-                if (active) _streamStoppedAt = null;
             }
             else
             {
@@ -48,8 +47,6 @@ public sealed partial class ObsDirector
         }
         OutputChanged?.Invoke();
     }
-
-    private readonly object _outLock = new();
 
     /// <summary>Streaming or recording started or stopped (the Stream Deck's state answers at once).</summary>
     public event Action? OutputChanged;
@@ -63,66 +60,60 @@ public sealed partial class ObsDirector
         try { r = await obs.BatchAsync(new (string, object?)[] { ("GetStreamStatus", null), ("GetRecordStatus", null), ("GetStats", null) }).ConfigureAwait(false); }
         catch (Exception) { return; }
         var now = DateTime.UtcNow;
-        static double? N(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
-        static bool B(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.True;
-        static string? S(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        JsonElement? Answer(int i) => i < r.Count && r[i].Ok ? r[i].Data : null;
+        // "01:23:45" from OBS's "01:23:45.678".
+        static string? Time(JsonElement e) => e.Str("outputTimecode")?.Split('.')[0];
         // A share of frames lost since the last look (not since the stream began, which hides a new problem).
-        static double? Rate(ref (long Skipped, long Total)? last, double? skipped, double? total)
+        static double? Lost(ref (long Skipped, long Total)? last, JsonElement e, string of)
         {
-            if (skipped is not { } sk || total is not { } tt) return null;
+            if (e.Num(of + "SkippedFrames") is not { } skipped || e.Num(of + "TotalFrames") is not { } total) return null;
             var was = last;
-            last = ((long)sk, (long)tt);
-            if (was is not { } w || tt < w.Total) return null;
-            long frames = (long)tt - w.Total;
-            return frames <= 0 ? 0 : Math.Round(100.0 * Math.Max(0, (long)sk - w.Skipped) / frames, 2);
+            last = ((long)skipped, (long)total);
+            if (was is not { } w || total < w.Total) return null;
+            long frames = (long)total - w.Total;
+            return frames <= 0 ? 0 : Math.Round(100.0 * Math.Max(0, (long)skipped - w.Skipped) / frames, 2);
         }
+        static double? Round(double? value) => value is { } v ? Math.Round(v, 1) : null;
         bool changed;
         lock (_outLock)
         {
-            bool wasStreaming = _out.Streaming, wasRecording = _out.Recording;
-            var o = new Outputs { Known = true, At = now };
-            if (r.Count > 0 && r[0].Ok)
+            var was = _out;
+            var o = new Outputs { Known = true };
+            if (Answer(0) is { } stream)
             {
-                var st = r[0].Data;
-                o.Streaming = B(st, "outputActive");
-                o.Reconnecting = B(st, "outputReconnecting");
-                o.StreamTime = Time(S(st, "outputTimecode"));
-                o.Congestion = N(st, "outputCongestion") is { } cg ? Math.Round(cg * 100, 1) : null;
-                if (N(st, "outputBytes") is { } bytes && o.Streaming)
+                o.Streaming = stream.Flag("outputActive");
+                o.Reconnecting = stream.Flag("outputReconnecting");
+                o.StreamTime = Time(stream);
+                o.Congestion = Round(stream.Num("outputCongestion") * 100);
+                if (stream.Num("outputBytes") is { } bytes && o.Streaming)
                 {
-                    if (_lastBytes is { } lb && bytes >= lb.Bytes && (now - lb.At).TotalSeconds > 0.5)
-                        o.Kbps = Math.Round((bytes - lb.Bytes) * 8 / 1000 / (now - lb.At).TotalSeconds);
+                    if (_lastBytes is { } last && bytes >= last.Bytes && (now - last.At).TotalSeconds is > 0.5 and var seconds)
+                        o.Kbps = Math.Round((bytes - last.Bytes) * 8 / 1000 / seconds);
                     _lastBytes = ((long)bytes, now);
                 }
                 else _lastBytes = null;
-                o.DroppedPct = o.Streaming ? Rate(ref _lastDropped, N(st, "outputSkippedFrames"), N(st, "outputTotalFrames")) : null;
-                if (wasStreaming && !o.Streaming) _streamStoppedAt ??= now;
-                if (o.Streaming) _streamStoppedAt = null;
+                if (o.Streaming) { o.DroppedPct = Lost(ref _lastDropped, stream, "output"); _streamStoppedAt = null; }
+                else if (was.Streaming) _streamStoppedAt ??= now;
             }
-            if (r.Count > 1 && r[1].Ok)
+            if (Answer(1) is { } record)
             {
-                var rec = r[1].Data;
-                o.Recording = B(rec, "outputActive");
-                o.RecordPaused = B(rec, "outputPaused");
-                o.RecordTime = Time(S(rec, "outputTimecode"));
+                o.Recording = record.Flag("outputActive");
+                o.RecordPaused = record.Flag("outputPaused");
+                o.RecordTime = Time(record);
             }
-            if (r.Count > 2 && r[2].Ok)
+            if (Answer(2) is { } stats)
             {
-                var stats = r[2].Data;
-                o.Cpu = N(stats, "cpuUsage") is { } cpu ? Math.Round(cpu, 1) : null;
-                o.Fps = N(stats, "activeFps") is { } fps ? Math.Round(fps, 1) : null;
-                o.DiskGb = N(stats, "availableDiskSpace") is { } mb ? Math.Round(mb / 1024, 1) : null;
-                o.RenderLagPct = Rate(ref _lastRender, N(stats, "renderSkippedFrames"), N(stats, "renderTotalFrames"));
-                o.EncoderLagPct = Rate(ref _lastEncoder, N(stats, "outputSkippedFrames"), N(stats, "outputTotalFrames"));
+                o.Cpu = Round(stats.Num("cpuUsage"));
+                o.Fps = Round(stats.Num("activeFps"));
+                o.DiskGb = Round(stats.Num("availableDiskSpace") / 1024);
+                o.RenderLagPct = Lost(ref _lastRender, stats, "render");
+                o.EncoderLagPct = Lost(ref _lastEncoder, stats, "output");
             }
-            changed = wasStreaming != o.Streaming || wasRecording != o.Recording || _out.Reconnecting != o.Reconnecting;
+            changed = was.Streaming != o.Streaming || was.Recording != o.Recording || was.Reconnecting != o.Reconnecting;
             _out = o;
         }
         if (changed) OutputChanged?.Invoke();
     }
-
-    /// <summary>"01:23:45" from OBS's "01:23:45.678".</summary>
-    private static string? Time(string? timecode) => timecode == null ? null : timecode.Split('.')[0];
 
     /// <summary>What's wrong with what OBS is sending out: ("bad" or "warn", what to say). Empty when all is well.</summary>
     public List<(string Level, string Text)> OutputWarnings()
@@ -150,7 +141,7 @@ public sealed partial class ObsDirector
     /// <summary>For the Live desk and Setup: LIVE and REC with their time, bitrate, dropped frames, CPU and disk.</summary>
     public object OutputView()
     {
-        var warnings = OutputWarnings();
+        var warnings = OutputWarnings().Select(w => new { w.Level, w.Text });
         lock (_outLock)
         {
             var o = _out;
@@ -160,7 +151,7 @@ public sealed partial class ObsDirector
                 Streaming = Connected && o.Streaming, o.Reconnecting, o.StreamTime, o.Kbps, o.DroppedPct, o.Congestion,
                 Recording = Connected && o.Recording, o.RecordPaused, o.RecordTime,
                 o.Cpu, o.Fps, o.DiskGb, o.RenderLagPct, o.EncoderLagPct,
-                Warnings = warnings.Select(w => new { Level = w.Level, Text = w.Text }).ToList(),
+                Warnings = warnings,
             };
         }
     }
@@ -170,7 +161,7 @@ public sealed partial class ObsDirector
     private readonly SemaphoreSlim _shotOne = new(1, 1);
     private (byte[] Jpg, DateTime At)? _shot;
     /// <summary>How long a program picture is used again before OBS is asked for a new one.</summary>
-    public static TimeSpan ShotCache { get; set; } = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan ShotCache = TimeSpan.FromMilliseconds(400);
 
     /// <summary>
     /// What's on stream now as a small JPEG (OBS's own screenshot of the program scene, graphics,
@@ -180,18 +171,15 @@ public sealed partial class ObsDirector
     /// </summary>
     public async Task<byte[]?> ProgramShotAsync(int width = 448)
     {
-        var obs = _obs;
-        if (obs == null || !obs.Connected) return null;
-        if (_shot is { } fresh && DateTime.UtcNow - fresh.At < ShotCache) return fresh.Jpg;
+        if (_obs is not { Connected: true } obs) return null;
         await _shotOne.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_shot is { } again && DateTime.UtcNow - again.At < ShotCache) return again.Jpg;
-            string scene = Scene ?? ProgramName(await obs.RequestAsync("GetCurrentProgramScene").ConfigureAwait(false));
-            var r = await obs.RequestAsync("GetSourceScreenshot", new { sourceName = scene, imageFormat = "jpg", imageWidth = Math.Max(8, Math.Min(1920, width)), imageCompressionQuality = 60 }).ConfigureAwait(false);
-            string data = r.TryGetProperty("imageData", out var d) ? d.GetString() ?? "" : "";
-            int comma = data.IndexOf(',');
-            var jpg = Convert.FromBase64String(comma >= 0 ? data.Substring(comma + 1) : data);
+            if (_shot is { } last && DateTime.UtcNow - last.At < ShotCache) return last.Jpg;
+            string scene = Scene ?? await obs.ProgramSceneAsync().ConfigureAwait(false);
+            var r = await obs.RequestAsync("GetSourceScreenshot", new { sourceName = scene, imageFormat = "jpg", imageWidth = Math.Clamp(width, 8, 1920), imageCompressionQuality = 60 }).ConfigureAwait(false);
+            string data = r.Str("imageData") ?? "";
+            var jpg = Convert.FromBase64String(data[(data.IndexOf(',') + 1)..]);     // after "data:image/jpg;base64,"
             _shot = (jpg, DateTime.UtcNow);
             return jpg;
         }

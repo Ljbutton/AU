@@ -13,7 +13,7 @@ public sealed class SwooshSettings
 }
 
 /// <summary>
-/// Part 17: a swoosh on every switch. A scene change uses OBS's Stinger transition when there is one
+/// A swoosh on every switch. A scene change uses OBS's Stinger transition when there is one
 /// called "TT Swoosh" (OBS can't make transitions through obs-websocket; add it once under Scene
 /// Transitions → + → Stinger and The Button sets its video and timing). Every other switch (a
 /// layout that only moves pictures, the grid changing, or no stinger transition) plays the same
@@ -22,8 +22,8 @@ public sealed class SwooshSettings
 /// </summary>
 public sealed partial class ObsDirector
 {
+    /// <summary>The layer's name, and the Stinger transition's.</summary>
     public const string SwooshSource = "TT Swoosh";
-    public const string StingerTransition = "TT Swoosh";
     public const string PlaceholderName = "tt-swoosh.webm";
     /// <summary>What the made swoosh looks like (the tournament's colours and logo): a new look makes a new file.</summary>
     public Func<string>? SwooshKey { get; set; }
@@ -36,7 +36,7 @@ public sealed partial class ObsDirector
 
     /// <summary>The stinger video in use.</summary>
     public string SwooshFile => Settings.Swoosh.Path.Length > 0 ? Settings.Swoosh.Path
-        : System.IO.Path.Combine(_path != null ? System.IO.Path.GetDirectoryName(_path)! : ClipFolder, SwooshKey?.Invoke() is { Length: > 0 } k ? $"tt-swoosh-{k}.webm" : PlaceholderName);
+        : Path.Combine(_path != null ? Path.GetDirectoryName(_path)! : ClipFolder, SwooshKey?.Invoke() is { Length: > 0 } k ? $"tt-swoosh-{k}.webm" : PlaceholderName);
 
     public string? SwooshProblem { get; private set; }
     /// <summary>How many swooshes played (for the tab and tests).</summary>
@@ -57,17 +57,15 @@ public sealed partial class ObsDirector
             try
             {
                 var settings = new { local_file = file, is_local_file = true, looping = false, restart_on_activate = false, close_when_inactive = false, clear_on_media_end = true, hw_decode = true };
-                await EnsureOnTopAsync(obs, SwooshSource, "ffmpeg_source", settings, n => obs.RequestAsync("SetInputSettings", new { inputName = n, inputSettings = settings })).ConfigureAwait(false);
+                await EnsureOnTopAsync(obs, SwooshSource, "ffmpeg_source", settings, n => obs.SetInputAsync(n, settings)).ConfigureAwait(false);
                 // The Stinger transition, when the caster made one.
                 _stinger = false;
                 try
                 {
-                    var list = await obs.RequestAsync("GetSceneTransitionList").ConfigureAwait(false);
-                    _stinger = list.GetProperty("transitions").EnumerateArray().Any(t => t.GetProperty("transitionName").GetString() == StingerTransition
-                        && t.GetProperty("transitionKind").GetString() == "obs_stinger_transition");
+                    _stinger = (await obs.TransitionsAsync().ConfigureAwait(false)).All.Contains((SwooshSource, "obs_stinger_transition"));
                     if (_stinger)
                     {
-                        await obs.RequestAsync("SetCurrentSceneTransition", new { transitionName = StingerTransition }).ConfigureAwait(false);
+                        await obs.RequestAsync("SetCurrentSceneTransition", new { transitionName = SwooshSource }).ConfigureAwait(false);
                         await obs.RequestAsync("SetCurrentSceneTransitionSettings", new { transitionSettings = new { path = file, transition_point_type = 0, transition_point = s.TransitionPointMs }, overlay = true }).ConfigureAwait(false);
                     }
                 }
@@ -83,23 +81,18 @@ public sealed partial class ObsDirector
     /// needs nothing here (OBS plays it); otherwise the TT Swoosh layer plays and the switch waits
     /// for its transition point.
     /// </summary>
-    public async Task<bool> SwooshAsync(bool sceneChange)
+    private async Task SwooshAsync(bool sceneChange)
     {
         var obs = _obs;
         var s = Settings.Swoosh;
-        if (obs == null || !s.On) return false;
+        if (obs == null || !s.On) return;
         var now = DateTime.UtcNow;
-        if ((now - _lastSwoosh).TotalSeconds < s.DedupeSeconds) return false;
+        if ((now - _lastSwoosh).TotalSeconds < s.DedupeSeconds) return;
         _lastSwoosh = now;
         Swooshes++;
-        if (sceneChange && _stinger) return true;
-        try
-        {
-            await obs.RequestAsync("TriggerMediaInputAction", new { inputName = Live(SwooshSource), mediaAction = "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART" }).ConfigureAwait(false);
+        if (sceneChange && _stinger) return;
+        if (await TryAsync(obs.MediaAsync(Live(SwooshSource), "restart")).ConfigureAwait(false))
             await Task.Delay(Math.Max(0, s.TransitionPointMs)).ConfigureAwait(false);
-        }
-        catch (ObsException) { }
-        return true;
     }
 
     /// <summary>A key for what's on stream, so applying the same thing twice doesn't swoosh.</summary>
