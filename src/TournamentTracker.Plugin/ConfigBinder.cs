@@ -8,85 +8,83 @@ internal static class ConfigBinder
     public static TrackerSettings Bind(ConfigFile config)
     {
         var s = new TrackerSettings();
-        var d = new TrackerSettings();
+        T Read<T>(string section, string key, T value, string what) => config.Bind(section, key, value, what).Value;
+        List<string> Ids(string key, string what) =>
+            Read("AutoMute", key, "", what).Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
 
-        s.TournamentName = config.Bind("General", "TournamentName", d.TournamentName,
-            "Stats are kept per tournament. Change the name to start a fresh leaderboard (the old one is kept).").Value;
-        s.LobbyLabel = config.Bind("General", "LobbyLabel", "",
-            "Names this host's lobby in Discord and in game numbers (\"Game LJ-3\"). Leave empty to use the host's in-game name. All hosts can then share one TournamentName.").Value.Trim();
-        s.PublicChat = config.Bind("General", "PublicChat", d.PublicChat,
-            "Send announcements to everyone's chat. Off: only you (and the app) see them.").Value;
-        s.ControlPort = config.Bind("General", "ControlPort", d.ControlPort,
-            "Port the Tournament Tracker app connects on (this computer only). -1 turns the connection off.").Value;
-        s.PublishLive = config.Bind("General", "PublishLive", d.PublishLive,
-            "Tournaments with a results channel: keep a live data message there for the organiser's view and caster overlay.").Value;
-        s.RecordReplays = config.Bind("General", "RecordReplays", d.RecordReplays,
-            "Record a replay of every game for the replay viewer (about 0.5 MB each, saved with the game).").Value;
-        s.OverlayPort = config.Bind("General", "OverlayPort", d.OverlayPort,
-            "Port for the stream overlay (The Button: Home → Tools → Stream overlay), reachable from this computer only.").Value;
-        s.GamesPerRound = config.Bind("General", "GamesPerRound", d.GamesPerRound,
-            "Tournament rounds: games each lobby plays per round. A setup code overrides it.").Value;
+        s.TournamentName = Read("General", "TournamentName", s.TournamentName,
+            "Stats are kept per tournament. Change the name to start a fresh leaderboard (the old one is kept).");
+        s.LobbyLabel = Read("General", "LobbyLabel", "",
+            "Names this host's lobby in Discord and in game numbers (\"Game LJ-3\"). Leave empty to use the host's in-game name. All hosts can then share one TournamentName.").Trim();
+        s.PublicChat = Read("General", "PublicChat", s.PublicChat,
+            "Send announcements to everyone's chat. Off: only you (and the app) see them.");
+        s.ControlPort = Read("General", "ControlPort", s.ControlPort,
+            "Port the Tournament Tracker app connects on (this computer only). -1 turns the connection off.");
+        s.PublishLive = Read("General", "PublishLive", s.PublishLive,
+            "Tournaments with a results channel: keep a live data message there for the organiser's view and caster overlay.");
+        s.RecordReplays = Read("General", "RecordReplays", s.RecordReplays,
+            "Record a replay of every game for the replay viewer (about 0.5 MB each, saved with the game).");
+        s.OverlayPort = Read("General", "OverlayPort", s.OverlayPort,
+            "Port for the stream overlay (The Button: Home → Tools → Stream overlay), reachable from this computer only.");
+        s.GamesPerRound = Read("General", "GamesPerRound", s.GamesPerRound,
+            "Tournament rounds: games each lobby plays per round. A setup code overrides it.");
 
-        s.StatsWebhookUrl = config.Bind("Discord", "StatsWebhookUrl", d.StatsWebhookUrl,
-            "Webhook URL for game reports and the leaderboard (Server Settings > Integrations > Webhooks).").Value.Trim();
-        s.LiveStatus = config.Bind("Discord", "LiveStatus", s.LiveStatus,
-            "Keep one live message in Discord showing the lobby code, map, phase, and each player's colour, name and Discord link. Deaths only show once the game has revealed them.").Value;
-        s.StatusWebhookUrl = config.Bind("Discord", "StatusWebhookUrl", "",
-            "Webhook for the live status message. Leave empty to use the StatsWebhookUrl channel.").Value.Trim();
-        s.ResultsChannelId = config.Bind("Discord", "ResultsChannelId", "",
-            "For several hosts: the ID of a private channel where every host's mod posts its games, so one combined leaderboard covers all lobbies. Start it over from The Button (Settings, Tournament, Reset). Needs a bot token and the Message Content Intent.").Value.Trim();
-        s.PostLeaderboardAfterEachGame = config.Bind("Discord", "PostLeaderboardAfterEachGame", d.PostLeaderboardAfterEachGame,
-            "Post the updated leaderboard after every game.").Value;
-        s.LeaderboardSize = config.Bind("Discord", "LeaderboardSize", d.LeaderboardSize,
-            "How many players the leaderboard shows.").Value;
-        s.LeaderboardMinGames = config.Bind("Discord", "LeaderboardMinGames", d.LeaderboardMinGames,
-            "Players need at least this many counted games to appear on the leaderboard.").Value;
-        s.LeaderboardMentions = config.Bind("Discord", "LeaderboardMentions", d.LeaderboardMentions,
-            "Show linked players as Discord @mentions on the leaderboard. Nobody gets pinged.").Value;
+        s.StatsWebhookUrl = Read("Discord", "StatsWebhookUrl", s.StatsWebhookUrl,
+            "Webhook URL for game reports and the leaderboard (Server Settings > Integrations > Webhooks).").Trim();
+        s.LiveStatus = Read("Discord", "LiveStatus", s.LiveStatus,
+            "Keep one live message in Discord showing the lobby code, map, phase, and each player's colour, name and Discord link. Deaths only show once the game has revealed them.");
+        s.StatusWebhookUrl = Read("Discord", "StatusWebhookUrl", "",
+            "Webhook for the live status message. Leave empty to use the StatsWebhookUrl channel.").Trim();
+        s.ResultsChannelId = Read("Discord", "ResultsChannelId", "",
+            "For several hosts: the ID of a private channel where every host's mod posts its games, so one combined leaderboard covers all lobbies. Start it over from The Button (Settings, Tournament, Reset). Needs a bot token and the Message Content Intent.").Trim();
+        s.PostLeaderboardAfterEachGame = Read("Discord", "PostLeaderboardAfterEachGame", s.PostLeaderboardAfterEachGame,
+            "Post the updated leaderboard after every game.");
+        s.LeaderboardSize = Read("Discord", "LeaderboardSize", s.LeaderboardSize,
+            "How many players the leaderboard shows.");
+        s.LeaderboardMinGames = Read("Discord", "LeaderboardMinGames", s.LeaderboardMinGames,
+            "Players need at least this many counted games to appear on the leaderboard.");
+        s.LeaderboardMentions = Read("Discord", "LeaderboardMentions", s.LeaderboardMentions,
+            "Show linked players as Discord @mentions on the leaderboard. Nobody gets pinged.");
 
         var m = s.AutoMute;
-        m.Enabled = config.Bind("AutoMute", "Enabled", false,
-            "Server-mute players in Discord voice: alive players during tasks, dead players during meetings.").Value;
-        m.BotTokens = config.Bind("AutoMute", "BotTokens", "",
+        m.Enabled = Read("AutoMute", "Enabled", false,
+            "Server-mute players in Discord voice: alive players during tasks, dead players during meetings.");
+        m.BotTokens = Ids("BotTokens",
             "Discord bot token(s), comma separated. The bot needs Mute Members and Deafen Members. " +
-            "Extra bots make muting a full lobby faster.").Value
-            .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
-        m.GuildId = config.Bind("AutoMute", "GuildId", "",
-            "Your Discord server ID (enable Developer Mode, right-click the server, Copy Server ID).").Value.Trim();
-        m.DeafenAliveDuringTasks = config.Bind("AutoMute", "DeafenAliveDuringTasks", m.DeafenAliveDuringTasks,
-            "Also deafen alive players during tasks so they can't hear the dead talking.").Value;
-        m.DeadCanTalkDuringTasks = config.Bind("AutoMute", "DeadCanTalkDuringTasks", m.DeadCanTalkDuringTasks,
-            "Unmute dead players during tasks so they can talk to each other.").Value;
-        m.MuteDeadDuringMeetings = config.Bind("AutoMute", "MuteDeadDuringMeetings", m.MuteDeadDuringMeetings,
-            "Keep dead players muted during meetings.").Value;
+            "Extra bots make muting a full lobby faster.");
+        m.GuildId = Read("AutoMute", "GuildId", "",
+            "Your Discord server ID (enable Developer Mode, right-click the server, Copy Server ID).").Trim();
+        m.DeafenAliveDuringTasks = Read("AutoMute", "DeafenAliveDuringTasks", m.DeafenAliveDuringTasks,
+            "Also deafen alive players during tasks so they can't hear the dead talking.");
+        m.DeadCanTalkDuringTasks = Read("AutoMute", "DeadCanTalkDuringTasks", m.DeadCanTalkDuringTasks,
+            "Unmute dead players during tasks so they can talk to each other.");
+        m.MuteDeadDuringMeetings = Read("AutoMute", "MuteDeadDuringMeetings", m.MuteDeadDuringMeetings,
+            "Keep dead players muted during meetings.");
 
-        m.DelayGameEnd = config.Bind("AutoMute", "DelayGameEnd", m.DelayGameEnd,
-            "Seconds between the game ending and everyone being unmuted.").Value;
-        m.DelayMeetingStart = config.Bind("AutoMute", "DelayMeetingStart", m.DelayMeetingStart,
-            "Seconds between a meeting being called and alive players being unmuted. 0 so nobody misses the start of the discussion.").Value;
+        m.DelayGameEnd = Read("AutoMute", "DelayGameEnd", m.DelayGameEnd,
+            "Seconds between the game ending and everyone being unmuted.");
+        m.DelayMeetingStart = Read("AutoMute", "DelayMeetingStart", m.DelayMeetingStart,
+            "Seconds between a meeting being called and alive players being unmuted. 0 so nobody misses the start of the discussion.");
 
-        m.MuteSpectators = config.Bind("AutoMute", "MuteSpectators", m.MuteSpectators,
-            "Server-mute people in the game's voice channel who aren't playing, while a game is running. Also the Spectators button on The Button's Home.").Value;
-        m.VoiceChannelId = config.Bind("AutoMute", "VoiceChannelId", "",
-            "The game's voice channel ID. Leave empty to use the channel most linked players are in.").Value.Trim();
-        m.SpectatorExemptUserIds = config.Bind("AutoMute", "SpectatorExemptUserIds", "",
-            "Discord user IDs never muted as spectators (casters, referees), comma separated.").Value
-            .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
-        m.RefereeUserIds = config.Bind("AutoMute", "RefereeUserIds", "",
-            "Discord user IDs who can still talk during referee mode (Referee on The Button's Home), besides the host. Comma separated.").Value
-            .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
-        m.AutoLinkByName = config.Bind("AutoMute", "AutoLinkByName", m.AutoLinkByName,
-            "In the lobby, link a player automatically when their in-game name matches exactly one person's Discord name in the voice channel.").Value;
-        m.LinkMenu = config.Bind("AutoMute", "LinkMenu", m.LinkMenu,
-            "The bot posts the live status itself, with a menu where players pick their colour to link. Off: a plain webhook message.").Value;
-        m.ShowTalking = config.Bind("AutoMute", "ShowTalking", m.ShowTalking,
-            "The bot sits muted in the host's voice channel and the host's game lights up whoever is talking (lobby and meetings).").Value;
+        m.MuteSpectators = Read("AutoMute", "MuteSpectators", m.MuteSpectators,
+            "Server-mute people in the game's voice channel who aren't playing, while a game is running. Also the Spectators button on The Button's Home.");
+        m.VoiceChannelId = Read("AutoMute", "VoiceChannelId", "",
+            "The game's voice channel ID. Leave empty to use the channel most linked players are in.").Trim();
+        m.SpectatorExemptUserIds = Ids("SpectatorExemptUserIds",
+            "Discord user IDs never muted as spectators (casters, referees), comma separated.");
+        m.RefereeUserIds = Ids("RefereeUserIds",
+            "Discord user IDs who can still talk during referee mode (Referee on The Button's Home), besides the host. Comma separated.");
+        m.AutoLinkByName = Read("AutoMute", "AutoLinkByName", m.AutoLinkByName,
+            "In the lobby, link a player automatically when their in-game name matches exactly one person's Discord name in the voice channel.");
+        m.LinkMenu = Read("AutoMute", "LinkMenu", m.LinkMenu,
+            "The bot posts the live status itself, with a menu where players pick their colour to link. Off: a plain webhook message.");
+        m.ShowTalking = Read("AutoMute", "ShowTalking", m.ShowTalking,
+            "The bot sits muted in the host's voice channel and the host's game lights up whoever is talking (lobby and meetings).");
 
         // Defaults follow the "Point Sheet Template" tab of Tournament_Points.xlsx.
         // Penalties are negative numbers; halves are fine.
         var p = s.Scoring;
-        double Rule(string key, double value, string what) =>
-            config.Bind("Scoring", key, value, what).Value;
+        double Rule(string key, double value, string what) => Read("Scoring", key, value, what);
 
         p.Kill = Rule("Kill", p.Kill, "Impostor: per kill.");
         p.FirstBlood = Rule("FirstBlood", p.FirstBlood, "Impostor: extra for the first kill of the game.");
