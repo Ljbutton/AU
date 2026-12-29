@@ -31,7 +31,7 @@ public static class BestReplay
     /// to three minutes, so an older play has usually been overtaken by a meeting or an ejection and no
     /// longer explains what's on screen.
     /// </summary>
-    public static TimeSpan Window { get; set; } = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(3);
 
     public const string NothingYet = "No replay worth showing yet.";
 

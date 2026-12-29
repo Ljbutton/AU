@@ -104,10 +104,9 @@ public sealed partial class CasterDesk
     public void ReplayTaken(PreviewState staged) => Stage(now => ReferenceEquals(now, staged) ? new PreviewState() : now);
 
     /// <summary>
-    /// Preview is this lobby's player camera following <paramref name="pick"/> (null: whoever it picks):
-    /// Take puts it on stream. While that camera is on stream, the new pick waits for Take, so the shot
-    /// on stream doesn't change before then; otherwise the host gets it now, so the camera is ready.
-    /// An armed camera for the lobby is taken back: it's in Preview now.
+    /// Preview is this lobby's player camera following <paramref name="pick"/> (null: whoever it picks).
+    /// While that camera is on stream the pick waits for Take, so the shot on stream doesn't change before
+    /// then; otherwise the host gets it now, so the camera is ready. Armed, it's taken back: it's in Preview now.
     /// </summary>
     public PreviewState PreviewCam(string lobby, int? pick)
     {
@@ -158,10 +157,9 @@ public sealed partial class CasterDesk
     public (string Text, DateTime At)? HeldBack { get; private set; }
 
     /// <summary>
-    /// Automatic switching paused: the camera going back to the map, auto switch off a lobby that
-    /// dropped, the grid closing up after a drop, the sponsor break's timer, a montage going back to
-    /// intermission and armed cameras all wait, and auto grid puts nothing in
-    /// Preview (its suggestion comes out). The caster's own switches still go through.
+    /// Automatic switching paused: the camera going back to the map, auto switch off a lobby that dropped,
+    /// the grid closing up, the sponsor break's timer, a montage going back to intermission and armed
+    /// cameras all wait, and auto grid suggests nothing. The caster's own switches still go through.
     /// </summary>
     public bool Held { get { lock (_lock) return HoldOn; } }
 
@@ -224,10 +222,10 @@ public sealed partial class CasterDesk
     /// The game a camera pick is for: the one being played, or null for one made between games
     /// (it's for the next game, and is tied to it once it starts).
     /// </summary>
-    private static string? GameOf(LobbyLive? l) => l != null && l.Phase is "ingame" or "meeting" ? l.Game : null;
+    private static string? GameOf(LobbyLive? l) => l?.InGame == true ? l.Game : null;
 
     /// <summary>A pick made for <paramref name="game"/> still means the same players in the lobby now.</summary>
-    private static bool StillFor(string? game, LobbyLive? l) => game == null || l == null || GameOf(l) == null || GameOf(l) == game;
+    private static bool StillFor(string? game, LobbyLive? l) => game == null || GameOf(l) is not { } now || now == game;
 
     /// <summary>Who a lobby's camera should follow, as picked here (null: it picks by itself, or nothing was picked this game).</summary>
     public int? CamPick(string lobby)
@@ -300,7 +298,6 @@ public sealed partial class CasterDesk
     public static (bool On, int? Following) CamOf(JsonElement? spec) => spec is not { } s ? (false, null)
         : (s.Flag("cam"), s.Int("camOn"));
 
-    /// <summary>A lobby's camera as the Live desk shows it.</summary>
     public object CamView(string lobby, JsonElement? spec)
     {
         var (on, following) = CamOf(spec);
@@ -365,7 +362,7 @@ public sealed partial class CasterDesk
     private readonly string? _numbersPath;
     private readonly Dictionary<string, Numbered> _numbered = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>A label not seen for this long gives its number up (to a new lobby that needs one).</summary>
-    public static TimeSpan NumberKeep { get; set; } = TimeSpan.FromHours(18);
+    private static readonly TimeSpan NumberKeep = TimeSpan.FromHours(18);
 
     private void LoadNumbers()
     {

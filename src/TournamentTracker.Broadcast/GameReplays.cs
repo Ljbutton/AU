@@ -59,7 +59,7 @@ public sealed class GameReplays
     }
 
     /// <summary>How often a game still being played is written to disk.</summary>
-    public TimeSpan SaveEvery { get; set; } = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(10);
 
     /// <summary>One "replay" message from a lobby.</summary>
     public void Add(string lobby, JsonElement msg, bool sim = false)

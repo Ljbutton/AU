@@ -120,7 +120,6 @@ public sealed class LobbyHealth
         }
     }
 
-    /// <summary>The lobby voice report: sending or not, levels, any problem.</summary>
     public void Audio(string lobby, bool sending, double voiceDb, double gameDb, string? problem)
     {
         var now = _clock();

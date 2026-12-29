@@ -41,7 +41,7 @@ public sealed class Card
     internal Card Snapshot() => (Card)MemberwiseClone();
 }
 
-/// <summary>What's on stream: one lobby full screen, two side by side, or four.</summary>
+/// <summary>What's on stream: a layout and the lobbies in it.</summary>
 public sealed class OnAir
 {
     /// <summary>"full", "2up", "4up", "grid", "break", "cam" (a lobby's player camera), "cams" (2–4 lobbies' player cameras at once), "intermission", "slate" (be right back), "soon" (starting soon), "replay" or "none".</summary>
@@ -58,7 +58,6 @@ public sealed class OnAir
     /// <summary>How many lobbies the caster picks for a layout (the grid and the camera layouts find their own places); 0: a screen of its own, with no lobby in it.</summary>
     public static int SlotsFor(string layout) => layout switch { "4up" or "cams" => 4, "2up" => 2, "full" or "grid" or "break" or "cam" => 1, _ => 0 };
 
-    /// <summary>The lobbies in it, without the empty places.</summary>
     public IEnumerable<string> Lobbies => Slots.OfType<string>();
 
     /// <summary>A layout with lobbies' pictures (not intermission, be right back, starting soon, a replay or nothing).</summary>
@@ -119,7 +118,6 @@ public sealed partial class CasterDesk : IDisposable
     {
         /// <summary>Its voice as its referee's Button last reported it.</summary>
         public (JsonElement Data, DateTime At)? Voice;
-        /// <summary>Its host's Twitch channel.</summary>
         public string? Twitch;
         /// <summary>The feed version its mod sends.</summary>
         public int? Version;
@@ -128,14 +126,12 @@ public sealed partial class CasterDesk : IDisposable
         public Card? DownCard;
         /// <summary>The outage auto switch or the caster has dealt with, by when it started.</summary>
         public DateTime? Handled;
-        /// <summary>The game it's playing.</summary>
         public (string Game, int Round)? Playing;
         /// <summary>What its host was last asked for (the sound, the camera's player), and when.</summary>
         public (string Ask, DateTime At)? Sound, Cam;
         /// <summary>Who its camera should follow (null: it picks by itself), for which game: ids are reused.</summary>
         public (int? Pick, string? Game)? CamPick;
 
-        /// <summary>Its LOBBY DOWN card goes.</summary>
         public void CardGone(DateTime now)
         {
             if (DownCard != null) DownCard.Expires = now;
@@ -177,7 +173,6 @@ public sealed partial class CasterDesk : IDisposable
         lock (_switchLock)
         {
             if (!ReferenceEquals(next, OnAir)) return;
-            // What was on before a switch by hand, for Undo.
             if (byHand && _raised != null && _raised.Layout is not ("none" or "replay") && !SameAir(_raised, next)) _previous = _raised;
             _raised = next;
             Switch?.Invoke(next);
@@ -204,14 +199,12 @@ public sealed partial class CasterDesk : IDisposable
         return back == null ? null : Restore(back, by);
     }
 
-    /// <summary>The tournament's players: real names for everyone in the lobbies.</summary>
     public Roster Roster { get; }
 
     /// <summary>Every finished game (the stats database), standings and storyline notes.</summary>
     public GameArchive Archive { get; }
     public Tables Tables { get; }
     public Storylines Storylines { get; }
-    /// <summary>Sponsors, where they show, and the log of every appearance.</summary>
     public SponsorBook Sponsors { get; }
     /// <summary>Banners for plays in lobbies that aren't on screen.</summary>
     public AlertQueue Alerts { get; }
@@ -432,7 +425,6 @@ public sealed partial class CasterDesk : IDisposable
         if (made) CardMade?.Invoke(card);
     }
 
-    /// <summary>Notes a card's replay clip.</summary>
     public void SetClip(string cardId, string clipId, string state)
     {
         lock (_lock)
@@ -443,7 +435,6 @@ public sealed partial class CasterDesk : IDisposable
         }
     }
 
-    /// <summary>A replay of <paramref name="lobby"/> is on stream.</summary>
     public void ReplayOn(string lobby)
     {
         lock (_lock) _onAir = Air("replay", lobby);
@@ -582,7 +573,6 @@ public sealed partial class CasterDesk : IDisposable
         return names;
     }
 
-    /// <summary>Everyone in a lobby now.</summary>
     private IEnumerable<LobbyPlayer> People(string? lobby) => lobby == null ? Array.Empty<LobbyPlayer>() : Board.Lobby(lobby)?.People.Values.AsEnumerable() ?? Array.Empty<LobbyPlayer>();
 
     /// <summary>Players in the lobbies on stream: their notes come first.</summary>
@@ -705,7 +695,7 @@ public sealed partial class CasterDesk : IDisposable
         return Air(layout, new List<string?>(), by, transition);
     })!;
 
-    /// <summary>Off one of those screens: back to what was on before it, else the top lobby.</summary>
+    /// <summary>Off one of those screens: the lobby that went live during intermission, else what was on before it, else the top lobby.</summary>
     private OnAir EndScreen(string layout, string by, string? transition)
     {
         OnAir? back;
@@ -724,7 +714,6 @@ public sealed partial class CasterDesk : IDisposable
     /// <summary>"Technical difficulties: be right back", with the standings and storylines taking turns.</summary>
     public OnAir ShowSlate(string by = "button", string? transition = null, bool force = false) => ShowScreen("slate", by, transition, force);
 
-    /// <summary>Starting soon on stream (at once, like the other breaks).</summary>
     public OnAir ShowStartingSoon(string by = "button", string? transition = null) => ShowScreen("soon", by, transition);
 
     /// <summary>
@@ -757,7 +746,7 @@ public sealed partial class CasterDesk : IDisposable
     /// <summary>When the next round starts (set in the tab), for the countdown.</summary>
     public DateTime? NextRoundAt { get; set; }
     /// <summary>How long every lobby must be out of a game before intermission is offered.</summary>
-    public double IntermissionAfterSeconds { get; set; } = 45;
+    private const double IntermissionAfterSeconds = 45;
     /// <summary>Every lobby is between games: the tab offers intermission.</summary>
     public bool IntermissionOffer { get; private set; }
     /// <summary>During intermission: a lobby went live (the tab says so; a person goes back to it).</summary>
@@ -768,7 +757,6 @@ public sealed partial class CasterDesk : IDisposable
 
     public OnAir ShowIntermission(string by = "button", string? transition = null) => ShowScreen("intermission", by, transition);
 
-    /// <summary>Out of intermission: the lobby that went live, else what was on before, else the top lobby.</summary>
     public OnAir EndIntermission(string by = "button", string? transition = null) => EndScreen("intermission", by, transition);
 
     public void DismissIntermissionOffer() { IntermissionOffer = false; _quietSince = _clock(); }
@@ -780,7 +768,7 @@ public sealed partial class CasterDesk : IDisposable
     private void IntermissionTick(OnAir air)
     {
         var online = Board.Ranking().Where(r => r.Online).ToList();
-        var playing = online.FirstOrDefault(r => r.Phase is "ingame" or "meeting");      // the best of them: they come ranked
+        var playing = online.FirstOrDefault(r => r.InGame);      // the best of them: they come ranked
         if (air.Layout == "intermission") LiveDuringIntermission = playing == null ? null : LiveDuringIntermission ?? playing.Lobby;
         else if (online.Count == 0 || playing != null) (_quietSince, IntermissionOffer) = (null, false);
         else
@@ -846,9 +834,7 @@ public sealed partial class CasterDesk : IDisposable
 
     // A replay's or montage's own player card: who, from which lobby, and since when.
     private (string Key, string? Lobby, DateTime At)? _replayCard;
-    public double PlayerCardSeconds { get; set; } = 6;
-    /// <summary>A tile narrower than this (canvas pixels) is too small for a card on it.</summary>
-    public double PlayerCardMinTile { get; set; } = 760;
+    private const double PlayerCardSeconds = 6;
 
     /// <summary>
     /// A player's card as a lower third, through the graphics queue (one big graphic at a time):
@@ -896,7 +882,7 @@ public sealed partial class CasterDesk : IDisposable
     private TableChange? _changeSeen;
     private long _promptSeq;
     /// <summary>How long the "show table?" prompt waits before it counts as Skip.</summary>
-    public double PromptSeconds { get; set; } = 60;
+    private const double PromptSeconds = 60;
 
     /// <summary>A lobby finished a game and its table changed: ask (or, the old way, queue it).</summary>
     private void AfterGameTick()
@@ -955,7 +941,6 @@ public sealed partial class CasterDesk : IDisposable
             };
     }
 
-    /// <summary>Everything a player card says: name, rank and points, and today's records.</summary>
     public object? PlayerCardData(string key, string? lobby)
     {
         int round = Tables.CurrentRound;
@@ -1090,29 +1075,23 @@ public sealed partial class CasterDesk : IDisposable
 
     // ---- Hosts' Twitch channels (from their Button: the "host" message) ----------------------
 
-    /// <summary>A lobby host's Twitch channel name, or null.</summary>
     public string? TwitchOf(string lobby) { lock (_lock) return _kept.GetValueOrDefault(lobby)?.Twitch; }
 
     public static string? TwitchHandle(string? s) => FeedProtocol.TwitchHandle(s);
 
-    /// <summary>
-    /// Auto grid, which never switches by itself: when no lobby is mid-game (all in meetings or between
-    /// games) it puts the grid into Preview, and when a game starts while the grid it suggested is on
-    /// stream, the view to go back to. Take puts either on. See <see cref="AutoGridTick"/>.
-    /// </summary>
+    /// <summary>Auto grid suggests the grid, and the view to go back to, in Preview: see <see cref="AutoGridTick"/>.</summary>
     public bool AutoGrid { get; set; }
-    // What was on before auto grid's grid went on stream: a game starting suggests going back to it.
-    private OnAir? _beforeGrid;
-    // Auto grid's suggestion in Preview (null: none); what was on while its grid waited there; and the
-    // kind ("grid" or "back") the caster cleared or replaced, not suggested again until things change.
+    // Its suggestion in Preview; what was on while its grid waited there, and before it went on; and the kind
+    // ("grid" or "back") the caster cleared or replaced, not suggested again until things change.
     private PreviewState? _autoPick;
-    private OnAir? _gridOver;
+    private OnAir? _gridOver, _beforeGrid;
     private string? _autoDeclined;
 
     public const string GridNote = "All lobbies quiet: Grid is in Preview. Take to show it.";
 
     /// <summary>
-    /// Once a second (not over a replay, a break, intermission or be right back): auto grid's suggestion.
+    /// Once a second (not over a replay, a break, intermission or be right back): auto grid's suggestion, which
+    /// goes on stream only when the caster takes it.
     /// <list type="bullet">
     /// <item>Every lobby quiet (none "ingame") and something on stream that isn't the grid: the grid into Preview.</item>
     /// <item>A game started while the grid it suggested is on: what was on before (full, 2-up or quad), else
@@ -1120,9 +1099,8 @@ public sealed partial class CasterDesk : IDisposable
     /// </list>
     /// It fills only an empty Preview or replaces its own suggestion, never one the caster chose; it takes its
     /// suggestion out once it no longer applies (a game started before the grid was taken, auto grid turned
-    /// off, switching held, a break on stream: <see cref="DropSuggestion"/>); and one the caster cleared or
-    /// replaced isn't made again until things change.
-    /// Nothing goes on stream without Take.
+    /// off, switching held, a break on stream); and one the caster cleared or replaced isn't made again until
+    /// things change.
     /// </summary>
     private void AutoGridTick(OnAir air, bool quiet)
     {
@@ -1244,7 +1222,6 @@ public sealed partial class CasterDesk : IDisposable
         }
         var ranking = Board.Ranking();
         var active = ranking.Where(r => r.Online && r.Phase != "menu").ToList();
-        // Auto grid only fills Preview: the caster's Take switches.
         AutoGridTick(air, quiet: active.Count > 0 && active.All(r => r.Phase != "ingame"));
         // The grid closes up only when a lobby on it has dropped (its RECONNECTING tile goes after a while).
         // Nothing else changes it: a lobby joining, starting to send or going to its menu waits for a person.
@@ -1304,10 +1281,9 @@ public sealed partial class CasterDesk : IDisposable
         var ranking = Board.Ranking();
         var values = ranking.SelectMany(r => r.Plays.Select(p => (Key: PlayKey(r.Lobby, p), p.Value))).ToDictionary(x => x.Key, x => x.Value);
         var now = _clock();
-        // Under the desk's lock only the card lists are tidied and copied. Everything that asks the
-        // board, the archive or the roster (names, players, wins) is worked out after it is let go:
-        // the feed holds those while it hands the desk new plays, so asking them under the desk's
-        // lock could deadlock the two.
+        // Under the desk's lock only the card lists are tidied and copied. What asks the board, the archive or
+        // the roster (names, players) is worked out after it's let go: the feed holds those while it hands the
+        // desk new plays, so asking under the desk's lock could deadlock the two.
         List<Card> cards, history;
         OnAir air;
         lock (_lock)

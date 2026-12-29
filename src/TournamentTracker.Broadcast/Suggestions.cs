@@ -188,12 +188,10 @@ public sealed class SuggestionBox
     /// <summary>The caster dismissed it. False when it had gone already.</summary>
     public bool Dismiss(string id)
     {
-        var now = _clock();
         lock (_lock)
         {
-            var s = _live.FirstOrDefault(x => x.Id == id);
-            if (s == null) return false;
-            Retire(s, "dismissed", now);
+            if (_live.FirstOrDefault(s => s.Id == id) is not { } s) return false;
+            Retire(s, "dismissed", _clock());
             return true;
         }
     }

@@ -34,7 +34,7 @@ public sealed class GraphicsQueue
 
     public double HoldSeconds { get; set; } = 8;
     /// <summary>A graphic that's waited this long without a place on screen is dropped.</summary>
-    public TimeSpan MaxWait { get; set; } = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(10);
     /// <summary>Whether a graphic can be on stream now (set by the graphics app, which knows the layout).</summary>
     public Func<Graphic, bool> CanShow { get; set; } = _ => true;
 

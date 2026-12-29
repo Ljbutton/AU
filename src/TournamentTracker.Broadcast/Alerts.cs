@@ -1,6 +1,6 @@
 namespace TournamentTracker.App.Broadcast;
 
-/// <summary>Which off-screen alerts show, for how long, and how many at once (alerts.json).</summary>
+/// <summary>Which off-screen alerts show, and for how long (alerts.json).</summary>
 public sealed class AlertSettings
 {
     public bool Paused { get; set; }

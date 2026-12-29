@@ -3,14 +3,8 @@ using TournamentTracker.Broadcast;
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>A game cut short by a referee's crash or restart: kept out of the standings until the caster decides.</summary>
-public sealed class Interruption
+public sealed record Interruption(string Id, string Lobby, string Game, int Round, DateTime At, string Why)
 {
-    public string Id { get; set; } = "";
-    public string Lobby { get; set; } = "";
-    public string Game { get; set; } = "";
-    public int Round { get; set; }
-    public DateTime At { get; set; }
-    public string Why { get; set; } = "";
     /// <summary>null (waiting), "count", "void" or "replay".</summary>
     public string? Decision { get; set; }
     /// <summary>Its card on the desk, up until it's decided (or carries on after all).</summary>
@@ -217,9 +211,9 @@ public sealed partial class CasterDesk
         lock (_lock)
         {
             if (_interruptions.Any(x => x.Game == game && x.Round == round && x.Lobby.Same(lobby))) return;
-            it = new Interruption { Id = "i" + (++_interruptionSeq), Lobby = lobby, Game = game, Round = round, At = at, Why = why };
-            it.Card = AddNotice(lobby, "interrupted", "must", $"INTERRUPTED: {game} (round {round}): {why}. Not in the standings until you count, void or replay it.", 95, null);
-            it.Card.Interruption = it.Id;
+            var card = AddNotice(lobby, "interrupted", "must", $"INTERRUPTED: {game} (round {round}): {why}. Not in the standings until you count, void or replay it.", 95, null);
+            it = new("i" + (++_interruptionSeq), lobby, game, round, at, why) { Card = card };
+            card.Interruption = it.Id;
             _interruptions.Add(it);
         }
         Interrupted?.Invoke(it);
@@ -409,7 +403,7 @@ public sealed partial class CasterDesk
         if (Hot() is { } hot) { Show(hot.Lobby, by: "health"); return hot.Lobby; }
         if (Showable().Any()) { ShowGrid("health"); return "the grid"; }
         // Nobody was mid-game (between games or rounds): intermission says it better.
-        if (HealthConfig.Slate && Board.Ranking().Any(r => r.Phase is "ingame" or "meeting")) { ShowSlate("health"); return "the be-right-back screen"; }
+        if (HealthConfig.Slate && Board.Ranking().Any(r => r.InGame)) { ShowSlate("health"); return "the be-right-back screen"; }
         ShowIntermission("health");
         return "intermission";
     }

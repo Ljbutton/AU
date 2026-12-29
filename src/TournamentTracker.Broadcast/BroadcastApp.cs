@@ -121,7 +121,7 @@ public sealed partial class BroadcastApp
     private readonly CasterDesk _desk;
     private readonly Func<ObsDirector?> _obs;
     public BroadcastSettingsFile Settings { get; }
-    /// <summary>Extra pieces later parts add to the state (standings, notes, sponsors…), by name.</summary>
+    /// <summary>More pieces of the state, by name (sponsors here, Twitch from outside).</summary>
     public Dictionary<string, Func<object?>> Extras { get; } = new();
 
     public BroadcastApp(CasterDesk desk, Func<ObsDirector?> obs, string? settingsPath)
@@ -155,6 +155,9 @@ public sealed partial class BroadcastApp
         return Shown(sponsor);
     }
 
+    /// <summary>A tile narrower than this (canvas pixels) is too small for a big graphic on it.</summary>
+    private const double MinTile = 760;
+
     /// <summary>
     /// Whether a big graphic can be on stream now: one about a lobby only on that lobby (full screen,
     /// or its tile when the tile is big enough) or in intermission; the standings table not over
@@ -172,7 +175,7 @@ public sealed partial class BroadcastApp
         var (_, _, slots) = Layout(air);
         int i = slots.FindIndex(x => x.Lobby.Same(g.Lobby));
         if (i < 0) return false;
-        return air.Layout is "full" or "break" or "cam" || slots[i].Box.W >= _desk.PlayerCardMinTile;
+        return air.Layout is "full" or "break" or "cam" || slots[i].Box.W >= MinTile;
     }
 
     /// <summary>The lobby's tile in a multi-view, where a graphic about it goes; null: the whole screen.</summary>
@@ -301,9 +304,8 @@ public sealed partial class BroadcastApp
 
     /// <summary>Close to ending: worth showing what's on the line.</summary>
     private static bool Close(LobbyRank r) =>
-        r.Phase is "ingame" or "meeting" && r.Plays.Any(p => p.Rule is "oneKillFromWin" or "taskBar" or "finalPlayers" or "criticalSabotage" or "closeCounts");
+        r.InGame && r.Plays.Any(p => p.Rule is "oneKillFromWin" or "taskBar" or "finalPlayers" or "criticalSabotage" or "closeCounts");
 
-    /// <summary>The standings on stream: the featured lobby's own round, every lobby's round, or the tournament.</summary>
     private object Standings()
     {
         var (title, round, lobby, rows) = _desk.StandingsTable();
@@ -318,7 +320,6 @@ public sealed partial class BroadcastApp
             .Select(r => (r.Lobby, Table: _desk.Tables.LobbyTable(r.Lobby, r.Round > 0 ? r.Round : _desk.Tables.CurrentRound))).Where(x => x.Table.Rows.Count > 0)
             .Select(x => new { lobby = x.Lobby, twitch = _desk.TwitchOf(x.Lobby), round = x.Table.Round, rows = x.Table.Rows.Take(3).Select(p => new { p.Rank, p.Name, p.Color, p.Points }).ToList() }).ToList();
 
-    /// <summary>The stats ticker's boards.</summary>
     private object Ticker() =>
         _desk.Tables.Leaders().Select(b => new { title = b.Title, unit = b.Unit, rows = b.Rows.Select((x, i) => new { rank = i + 1, name = x.Name, color = x.Color, value = x.Value }).ToList() }).ToList();
 

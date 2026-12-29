@@ -39,6 +39,8 @@ public record LobbyNow
 {
     public string Lobby { get; init; } = "";
     public string Phase { get; set; } = "menu";
+    /// <summary>In a game, or its meeting.</summary>
+    public bool InGame => Phase is "ingame" or "meeting";
     public string? Game { get; set; }
     public int Round { get; set; }
     public string? Map { get; set; }
@@ -211,7 +213,7 @@ public sealed class LobbyBoard
     private void States(LobbyLive l, DateTime now)
     {
         var c = _config();
-        bool inGame = l.Phase is "ingame" or "meeting";
+        bool inGame = l.InGame;
         int crew = l.Crew ?? 0, imps = l.Imps ?? 0;
         double Limit(string rule, double usual) => c.Rule(rule).Threshold ?? usual;
         // A state's play is named after the rule it scores by.
@@ -391,6 +393,6 @@ public sealed class LobbyBoard
     private static string Line(LobbyLive l, List<Play> plays)
     {
         string top = plays.Count > 0 ? plays[0].Text : l.Phase == "lobby" ? "In the lobby" : "Quiet";
-        return l.Phase is "ingame" or "meeting" && l.Crew.HasValue ? $"{top} · {l.Crew} crew v {l.Imps} imp · tasks {l.TaskPct}%" : top;
+        return l.InGame && l.Crew.HasValue ? $"{top} · {l.Crew} crew v {l.Imps} imp · tasks {l.TaskPct}%" : top;
     }
 }
