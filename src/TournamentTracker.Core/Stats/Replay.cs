@@ -1,22 +1,15 @@
-using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json.Serialization;
 
 namespace TournamentTracker.Stats;
 
 /// <summary>One player's position at a moment. State bits: 1 dead, 2 in a vent, 4 disconnected.</summary>
-public readonly struct ReplayPosition
+public readonly struct ReplayPosition(byte playerId, float x, float y, bool dead, bool inVent, bool disconnected)
 {
-    public ReplayPosition(byte playerId, float x, float y, bool dead, bool inVent, bool disconnected)
-    {
-        PlayerId = playerId; X = x; Y = y;
-        State = (dead ? 1 : 0) | (inVent ? 2 : 0) | (disconnected ? 4 : 0);
-    }
-
-    public byte PlayerId { get; }
-    public float X { get; }
-    public float Y { get; }
-    public int State { get; }
+    public byte PlayerId { get; } = playerId;
+    public float X { get; } = x;
+    public float Y { get; } = y;
+    public int State { get; } = (dead ? 1 : 0) | (inVent ? 2 : 0) | (disconnected ? 4 : 0);
 }
 
 /// <summary>The map as the game has it: wall lines and room areas, in game units.</summary>
@@ -80,7 +73,6 @@ public sealed class ReplayRecorder
     /// <summary>The game's map number (0 The Skeld, 1 MIRA HQ, 2 Polus, 3 dlekS, 4 Airship, 5 The Fungle); -1 unknown.</summary>
     public int MapId { get; set; } = -1;
 
-    /// <summary>Cosmetics by player ID.</summary>
     public Dictionary<byte, ReplayOutfit> Outfits { get; } = new();
     public int Frames => _frames.Count;
 
@@ -123,18 +115,14 @@ public sealed class ReplayRecorder
             players = game.Players.Select(p => new
             {
                 id = p.PlayerId, name = p.Name, color = p.ColorId, impostor = p.IsImpostor, points = p.Points,
-                outfit = Outfits.TryGetValue(p.PlayerId, out var o) ? o : null,
+                outfit = Outfits.GetValueOrDefault(p.PlayerId),
             }),
             geometry = Map,
             events = game.Timeline.Select(e => new { t = e.AtSeconds, kind = e.Kind, text = e.Text }),
             frames = _frames,
         };
         using var output = new MemoryStream();
-        using (var gz = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
-        {
-            byte[] json = JsonSerializer.SerializeToUtf8Bytes(replay);
-            gz.Write(json, 0, json.Length);
-        }
+        using (var gz = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true)) JsonSerializer.Serialize(gz, replay);
         return output.ToArray();
     }
 
