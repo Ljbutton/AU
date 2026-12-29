@@ -25,6 +25,7 @@ const ptrUp = () => { ptrDown = null; if (ptrAgain) { ptrAgain = false; setTimeo
 addEventListener('pointerdown', e => { ptrDown = e.target; }, true);
 addEventListener('pointerup', ptrUp, true);
 addEventListener('pointercancel', ptrUp, true);
+addEventListener('pointermove', e => { if (ptrDown && !e.buttons) ptrUp(); }, true);   // let go where the page couldn't see it
 
 // Written only when it changes (a rewrite also closes menus and tooltips and drops the keyboard focus).
 const setText = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
@@ -59,6 +60,7 @@ function store(key, value, where = 'localStorage') { try { window[where].setItem
     if (e.button !== 0 || e.target.closest('button,a,input,select,textarea,.alert')) return;
     e.preventDefault();
     host.postMessage('drag');
+    ptrUp();                                    // Windows has the mouse now: the page isn't told when it's let go
   });
   listenIn('winctl', 'click', '[data-win]', b => host.postMessage(b.dataset.win));
   host.addEventListener('message', e => {
