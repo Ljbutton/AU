@@ -20,7 +20,7 @@ public sealed partial class TournamentSession
     private const int FeedKeep = 600;
 
     private readonly object _feedLock = new();
-    private readonly List<(long Seq, string Json)> _feed = new List<(long, string)>();
+    private readonly List<(long Seq, string Json)> _feed = new();
     private long _feedSeq;
     /// <summary>
     /// This run of the tracker: with each message's number, lets the caster drop repeats when the
@@ -30,7 +30,15 @@ public sealed partial class TournamentSession
     /// </summary>
     private readonly string FeedSource = Guid.NewGuid().ToString("N").Substring(0, 10);
 
-    public FeedTuning Tuning { get; set; } = new();
+    // How the host's game decides what's happening.
+    /// <summary>An impostor this many kill distances from a crewmate counts as "near" them.</summary>
+    private const float DangerReach = 1.6f;
+    /// <summary>A crewmate is "alone" with an impostor when nobody else alive is this close (world units).</summary>
+    private const float AloneRadius = 5.5f;
+    /// <summary>A danger has to be gone this long before it's called over (stops flicker).</summary>
+    private static readonly TimeSpan DangerEnds = TimeSpan.FromSeconds(1.5);
+    /// <summary>The game gives impostors this cooldown at the start (or their setting, if shorter).</summary>
+    private const float FirstKillCooldown = 10;
 
     // The game being reported: the running one, or the one that just ended while its end is told.
     private GameRecord? _endedGame;
@@ -41,35 +49,23 @@ public sealed partial class TournamentSession
     private float KillCooldown => _lastFrame?.KillCooldown ?? 25;
     private DateTime _nextSnapshot;
     private int _lastTaskPct = -1;
-    private readonly Dictionary<byte, bool> _inVent = new();
-    private readonly Dictionary<string, FeedSabotage> _sabotagesOn = new();
-    private readonly Dictionary<string, (byte By, DateTime At)> _sabotagedBy = new Dictionary<string, (byte, DateTime)>();
+    private readonly HashSet<byte> _inVent = new();
+    private Dictionary<string, FeedSabotage> _sabotagesOn = new();
+    private readonly Dictionary<string, (byte By, DateTime At)> _sabotagedBy = new();
     // Impostor → when their kill is ready again (estimated: the host can't see anyone else's timer).
     private readonly Dictionary<byte, DateTime> _killReadyAt = new();
     private readonly HashSet<byte> _killReadySaid = new();
     // (impostor, crewmate) → last time they were in danger, and whether it's been announced.
-    private readonly Dictionary<(byte Imp, byte Crew), DateTime> _danger = new Dictionary<(byte, byte), DateTime>();
+    private readonly Dictionary<(byte Imp, byte Crew), DateTime> _danger = new();
 
     /// <summary>Feed messages after <paramref name="since"/>: {"last":N,"items":[…]}.</summary>
     public string FeedSince(long since)
     {
-        var sb = new StringBuilder();
         lock (_feedLock)
-        {
-            sb.Append("{\"last\":").Append(_feedSeq).Append(",\"items\":[");
-            bool first = true;
-            foreach (var (seq, json) in _feed)
-            {
-                if (seq <= since) continue;
-                if (!first) sb.Append(',');
-                sb.Append(json);
-                first = false;
-            }
-        }
-        return sb.Append("]}").ToString();
+            return "{\"last\":" + _feedSeq + ",\"items\":[" + string.Join(",", _feed.Where(m => m.Seq > since).Select(m => m.Json)) + "]}";
     }
 
-    private void Emit(string type, string? kind, Dictionary<string, object?>? data = null)
+    private void Emit(string type, string? kind, Dictionary<string, object?> data)
     {
         var game = FeedGame;
         var now = _clock();
@@ -82,10 +78,10 @@ public sealed partial class TournamentSession
             ["round"] = Round,
             ["game"] = game?.Name,
             ["t"] = new DateTimeOffset(now).ToUnixTimeMilliseconds(),
-            ["clock"] = game == null ? (double?)null : Math.Round((now - game.StartedUtc).TotalSeconds, 1),
+            ["clock"] = game == null ? null : Math.Round((now - game.StartedUtc).TotalSeconds, 1),
         };
         if (kind == null) msg.Remove("kind");
-        if (data != null) foreach (var kv in data) msg[kv.Key] = kv.Value;
+        foreach (var kv in data) msg[kv.Key] = kv.Value;
         msg["src"] = FeedSource;
         // Numbered and turned into JSON off the game's main thread, in the order given.
         Work.Post(() =>
@@ -107,14 +103,13 @@ public sealed partial class TournamentSession
     {
         string label = LobbyLabel();
         if (label.Length > 0) return label;
-        if (!string.IsNullOrEmpty(game?.LobbyCode)) return game!.LobbyCode;
+        if (!string.IsNullOrEmpty(game?.LobbyCode)) return game.LobbyCode;
         return _lobbyCode.Length > 0 ? _lobbyCode : "Lobby";
     }
 
     private object? Who(byte? id)
     {
-        var p = id.HasValue ? FeedGame?.ById(id.Value) : null;
-        if (p == null) return null;
+        if (id is not byte playerId || FeedGame?.ById(playerId) is not { } p) return null;
         return new { id = p.PlayerId, name = p.Name, display = DisplayName(p.Key) ?? p.Name, color = p.ColorId, colorName = Colors.Name(p.ColorId), imp = p.IsImpostor };
     }
 
@@ -125,13 +120,14 @@ public sealed partial class TournamentSession
     /// <summary>The caster's roster names for this lobby's players, by player key. Replaces the last set.</summary>
     public void SetDisplayNames(IDictionary<string, string> names)
     {
-        lock (_namesLock) _displayNames = new Dictionary<string, string>(names.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim()), StringComparer.OrdinalIgnoreCase);
+        lock (_namesLock)
+            _displayNames = names.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim(), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>A player's roster name, or null when the caster hasn't matched them.</summary>
     public string? DisplayName(string key)
     {
-        lock (_namesLock) return _displayNames.TryGetValue(key, out var n) ? n : null;
+        lock (_namesLock) return _displayNames.GetValueOrDefault(key);
     }
 
     // What each player would score if the game ended now (impostors win / crew by vote / crew by tasks), every few seconds.
@@ -140,13 +136,16 @@ public sealed partial class TournamentSession
 
     private object? IfEnded(GameRecord? game)
     {
-        if (game == null) { _ifEnded = null; return null; }
+        if (game == null) return _ifEnded = null;
         var now = _clock();
         if (now < _nextIfEnded && _ifEnded != null) return _ifEnded;
         _nextIfEnded = now.AddSeconds(5);
-        try { _ifEnded = WhatIf.Points(game, _settings.Scoring); }
-        catch (Exception e) { _log.Warn("Couldn't work out the points on the line: " + e.Message); _ifEnded = null; }
-        return _ifEnded;
+        try { return _ifEnded = WhatIf.Points(game, _settings.Scoring); }
+        catch (Exception e)
+        {
+            _log.Warn("Couldn't work out the points on the line: " + e.Message);
+            return _ifEnded = null;
+        }
     }
 
     /// <summary>Everyone in the lobby with what the caster needs to match them to the roster.</summary>
@@ -193,12 +192,10 @@ public sealed partial class TournamentSession
 
     private static string SabotageName(string system) => system switch
     {
-        "Reactor" => "Reactor",
         "LifeSupp" => "O2",
         "Laboratory" => "Seismic stabilizers",
         "HeliSabotage" => "Crash course",
         "Electrical" => "Lights",
-        "Comms" => "Comms",
         "MushroomMixupSabotage" => "Mushroom mixup",
         _ => system,
     };
@@ -206,19 +203,18 @@ public sealed partial class TournamentSession
     /// <summary>The game's room name (SystemTypes) as people say it: "LifeSupp" → "O2", "UpperEngine" → "Upper Engine".</summary>
     public static string? RoomName(string? room) => room switch
     {
-        null or "" => null,
+        null or "" or "Hallway" => null,
         "LifeSupp" => "O2",
         "MedBay" => "MedBay",
-        "Hallway" => null,
-        "Laboratory" => "Laboratory",
         "Nav" => "Navigation",
-        "Admin" => "Admin",
-        "LockerRoom" => "Locker Room",
-        "Decontamination" or "Decontamination2" or "Decontamination3" => "Decontamination",
-        "GapRoom" => "Gap Room",
+        "Decontamination2" or "Decontamination3" => "Decontamination",
         "HeliSabotage" => "Cockpit",
-        _ => System.Text.RegularExpressions.Regex.Replace(room!, "(?<=[a-z])(?=[A-Z0-9])", " "),
+        _ => System.Text.RegularExpressions.Regex.Replace(room, "(?<=[a-z])(?=[A-Z0-9])", " "),
     };
+
+    private static object Pos(float x, float y) => new { x = Math.Round(x, 2), y = Math.Round(y, 2) };
+
+    private static double? Seconds(float? time) => time is float t ? Math.Round(t, 1) : null;
 
     private static string EndHow(string reason)
     {
@@ -240,10 +236,10 @@ public sealed partial class TournamentSession
         _danger.Clear();
         _inVent.Clear();
         _lastTaskPct = -1;
-        var ready = _clock().AddSeconds(Math.Min(KillCooldown, Tuning.FirstKillCooldown));
+        var ready = _clock().AddSeconds(Math.Min(KillCooldown, FirstKillCooldown));
         foreach (var p in game.Players.Where(p => p.IsImpostor)) _killReadyAt[p.PlayerId] = ready;
         var (crew, imps) = AliveCounts();
-        Event("gameStart", new Dictionary<string, object?>
+        Event("gameStart", new()
         {
             ["map"] = game.Map,
             ["players"] = game.Players.Select(p => Who(p.PlayerId)).ToList(),
@@ -255,11 +251,10 @@ public sealed partial class TournamentSession
 
     private void FeedKill(byte killerId, byte victimId, FeedPlace? at)
     {
-        var victim = Tracker.Current?.ById(victimId);
-        if (victim == null || victim.DeathCause != "Killed") return;
+        if (Tracker.Current?.ById(victimId)?.DeathCause != "Killed") return;
         _killReadyAt[killerId] = _clock().AddSeconds(KillCooldown);
         _killReadySaid.Remove(killerId);
-        _danger.Keys.Where(k => k.Crew == victimId).ToList().ForEach(k => _danger.Remove(k));
+        foreach (var k in _danger.Keys.Where(k => k.Crew == victimId).ToList()) _danger.Remove(k);
 
         var (crew, imps) = AliveCounts();
         var data = new Dictionary<string, object?>
@@ -274,9 +269,8 @@ public sealed partial class TournamentSession
         };
         if (at != null)
         {
-            data["pos"] = new { x = Math.Round(at.X, 2), y = Math.Round(at.Y, 2) };
-            var screen = ScreenPoint(at.Camera ?? _lastFrame?.Camera, at.X, at.Y);
-            if (screen.HasValue) data["screen"] = new { x = screen.Value.X, y = screen.Value.Y, onScreen = screen.Value.OnScreen };
+            data["pos"] = Pos(at.X, at.Y);
+            if (ScreenPoint(at.Camera ?? _lastFrame?.Camera, at.X, at.Y) is var (x, y, onScreen)) data["screen"] = new { x, y, onScreen };
         }
         Event("kill", data);
     }
@@ -285,7 +279,7 @@ public sealed partial class TournamentSession
     {
         var game = Tracker.Current;
         if (game == null || game.Meetings.Count == meetingsBefore) return;   // already recorded
-        Event("meeting", new Dictionary<string, object?>
+        Event("meeting", new()
         {
             ["caller"] = Who(callerId),
             ["body"] = Who(bodyId),
@@ -300,7 +294,7 @@ public sealed partial class TournamentSession
         if (game == null || meeting == null) return;
         var ejected = meeting.EjectedKey == null ? null : game.ByKey(meeting.EjectedKey);
         var (crew, imps) = AliveCounts();
-        Event("eject", new Dictionary<string, object?>
+        Event("eject", new()
         {
             // Who voted for whom (null target: skipped or didn't vote).
             ["votes"] = meeting.Votes.Select(v => new
@@ -309,7 +303,7 @@ public sealed partial class TournamentSession
                 target = v.TargetKey == null ? (int?)null : game.ByKey(v.TargetKey)?.PlayerId,
                 skipped = v.Skipped,
             }).ToList(),
-            ["ejected"] = ejected == null ? null : Who(ejected.PlayerId),
+            ["ejected"] = Who(ejected?.PlayerId),
             ["wasImpostor"] = ejected?.IsImpostor,
             ["skipped"] = ejected == null && !meeting.Tie,
             ["tie"] = meeting.Tie,
@@ -332,7 +326,7 @@ public sealed partial class TournamentSession
         int pct = TaskPercent();
         if (pct == _lastTaskPct) return;
         _lastTaskPct = pct;
-        Event("tasks", new Dictionary<string, object?> { ["pct"] = pct });
+        Event("tasks", new() { ["pct"] = pct });
     }
 
     private void FeedSabotageBy(byte playerId, string system) => _sabotagedBy[system] = (playerId, _clock());
@@ -341,7 +335,7 @@ public sealed partial class TournamentSession
     {
         _endedGame = game;
         var (crew, imps) = AliveCounts();
-        Event("gameEnd", new Dictionary<string, object?>
+        Event("gameEnd", new()
         {
             ["winner"] = game.Winner,
             ["reason"] = reason,
@@ -365,23 +359,18 @@ public sealed partial class TournamentSession
         var now = _clock();
         _lastFrame = frame;
         var game = Tracker.Current;
-        bool playing = game != null && frame.Phase == VoicePhase.Tasks;
-
         if (game != null) Sabotages(frame);
-        if (playing)
+        if (game != null && frame.Phase == VoicePhase.Tasks)
         {
-            Vents(game!, frame);
-            KillReady(game!, now);
-            Danger(game!, frame, now);
+            Vents(game, frame);
+            KillReady(game, now);
+            Danger(game, frame, now);
         }
-        else
-        {
-            _inVent.Clear();
-        }
+        else _inVent.Clear();
 
         if (now >= _nextSnapshot)
         {
-            _nextSnapshot = now.AddSeconds(Tuning.SnapshotSeconds);
+            _nextSnapshot = now.AddSeconds(1);
             Snapshot(frame);
         }
         Track(game, frame, now);
@@ -395,8 +384,6 @@ public sealed partial class TournamentSession
     private int _replaySentFrames, _replaySentEvents;
     private bool _replaySentMap;
     private DateTime _nextReplaySend;
-    /// <summary>How often the game's new replay frames go to the caster.</summary>
-    public static TimeSpan ReplayFeedEvery { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Sends the replay's new frames and timeline (every couple of seconds, and all of the rest when the game ends).</summary>
     private void ReplayFeed(DateTime now, GameRecord? ended = null)
@@ -406,7 +393,7 @@ public sealed partial class TournamentSession
         if (r == null || game == null) return;
         if (_replayFeedGame != game.Id) { _replayFeedGame = game.Id; _replaySentFrames = 0; _replaySentEvents = 0; _replaySentMap = false; }
         if (ended == null && now < _nextReplaySend) return;
-        _nextReplaySend = now + ReplayFeedEvery;
+        _nextReplaySend = now.AddSeconds(2);
         var frames = r.FramesFrom(_replaySentFrames);
         var events = game.Timeline.Skip(_replaySentEvents).ToList();
         bool map = !_replaySentMap && r.Map != null;
@@ -444,26 +431,24 @@ public sealed partial class TournamentSession
 
     private void Track(GameRecord? game, FeedFrame frame, DateTime now)
     {
-        bool playing = game != null && (frame.Phase == VoicePhase.Tasks || frame.Phase == VoicePhase.Meeting);
-        if (!playing || frame.Camera == null) { _track.Clear(); return; }
+        if (game == null || frame.Camera == null || frame.Phase is not (VoicePhase.Tasks or VoicePhase.Meeting)) { _track.Clear(); return; }
         if (now >= _nextTrackSample)
         {
-            _nextTrackSample = now.AddSeconds(Tuning.TrackSeconds);
+            _nextTrackSample = now.AddSeconds(0.2);
             var points = new List<int[]>();
             foreach (var p in frame.Players)
             {
-                if (p.Dead || p.Disconnected || game!.ById(p.Id) is not { DeathCause: null }) continue;
-                var sp = ScreenPoint(frame.Camera, p.X, p.Y);
-                if (sp == null) continue;
+                if (p.Dead || p.Disconnected || game.ById(p.Id) is not { DeathCause: null }) continue;
                 // id, x and y in thousandths of the screen (can be off screen), in a vent
-                points.Add(new[] { p.Id, (int)Math.Round(sp.Value.X * 1000), (int)Math.Round(sp.Value.Y * 1000), p.InVent ? 1 : 0 });
+                if (ScreenPoint(frame.Camera, p.X, p.Y) is var (x, y, _))
+                    points.Add(new[] { p.Id, (int)Math.Round(x * 1000), (int)Math.Round(y * 1000), p.InVent ? 1 : 0 });
             }
             _track.Add(new { t = new DateTimeOffset(now).ToUnixTimeMilliseconds(), p = points });
         }
         if (now >= _nextTrackSend && _track.Count > 0)
         {
             _nextTrackSend = now.AddSeconds(1);
-            Emit("track", null, new Dictionary<string, object?> { ["samples"] = _track.ToList() });
+            Emit("track", null, new() { ["samples"] = _track.ToList() });
             _track.Clear();
         }
     }
@@ -472,15 +457,14 @@ public sealed partial class TournamentSession
     {
         foreach (var p in frame.Players)
         {
-            bool was = _inVent.TryGetValue(p.Id, out var v) && v;
-            _inVent[p.Id] = p.InVent;
-            if (was == p.InVent || p.Dead || game.ById(p.Id) == null) continue;
-            Event("vent", new Dictionary<string, object?>
+            bool moved = p.InVent ? _inVent.Add(p.Id) : _inVent.Remove(p.Id);
+            if (!moved || p.Dead || game.ById(p.Id) == null) continue;
+            Event("vent", new()
             {
                 ["player"] = Who(p.Id),
                 ["action"] = p.InVent ? "enter" : "exit",
                 ["room"] = RoomName(p.Room),
-                ["pos"] = new { x = Math.Round(p.X, 2), y = Math.Round(p.Y, 2) },
+                ["pos"] = Pos(p.X, p.Y),
             });
         }
     }
@@ -490,40 +474,29 @@ public sealed partial class TournamentSession
         var on = frame.Sabotages.GroupBy(s => s.System).ToDictionary(g => g.Key, g => g.First());
         foreach (var s in on.Values.Where(s => !_sabotagesOn.ContainsKey(s.System)))
         {
-            byte? by = _sabotagedBy.TryGetValue(s.System, out var b) && _clock() - b.At < TimeSpan.FromSeconds(5) ? b.By : (byte?)null;
-            Event("sabotage", new Dictionary<string, object?>
-            {
-                ["system"] = SabotageName(s.System),
-                ["state"] = "start",
-                ["critical"] = s.TimeLeft.HasValue,
-                ["timeLeft"] = s.TimeLeft.HasValue ? Math.Round(s.TimeLeft.Value, 1) : (double?)null,
-                ["fixing"] = s.Fixing,
-                ["by"] = Who(by),
-            });
+            var data = Told(s, "start");
+            data["fixing"] = s.Fixing;
+            data["by"] = _sabotagedBy.TryGetValue(s.System, out var b) && _clock() - b.At < TimeSpan.FromSeconds(5) ? Who(b.By) : null;
+            Event("sabotage", data);
         }
-        foreach (var s in _sabotagesOn.Values.Where(s => !on.ContainsKey(s.System)).ToList())
+        foreach (var s in _sabotagesOn.Values.Where(s => !on.ContainsKey(s.System)))
+            Event("sabotage", Told(s, "fixed"));
+        _sabotagesOn = on;
+
+        static Dictionary<string, object?> Told(FeedSabotage s, string state) => new()
         {
-            Event("sabotage", new Dictionary<string, object?>
-            {
-                ["system"] = SabotageName(s.System),
-                ["state"] = "fixed",
-                ["critical"] = s.TimeLeft.HasValue,
-                ["timeLeft"] = s.TimeLeft.HasValue ? Math.Round(s.TimeLeft.Value, 1) : (double?)null,
-            });
-        }
-        _sabotagesOn.Clear();
-        foreach (var kv in on) _sabotagesOn[kv.Key] = kv.Value;
+            ["system"] = SabotageName(s.System),
+            ["state"] = state,
+            ["critical"] = s.TimeLeft.HasValue,
+            ["timeLeft"] = Seconds(s.TimeLeft),
+        };
     }
 
     private void KillReady(GameRecord game, DateTime now)
     {
-        foreach (var (id, at) in _killReadyAt.ToList())
-        {
-            var imp = game.ById(id);
-            if (imp == null || imp.DeathCause != null || now < at || _killReadySaid.Contains(id)) continue;
-            _killReadySaid.Add(id);
-            Event("killReady", new Dictionary<string, object?> { ["impostor"] = Who(id), ["estimated"] = true });
-        }
+        foreach (var (id, at) in _killReadyAt)
+            if (now >= at && game.ById(id) is { DeathCause: null } && _killReadySaid.Add(id))
+                Event("killReady", new() { ["impostor"] = Who(id), ["estimated"] = true });
     }
 
     private bool KillIsReady(byte id, DateTime now) => _killReadyAt.TryGetValue(id, out var at) && now >= at;
@@ -531,8 +504,8 @@ public sealed partial class TournamentSession
     private void Danger(GameRecord game, FeedFrame frame, DateTime now)
     {
         var alive = frame.Players.Where(p => !p.Dead && !p.Disconnected && game.ById(p.Id) is { DeathCause: null }).ToList();
-        float reach = frame.KillDistance * Tuning.DangerReach, alone = Tuning.AloneRadius;
-        static float Dist(FeedPlayer a, FeedPlayer b) => (float)Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+        float reach = frame.KillDistance * DangerReach;
+        static float Dist(FeedPlayer a, FeedPlayer b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
         var seen = new HashSet<(byte, byte)>();
         foreach (var imp in alive.Where(p => game.ById(p.Id)!.IsImpostor && !p.InVent && KillIsReady(p.Id, now)))
@@ -542,11 +515,11 @@ public sealed partial class TournamentSession
                 float d = Dist(imp, crew);
                 if (d > reach) continue;
                 // Alone: nobody else alive (another impostor counts too) close enough to see it.
-                if (alive.Any(o => o.Id != imp.Id && o.Id != crew.Id && Dist(o, crew) <= alone)) continue;
+                if (alive.Any(o => o.Id != imp.Id && o.Id != crew.Id && Dist(o, crew) <= AloneRadius)) continue;
                 var key = (imp.Id, crew.Id);
                 seen.Add(key);
                 if (!_danger.ContainsKey(key))
-                    Event("danger", new Dictionary<string, object?>
+                    Event("danger", new()
                     {
                         ["state"] = "start",
                         ["impostor"] = Who(imp.Id),
@@ -559,9 +532,9 @@ public sealed partial class TournamentSession
         }
         foreach (var (key, last) in _danger.ToList())
         {
-            if (seen.Contains(key) || now - last < TimeSpan.FromSeconds(Tuning.DangerEndSeconds)) continue;
+            if (seen.Contains(key) || now - last < DangerEnds) continue;
             _danger.Remove(key);
-            Event("danger", new Dictionary<string, object?> { ["state"] = "end", ["impostor"] = Who(key.Imp), ["crewmate"] = Who(key.Crew) });
+            Event("danger", new() { ["state"] = "end", ["impostor"] = Who(key.Imp), ["crewmate"] = Who(key.Crew) });
         }
     }
 
@@ -577,20 +550,20 @@ public sealed partial class TournamentSession
             _ => "menu",
         };
         var (crew, imps) = AliveCounts();
-        var sab = _sabotagesOn.Values.OrderBy(s => s.TimeLeft.HasValue ? 0 : 1).ThenBy(s => s.TimeLeft ?? 0).FirstOrDefault();
-        Emit("snap", null, new Dictionary<string, object?>
+        var sab = _sabotagesOn.Values.MinBy(s => s.TimeLeft ?? float.MaxValue);   // the most pressing one
+        Emit("snap", null, new()
         {
             ["phase"] = phase,
             ["map"] = game?.Map,
-            ["crewAlive"] = game == null ? (int?)null : crew,
-            ["impAlive"] = game == null ? (int?)null : imps,
-            ["alive"] = game == null ? (int?)null : crew + imps,
-            ["taskPct"] = game == null ? (int?)null : TaskPercent(),
+            ["crewAlive"] = game == null ? null : crew,
+            ["impAlive"] = game == null ? null : imps,
+            ["alive"] = game == null ? null : crew + imps,
+            ["taskPct"] = game == null ? null : TaskPercent(),
             ["sabotage"] = sab == null ? null : new
             {
                 system = SabotageName(sab.System),
                 critical = sab.TimeLeft.HasValue,
-                timeLeft = sab.TimeLeft.HasValue ? Math.Round(sab.TimeLeft.Value, 1) : (double?)null,
+                timeLeft = Seconds(sab.TimeLeft),
                 fixing = sab.Fixing,
             },
             ["killReady"] = game == null ? null : _killReadyAt.Where(k => KillIsReady(k.Key, _clock()) && game.ById(k.Key) is { DeathCause: null }).Select(k => (int)k.Key).ToList(),

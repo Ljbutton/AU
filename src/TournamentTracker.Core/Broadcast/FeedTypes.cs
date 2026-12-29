@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using TournamentTracker.Voice;
 
 namespace TournamentTracker.Broadcast;
@@ -56,21 +57,43 @@ public sealed class FeedFrame
 }
 
 /// <summary>
-/// How the host's game decides what's happening. The caster's Button can send new values;
-/// these are the starting ones.
+/// What the referee ghost (the spectator, whose screen goes to the caster) sees drawn on the
+/// map. Only ever drawn on that one game: nothing is sent to any player.
 /// </summary>
-public sealed class FeedTuning
+public sealed class SpectatorSettings
 {
-    /// <summary>An impostor this many kill distances from a crewmate counts as "near" them.</summary>
-    public float DangerReach { get; set; } = 1.6f;
-    /// <summary>A crewmate is "alone" with an impostor when nobody else alive is this close (world units).</summary>
-    public float AloneRadius { get; set; } = 5.5f;
-    /// <summary>A danger has to be gone this long before it's called over (stops flicker).</summary>
-    public float DangerEndSeconds { get; set; } = 1.5f;
-    /// <summary>The game gives impostors this cooldown at the start (or their setting, if shorter).</summary>
-    public float FirstKillCooldown { get; set; } = 10;
-    /// <summary>A snapshot of the lobby every this many seconds.</summary>
-    public float SnapshotSeconds { get; set; } = 1;
-    /// <summary>Everyone's screen position is sampled this often for replays (sent once a second).</summary>
-    public float TrackSeconds { get; set; } = 0.2f;
+    /// <summary>The whole map lit, every player shown (impostors in vents stay hidden in them).</summary>
+    public bool Lit { get; set; } = true;
+    /// <summary>"off", "focus" (every living crewmate's real vision, or just the picked one's, the rest dimmed) or "rings" (everyone's vision outline).</summary>
+    public string Vision { get; set; } = "focus";
+    /// <summary>"!" over anyone close enough to report a body.</summary>
+    public bool Report { get; set; } = true;
+    /// <summary>A small eye by a crewmate's name while an impostor is in their sight.</summary>
+    public bool Eye { get; set; } = true;
+    /// <summary>The one crewmate whose vision is shown, or null for every crewmate's (cleared when a new game starts).</summary>
+    public int? Focus { get; set; }
+    /// <summary>How much darker everything outside the crewmates' vision is (0–1).</summary>
+    public float Dim { get; set; } = 0.22f;
+    /// <summary>
+    /// The player camera: a second picture, sent with the host's game, that follows one player
+    /// up close (turned on from Red Alert; the host has no switch for it).
+    /// </summary>
+    [JsonIgnore]
+    public bool Cam { get => !CamOff; set => CamOff = !value; }
+    /// <summary>Saved as "off" so it's on by default, also for a game saved before it existed.</summary>
+    public bool CamOff { get; set; }
+    /// <summary>
+    /// Who the player camera follows, or null to pick by itself (an impostor closing in, else whoever
+    /// is busy). For one game only: player ids are used again in the next game, so a new game clears
+    /// it (as Red Alert drops its pick then), and it isn't saved.
+    /// </summary>
+    [JsonIgnore]
+    public int? CamPlayer { get; set; }
+    /// <summary>
+    /// The player camera is what's on stream for this lobby (Red Alert says so): the host's game
+    /// sound is then what the followed player would hear. Otherwise it's the whole map's
+    /// (alarms and kills). Not saved: it follows the stream.
+    /// </summary>
+    [JsonIgnore]
+    public bool CamAudio { get; set; }
 }
