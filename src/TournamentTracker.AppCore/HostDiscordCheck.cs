@@ -28,7 +28,7 @@ public static class HostDiscordCheck
     public static async Task<Result> CheckAsync(HttpClient http, HostDiscord typed, HostDiscord? saved, ICollection<int> remove, string? codeGuild = null, string api = Api)
     {
         var r = new Result();
-        string guild = (typed.GuildId ?? "").Trim();
+        string guild = typed.GuildId.Trim();
         if (guild.Length > 0 && !HostDiscord.IsId(guild)) r.Problems.Add("The server ID is a long number: right-click the server → Copy Server ID (Developer Mode on).");
         else r.Saved.GuildId = guild;
         string checkGuild = r.Saved.GuildId.Length > 0 ? r.Saved.GuildId : HostDiscord.IsId(codeGuild) ? codeGuild! : "";
@@ -36,7 +36,7 @@ public static class HostDiscordCheck
         for (int slot = 0; slot < HostDiscord.MaxBots; slot++)
         {
             if (remove.Contains(slot)) continue;
-            string token = slot < typed.BotTokens.Count ? (typed.BotTokens[slot] ?? "").Trim() : "";
+            string token = slot < typed.BotTokens.Count ? typed.BotTokens[slot].Trim() : "";
             bool fresh = token.Length > 0;
             if (!fresh) token = saved != null && slot < saved.BotTokens.Count ? saved.BotTokens[slot] : "";
             if (token.Length == 0) continue;
@@ -46,19 +46,19 @@ public static class HostDiscordCheck
 
             var me = await GetAsync(http, $"{api}/users/@me", token).ConfigureAwait(false);
             if (me.Status == 401) { r.Problems.Add($"{label}: Discord refused that token (it was reset or mistyped). Copy a new one from the Developer Portal."); continue; }
-            if (me.Json == null)
+            if (me.Json is not { } bot)
             {
                 // Discord unreachable: keep a token that was already saved, refuse a new one we couldn't check.
                 if (!fresh) { r.Saved.BotTokens.Add(token); r.BotNames.Add(label); }
                 r.Problems.Add($"{label}: couldn't reach Discord to check it. Try again in a minute.");
                 continue;
             }
-            string name = Str(me.Json.Value, "username") ?? label;
+            string name = bot.Str("username") ?? label;
             if (checkGuild.Length > 0)
             {
-                var guilds = await GetAsync(http, $"{api}/users/@me/guilds", token).ConfigureAwait(false);
-                bool inServer = guilds.Json?.ValueKind == JsonValueKind.Array && guilds.Json.Value.EnumerateArray().Any(g => Str(g, "id") == checkGuild);
-                if (guilds.Json != null && !inServer) { r.Problems.Add($"{label} ({name}) isn't in that server yet: invite it with the link in the README, then Save again."); continue; }
+                var (_, guilds) = await GetAsync(http, $"{api}/users/@me/guilds", token).ConfigureAwait(false);
+                bool inServer = guilds is { ValueKind: JsonValueKind.Array } list && list.EnumerateArray().Any(g => g.Str("id") == checkGuild);
+                if (guilds != null && !inServer) { r.Problems.Add($"{label} ({name}) isn't in that server yet: invite it with the link in the README, then Save again."); continue; }
             }
             if (r.Saved.BotTokens.Contains(token)) continue;
             r.Saved.BotTokens.Add(token);
@@ -75,14 +75,13 @@ public static class HostDiscordCheck
     /// <summary>"" to remove, null to keep what was saved.</summary>
     private static async Task<(string Url, string Name)> WebhookAsync(HttpClient http, string? typed, string? saved, string what, List<string> problems)
     {
-        if (typed == null) return (saved ?? "", saved != null && saved.Length > 0 ? what : "");
+        if (typed == null) return (saved ?? "", saved?.Length > 0 ? what : "");
         string url = typed.Trim();
         if (url.Length == 0) return ("", "");
         if (!HostDiscord.IsWebhook(url)) { problems.Add($"{what}: that isn't a webhook URL. Channel settings → Integrations → Webhooks → Copy Webhook URL."); return (saved ?? "", ""); }
         var hook = await GetAsync(http, url, null).ConfigureAwait(false);
         if (hook.Status == 401 || hook.Status == 404) { problems.Add($"{what}: Discord says that webhook doesn't exist (deleted?). Make a new one and copy it again."); return (saved ?? "", ""); }
-        string name = hook.Json != null ? Str(hook.Json.Value, "name") ?? what : what;
-        return (url, name);
+        return (url, hook.Json?.Str("name") ?? what);
     }
 
     private static async Task<(int Status, JsonElement? Json)> GetAsync(HttpClient http, string url, string? botToken)
@@ -93,12 +92,8 @@ public static class HostDiscordCheck
             if (botToken != null) req.Headers.TryAddWithoutValidation("Authorization", "Bot " + botToken);
             using var res = await http.SendAsync(req).ConfigureAwait(false);
             string body = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
-            if (!res.IsSuccessStatusCode) return ((int)res.StatusCode, null);
-            return ((int)res.StatusCode, JsonDocument.Parse(body).RootElement.Clone());
+            return ((int)res.StatusCode, res.IsSuccessStatusCode ? JsonRead.Parse(body) : null);
         }
         catch (Exception) { return (0, null); }
     }
-
-    private static string? Str(JsonElement e, string name) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }

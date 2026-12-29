@@ -44,11 +44,11 @@ public static class ModHealth
     /// <summary>The mod's safe mode from its status, or null (an older mod, or no status).</summary>
     public static SafeModeView? SafeMode(JsonElement? status)
     {
-        if (status is not JsonElement s || s.ValueKind != JsonValueKind.Object || !s.TryGetProperty("safeMode", out var m) || m.ValueKind != JsonValueKind.Object) return null;
+        if (status?.Obj("safeMode") is not { } m) return null;
         var view = new SafeModeView
         {
-            On = m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True,
-            Overridden = m.TryGetProperty("overridden", out var ov) && ov.ValueKind == JsonValueKind.True,
+            On = m.Flag("on"),
+            Overridden = m.Flag("overridden"),
             Reason = Text(m, "reason"),
             GameVersion = Text(m, "gameVersion"),
             BuiltFor = Text(m, "builtFor"),
@@ -72,9 +72,8 @@ public static class ModHealth
     /// <summary>The last disconnect from the mod's status, or null (none, an older mod, or unreadable).</summary>
     public static DisconnectView? LastDisconnect(JsonElement? status, DateTime utcNow)
     {
-        if (status is not JsonElement s || s.ValueKind != JsonValueKind.Object || !s.TryGetProperty("lastDisconnect", out var d) || d.ValueKind != JsonValueKind.Object) return null;
-        string? atText = Text(d, "at");
-        if (atText == null || !DateTime.TryParse(atText, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)) return null;
+        if (status?.Obj("lastDisconnect") is not { } d) return null;
+        if (!DateTime.TryParse(Text(d, "at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)) return null;
         string reason = Text(d, "reason") ?? "Unknown";
         string? detail = Text(d, "detail");
         var ago = utcNow - at;
@@ -83,7 +82,7 @@ public static class ModHealth
             At = at,
             Reason = reason,
             Detail = detail,
-            InGame = d.TryGetProperty("inGame", out var ig) && ig.ValueKind == JsonValueKind.True,
+            InGame = d.Flag("inGame"),
             MinutesAgo = (int)Math.Max(0, Math.Floor(ago.TotalMinutes)),
             Show = ago >= TimeSpan.FromMinutes(-5) && ago <= DisconnectShownFor && !OnPurpose(reason),
         };
@@ -138,6 +137,5 @@ public static class ModHealth
         _ => ("Among Us didn't say why (" + reason + ")", Connection),
     };
 
-    private static string? Text(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString()!.Trim() : null;
+    private static string? Text(JsonElement e, string name) => e.Str(name)?.Trim() is { Length: > 0 } text ? text : null;
 }
