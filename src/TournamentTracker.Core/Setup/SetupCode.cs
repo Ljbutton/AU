@@ -17,11 +17,7 @@ public sealed class SetupCode
     public const string Prefix = "TT1-";
     public const string FileName = "setup-code.txt";
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
+    private static readonly JsonSerializerOptions Json = new(JsonAs.Camel) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     /// <summary>"prelim" or "tournament".</summary>
     [JsonPropertyName("m")] public string Mode { get; set; } = "prelim";
@@ -73,11 +69,14 @@ public sealed class SetupCode
     /// </summary>
     public bool IsAdmin => Mode.Same("admin");
 
-    public string Describe() =>
-        IsAdmin ? $"{TournamentName} (administration)" :
-        IsTournament
-            ? $"{TournamentName} (tournament host{(BotTokens?.Count > 0 ? ", automute on" : "")})"
-            : $"{TournamentName} (preliminary{(string.IsNullOrWhiteSpace(Server) ? "" : " in " + Server)}{(BotTokens?.Count > 0 ? ", automute on" : "")})";
+    public string Describe()
+    {
+        if (IsAdmin) return $"{TournamentName} (administration)";
+        string kind = IsTournament ? "tournament host" : "preliminary" + (string.IsNullOrWhiteSpace(Server) ? "" : " in " + Server);
+        return $"{TournamentName} ({kind}{(HasBot ? ", automute on" : "")})";
+    }
+
+    private bool HasBot => BotTokens?.Count > 0;
 
     /// <summary>
     /// The bot's user ID, read from the first part of its token (that part is the ID in base64),
@@ -86,18 +85,23 @@ public sealed class SetupCode
     public static string BotIdOf(string? token)
     {
         if (string.IsNullOrWhiteSpace(token)) return "";
-        string t = token!.Trim();
+        string t = token.Trim();
         if (t.StartsWith("Bot ", StringComparison.OrdinalIgnoreCase)) t = t.Substring(4);
         int dot = t.IndexOf('.');
         if (dot <= 0) return "";
-        string part = t.Substring(0, dot).Replace('-', '+').Replace('_', '/');
-        part = part.PadRight(part.Length + (4 - part.Length % 4) % 4, '=');
         try
         {
-            string id = Encoding.UTF8.GetString(Convert.FromBase64String(part));
+            string id = Decode(t.Substring(0, dot));
             return id.Length > 0 && id.All(char.IsDigit) ? id : "";
         }
         catch (FormatException) { return ""; }
+    }
+
+    /// <summary>The text in base64 as links and Discord write it: - and _ for + and /, and no = at the end.</summary>
+    private static string Decode(string base64)
+    {
+        string s = base64.Replace('-', '+').Replace('_', '/');
+        return Encoding.UTF8.GetString(Convert.FromBase64String(s.PadRight((s.Length + 3) / 4 * 4, '=')));
     }
 
     public string Encode()
@@ -109,49 +113,28 @@ public sealed class SetupCode
     /// <summary>Reads a code, ignoring spaces and line breaks picked up when copying.</summary>
     public static bool TryParse(string? text, out SetupCode code, out string error)
     {
-        code = new SetupCode();
-        error = "";
-        string t = new((text ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
-        int start = t.IndexOf(Prefix, StringComparison.Ordinal);
-        if (start < 0)
-        {
-            error = "That isn't a setup code (they start with TT1-).";
-            return false;
-        }
-        string body = t.Substring(start + Prefix.Length).Replace('-', '+').Replace('_', '/');
-        body = body.PadRight(body.Length + (4 - body.Length % 4) % 4, '=');
-        try
-        {
-            var parsed = JsonSerializer.Deserialize<SetupCode>(Encoding.UTF8.GetString(Convert.FromBase64String(body)), Json);
-            if (parsed == null) throw new JsonException("empty");
-            code = parsed;
-        }
-        catch (Exception)
-        {
-            error = "That setup code is damaged. Copy the whole code again.";
-            return false;
-        }
-        if (code.TournamentId.Trim().Length == 0 || code.TournamentName.Trim().Length == 0)
-        {
-            error = "That setup code has no tournament in it. Ask the organiser for a new one.";
-            return false;
-        }
-        if (code.IsAdmin)
-        {
-            if ((code.BotTokens?.Count ?? 0) == 0 || string.IsNullOrWhiteSpace(code.ResultsChannelId))
-            {
-                error = "That administration code has no bot or results channel in it. Ask the organiser for a new one.";
-                return false;
-            }
-            return true;
-        }
-        if (!code.Webhook.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            error = "That setup code has no Discord channel in it. Ask the organiser for a new one.";
-            return false;
-        }
-        return true;
+        error = Read(text, out code);
+        return error.Length == 0;
     }
+
+    /// <summary>What's wrong with the code, or "".</summary>
+    private static string Read(string? text, out SetupCode code)
+    {
+        code = new SetupCode();
+        string t = string.Concat((text ?? "").Where(c => !char.IsWhiteSpace(c)));
+        int start = t.IndexOf(Prefix, StringComparison.Ordinal);
+        if (start < 0) return "That isn't a setup code (they start with TT1-).";
+        try { code = JsonSerializer.Deserialize<SetupCode>(Decode(t.Substring(start + Prefix.Length)), Json) ?? throw new JsonException("empty"); }
+        catch (Exception) { return "That setup code is damaged. Copy the whole code again."; }
+        if (code.TournamentId.Trim().Length == 0 || code.TournamentName.Trim().Length == 0)
+            return "That setup code has no tournament in it. Ask the organiser for a new one.";
+        if (code.IsAdmin)
+            return code.HasBot && !string.IsNullOrWhiteSpace(code.ResultsChannelId) ? ""
+                : "That administration code has no bot or results channel in it. Ask the organiser for a new one.";
+        return IsHttps(code.Webhook) ? "" : "That setup code has no Discord channel in it. Ask the organiser for a new one.";
+    }
+
+    private static bool IsHttps(string? url) => url?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>Overrides the config file's settings with the code's.</summary>
     public void ApplyTo(TrackerSettings s)
@@ -162,27 +145,32 @@ public sealed class SetupCode
         if (Scoring != null) s.Scoring = Scoring;
         s.LobbySettings = Lobby;
         s.ImpostorRotation = ImpostorRotation == true;
-        if (RepeatImpostorChance.HasValue) s.RepeatImpostorChance = Math.Max(0, Math.Min(1, RepeatImpostorChance.Value));
+        if (RepeatImpostorChance.HasValue) s.RepeatImpostorChance = Math.Clamp(RepeatImpostorChance.Value, 0, 1);
         if (VerifyResults.HasValue) s.VerifyResults = VerifyResults.Value;
+
+        // Automute is optional in preliminaries: only when the organiser put a bot (and a server) in the
+        // code. Everything else works the same without it (players can use AutoMuteUs).
+        bool useBot = HasBot && (IsTournament || !string.IsNullOrWhiteSpace(GuildId));
+        if (GuildId != null && (IsTournament || useBot)) s.AutoMute.GuildId = GuildId;
+        if (useBot)
+        {
+            s.AutoMute.BotTokens = BotTokens!.ToList();
+            s.AutoMute.Enabled = true;
+        }
+        if (RefereeUserIds != null && (IsTournament || useBot)) s.AutoMute.RefereeUserIds = RefereeUserIds.ToList();
+        // Its own channel for the live lobby message, where players pick their colour to link
+        // (otherwise a tournament host's shares the results channel's webhook).
+        bool ownStatus = IsHttps(StatusWebhook) && (IsTournament || useBot);
+        if (ownStatus) s.StatusWebhookUrl = StatusWebhook!;
 
         if (IsTournament)
         {
             s.Mode = TrackerMode.Tournament;
-            if (GuildId != null) s.AutoMute.GuildId = GuildId;
-            if (BotTokens?.Count > 0)
-            {
-                s.AutoMute.BotTokens = BotTokens.ToList();
-                s.AutoMute.Enabled = true;
-            }
             if (ResultsChannelId != null) s.ResultsChannelId = ResultsChannelId;
             if (PrelimChannelIds != null) s.PrelimChannelIds = PrelimChannelIds.ToList();
             if (AdvanceCount.HasValue) s.AdvanceCount = AdvanceCount.Value;
             if (GamesPerRound.HasValue) s.GamesPerRound = GamesPerRound.Value;
-            if (RefereeUserIds != null) s.AutoMute.RefereeUserIds = RefereeUserIds.ToList();
             s.Lead = Lead == true;
-            // Its own channel for the live lobby message (otherwise it shares the results channel's webhook).
-            if (StatusWebhook != null && StatusWebhook.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                s.StatusWebhookUrl = StatusWebhook;
         }
         else
         {
@@ -191,27 +179,11 @@ public sealed class SetupCode
             // the combined preliminary leaderboard is kept by the organiser's scheduled job.
             s.Mode = TrackerMode.Preliminary;
             s.ServerName = Server ?? "";
-            s.LiveStatus = false;
+            s.LiveStatus = ownStatus;
             s.PostLeaderboardAfterEachGame = false;
             // Optional: the private results channel, so Red Alert sees this lobby live (needs a bot,
             // the code's or the host's own). Without it nothing goes there.
             s.ResultsChannelId = ResultsChannelId ?? "";
-
-            // Automute is optional in preliminaries: only when the organiser put a bot in the
-            // code. Everything else works the same without it (players can use AutoMuteUs).
-            if (BotTokens?.Count > 0 && !string.IsNullOrWhiteSpace(GuildId))
-            {
-                s.AutoMute.GuildId = GuildId!;
-                s.AutoMute.BotTokens = BotTokens.ToList();
-                s.AutoMute.Enabled = true;
-                if (RefereeUserIds != null) s.AutoMute.RefereeUserIds = RefereeUserIds.ToList();
-                // A channel for the live lobby message, so players can pick their colour to link.
-                if (StatusWebhook != null && StatusWebhook.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                {
-                    s.StatusWebhookUrl = StatusWebhook;
-                    s.LiveStatus = true;
-                }
-            }
         }
     }
 

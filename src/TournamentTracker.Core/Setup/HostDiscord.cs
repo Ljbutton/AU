@@ -23,15 +23,15 @@ public sealed class HostDiscord
 
     [JsonIgnore] public bool HasBot => BotTokens.Count > 0 && IsId(GuildId);
 
-    public static bool IsId(string? s) => !string.IsNullOrWhiteSpace(s) && s!.Length >= 15 && s.Length <= 21 && s.All(char.IsDigit);
+    public static bool IsId(string? s) => s is { Length: >= 15 and <= 21 } && s.All(char.IsDigit);
     public static bool IsWebhook(string? s) => s != null && System.Text.RegularExpressions.Regex.IsMatch(s.Trim(), @"^https://[\w.-]+/api/webhooks/\d+/[\w-]+");
     public static bool LooksLikeToken(string? s) => s != null && s.Trim().Split('.').Length >= 3 && s.Trim().Length >= 50;
 
     /// <summary>Only what's usable: up to three tokens, real IDs and webhooks.</summary>
-    public HostDiscord Clean() => new HostDiscord
+    public HostDiscord Clean() => new()
     {
         GuildId = IsId(GuildId?.Trim()) ? GuildId!.Trim() : "",
-        BotTokens = (BotTokens ?? new List<string>()).Select(t => (t ?? "").Trim()).Where(LooksLikeToken).Distinct().Take(MaxBots).ToList(),
+        BotTokens = (BotTokens ?? new()).Select(t => (t ?? "").Trim()).Where(LooksLikeToken).Distinct().Take(MaxBots).ToList(),
         PublicWebhook = IsWebhook(PublicWebhook) ? PublicWebhook.Trim() : "",
         StatusWebhook = IsWebhook(StatusWebhook) ? StatusWebhook.Trim() : "",
     };
@@ -74,9 +74,7 @@ public sealed class HostDiscord
         try
         {
             string path = Path.Combine(dataDir, FileName);
-            if (!File.Exists(path)) return null;
-            var read = JsonSerializer.Deserialize<HostDiscord>(File.ReadAllText(path));
-            return read?.Clean();
+            return File.Exists(path) ? JsonSerializer.Deserialize<HostDiscord>(File.ReadAllText(path))?.Clean() : null;
         }
         catch (Exception) { return null; }
     }
@@ -86,7 +84,7 @@ public sealed class HostDiscord
         Directory.CreateDirectory(dataDir);
         string path = Path.Combine(dataDir, FileName);
         var clean = Clean();
-        if (clean.IsEmpty) { if (File.Exists(path)) File.Delete(path); return; }
-        SafeFile.WriteAllText(path, JsonSerializer.Serialize(clean));
+        if (clean.IsEmpty) File.Delete(path);
+        else SafeFile.WriteAllText(path, JsonSerializer.Serialize(clean));
     }
 }
