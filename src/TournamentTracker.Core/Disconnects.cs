@@ -14,17 +14,12 @@ public sealed class DisconnectRecord
     public int Code { get; set; }
     /// <summary>The server's or the game's own words, when the reason carries any.</summary>
     public string? Detail { get; set; }
-    /// <summary>A game was being played (not the lobby or the menus).</summary>
     public bool InGame { get; set; }
-    /// <summary>The lobby code, when in a lobby or a game.</summary>
     public string? Lobby { get; set; }
-    /// <summary>This game was the lobby's host.</summary>
     public bool Host { get; set; }
     /// <summary>This connection told the server it's a host-only mod (host authority, the "+25").</summary>
     public bool ModdedFlag { get; set; }
-    /// <summary>Safe mode was on.</summary>
     public bool SafeMode { get; set; }
-    /// <summary>The reason in plain English.</summary>
     public string Explanation { get; set; } = "";
     /// <summary>What the mod itself sent to the network in the seconds before ("3.2 s before: …").</summary>
     public List<string> SentBefore { get; set; } = new();
@@ -43,52 +38,39 @@ public sealed class DisconnectStatus
 /// <summary>
 /// The last few things the mod itself sent to the network (role messages, the referee's
 /// teleport and record syncs, settings syncs, chat…), so a kick can be tied to what caused it.
-/// A small ring: only the seconds before a disconnect matter.
+/// Only the seconds before a disconnect matter.
 /// </summary>
 public sealed class RecentSends
 {
     public const int Capacity = 32;
-    private readonly (DateTime At, string What)[] _ring = new (DateTime, string)[Capacity];
-    private int _next, _count;
-    private readonly object _lock = new();
+    private readonly Queue<(DateTime At, string What)> _sends = new(Capacity);
     private readonly Func<DateTime> _clock;
 
     public RecentSends(Func<DateTime>? clock = null) => _clock = clock ?? (() => DateTime.UtcNow);
 
-    /// <summary>The mod sent this (called from the game's main thread, as it's sent).</summary>
     public void Add(string what)
     {
         var at = _clock();
-        lock (_lock)
+        lock (_sends)
         {
-            _ring[_next] = (at, what);
-            _next = (_next + 1) % Capacity;
-            if (_count < Capacity) _count++;
+            if (_sends.Count == Capacity) _sends.Dequeue();
+            _sends.Enqueue((at, what));
         }
     }
 
     /// <summary>What was sent in the <paramref name="window"/> up to <paramref name="at"/>, oldest first ("3.2 s before: …").</summary>
     public List<string> Before(DateTime at, TimeSpan window)
     {
-        var list = new List<string>();
-        lock (_lock)
-        {
-            for (int i = 0; i < _count; i++)
-            {
-                var (when, what) = _ring[(_next - _count + i + Capacity) % Capacity];
-                var ago = at - when;
-                if (ago < TimeSpan.Zero || ago > window) continue;
-                list.Add($"{ago.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s before: {what}");
-            }
-        }
-        return list;
+        lock (_sends)
+            return _sends.Where(s => s.At <= at && at - s.At <= window)
+                .Select(s => $"{(at - s.At).TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s before: {s.What}").ToList();
     }
 }
 
 /// <summary>What each of the game's disconnect reasons means, in plain English.</summary>
 public static class DisconnectText
 {
-    private static readonly Dictionary<string, (string Label, string Explanation)> Reasons = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+    private static readonly Dictionary<string, (string Label, string Explanation)> Reasons = new()
     {
         ["ExitGame"] = ("left", "the game left the lobby (you quit, or Among Us closed the connection itself)."),
         ["IntentionalLeaving"] = ("left", "the game left the lobby on purpose."),
@@ -140,18 +122,18 @@ public static class DisconnectText
 
     /// <summary>A short label ("server anti-cheat") and a plain-English explanation for a reason's name.</summary>
     public static (string Label, string Explanation) Explain(string reason) =>
-        Reasons.TryGetValue(reason ?? "", out var r) ? r : ("unrecognised reason", "a reason this mod doesn't know (a newer Among Us?).");
+        Reasons.TryGetValue(reason, out var r) ? r : ("unrecognised reason", "a reason this mod doesn't know (a newer Among Us?).");
 
     // The game reads its own words only for these: for every other reason it passes on whatever
     // it said last time (a stale message from an earlier disconnect), so that's dropped.
-    private static readonly HashSet<string> CarriesWords = new(StringComparer.Ordinal) { "Custom", "MismatchedVersion", "Error" };
+    private static readonly HashSet<string> CarriesWords = new() { "Custom", "MismatchedVersion", "Error" };
     private static readonly Regex Spaces = new(@"\s+");
 
     /// <summary>The words that came with a disconnect, on one line, or null when there are none (or they're stale).</summary>
     public static string? Detail(string reason, string? words)
     {
-        if (!CarriesWords.Contains(reason ?? "") || string.IsNullOrWhiteSpace(words)) return null;
-        string text = Spaces.Replace(words!.Replace("\r\n\r\n", " / ").Replace("\n\n", " / "), " ").Trim();
+        if (!CarriesWords.Contains(reason) || string.IsNullOrWhiteSpace(words)) return null;
+        string text = Spaces.Replace(words.Replace("\r\n\r\n", " / ").Replace("\n\n", " / "), " ").Trim();
         return text.Length > 300 ? text.Substring(0, 299) + "…" : text;
     }
 }
@@ -167,7 +149,6 @@ public sealed class DisconnectHistory
     public const int Keep = 20;
     /// <summary>How far back what the mod sent is listed with a disconnect.</summary>
     public static readonly TimeSpan SentWindow = TimeSpan.FromSeconds(10);
-
 
     private readonly string _path;
     private readonly ILog _log;
@@ -189,9 +170,8 @@ public sealed class DisconnectHistory
 
     public IReadOnlyList<DisconnectRecord> All { get { lock (_lock) return _records.ToList(); } }
 
-    public DisconnectRecord? Latest { get { lock (_lock) return _records.Count == 0 ? null : _records[_records.Count - 1]; } }
+    public DisconnectRecord? Latest { get { lock (_lock) return _records.LastOrDefault(); } }
 
-    /// <summary>The latest disconnect for The Button, or null when there's been none.</summary>
     public DisconnectStatus? Status()
     {
         var r = Latest;
@@ -200,7 +180,6 @@ public sealed class DisconnectHistory
         return new DisconnectStatus { At = at.ToString("o", CultureInfo.InvariantCulture), Reason = r.Reason, Detail = r.Detail, InGame = r.InGame };
     }
 
-    /// <summary>A disconnect: logged (with what the mod sent in the 10 s before), kept and saved.</summary>
     /// <param name="words">The words the game had with it (only kept for reasons that really carry any).</param>
     public DisconnectRecord Record(string reason, int code, string? words, bool inGame, string? lobby, bool host, bool moddedFlag, bool safeMode)
     {
@@ -226,7 +205,7 @@ public sealed class DisconnectHistory
         lock (_lock)
         {
             _records.Add(record);
-            if (_records.Count > Keep) _records.RemoveRange(0, _records.Count - Keep);
+            if (_records.Count > Keep) _records.RemoveAt(0);
             snapshot = _records.ToList();
         }
         Save(snapshot);
@@ -237,36 +216,27 @@ public sealed class DisconnectHistory
     public static string Line(DisconnectRecord r)
     {
         var (label, explanation) = DisconnectText.Explain(r.Reason);
-        var sb = new StringBuilder();
-        sb.Append("Disconnected: ").Append(r.Reason).Append(" (").Append(label).Append(") — ").Append(Cap(explanation));
-        if (r.Detail != null) sb.Append(" It said: \"").Append(r.Detail).Append("\".");
-        var where = new List<string>();
-        where.Add(r.InGame ? "during a game" : r.Lobby != null ? "in the lobby" : "not in a lobby");
-        if (r.Lobby != null) where[0] += " " + r.Lobby;
-        if (r.Host) where.Add("hosting");
-        if (r.ModdedFlag) where.Add("host authority on");
-        if (r.SafeMode) where.Add("safe mode on");
-        sb.Append(" (").Append(string.Join(", ", where)).Append(").");
-        return sb.ToString();
+        string where = r.InGame ? "during a game" : r.Lobby != null ? "in the lobby" : "not in a lobby";
+        if (r.Lobby != null) where += " " + r.Lobby;
+        if (r.Host) where += ", hosting";
+        if (r.ModdedFlag) where += ", host authority on";
+        if (r.SafeMode) where += ", safe mode on";
+        return $"Disconnected: {r.Reason} ({label}) — {explanation.Cap()}{(r.Detail != null ? $" It said: \"{r.Detail}\"." : "")} ({where}).";
     }
 
-    /// <summary>What the mod sent in the 10 s before, on one line.</summary>
     public static string SentLine(DisconnectRecord r) =>
         r.SentBefore.Count == 0
             ? "The mod sent nothing to the network in the 10 s before the disconnect."
             : "The mod sent in the 10 s before the disconnect: " + string.Join("; ", r.SentBefore) + ".";
-
-    private static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
 
     private List<DisconnectRecord> Load()
     {
         try
         {
             // A broken file is kept as disconnects.json.corrupt-… before the next disconnect writes a new one.
-            var list = SafeFile.ReadOrRecover(_path, text => JsonSerializer.Deserialize<List<DisconnectRecord>>(text, JsonAs.CamelFile),
-                m => _log.Warn(m.TrimEnd('.') + "; starting a new one.")) ?? new List<DisconnectRecord>();
-            list.RemoveAll(r => r == null);
-            return list.Count > Keep ? list.GetRange(list.Count - Keep, Keep) : list;
+            var list = SafeFile.ReadOrRecover(_path, text => JsonSerializer.Deserialize<List<DisconnectRecord?>>(text, JsonAs.CamelFile),
+                m => _log.Warn(m.TrimEnd('.') + "; starting a new one."));
+            return (list ?? new()).OfType<DisconnectRecord>().TakeLast(Keep).ToList();
         }
         catch (Exception e)
         {
@@ -279,7 +249,6 @@ public sealed class DisconnectHistory
     {
         try
         {
-            // Written whole to a side file first, so a game closing mid-write never leaves half a file.
             SafeFile.WriteAllText(_path, JsonSerializer.Serialize(records, JsonAs.CamelFile));
         }
         catch (Exception e)

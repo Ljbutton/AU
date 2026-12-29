@@ -17,7 +17,7 @@ public sealed class TrackerSettings
     /// <summary>Keeps each tournament's (and each preliminary's) stats apart. Empty: made from TournamentName.</summary>
     public string TournamentId { get; set; } = "";
 
-    public string EffectiveTournamentId => Slugify(TournamentId.Length > 0 ? TournamentId : TournamentName);
+    public string EffectiveTournamentId => Dashed((TournamentId.Length > 0 ? TournamentId : TournamentName).ToLowerInvariant(), "tournament");
 
     /// <summary>Preliminaries only: the server these games are played in, for server standings.</summary>
     public string ServerName { get; set; } = "";
@@ -64,15 +64,11 @@ public sealed class TrackerSettings
     /// <summary>Tournament: the organiser's preliminary channels, read for server standings.</summary>
     public List<string> PrelimChannelIds { get; set; } = new();
 
-    /// <summary>Lower-case letters, digits and dashes.</summary>
-    public static string Slugify(string name) => Dashed(name.ToLowerInvariant(), "tournament");
-
     /// <summary>Letters and digits, anything else as single dashes between them; <paramref name="empty"/> when nothing is left.</summary>
     internal static string Dashed(string s, string empty)
     {
-        var chars = s.Trim().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray();
-        string dashed = new string(chars).Trim('-');
-        while (dashed.Contains("--")) dashed = dashed.Replace("--", "-");
+        string dashed = new(s.Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
+        dashed = string.Join("-", dashed.Split('-', StringSplitOptions.RemoveEmptyEntries));
         return dashed.Length == 0 ? empty : dashed;
     }
 

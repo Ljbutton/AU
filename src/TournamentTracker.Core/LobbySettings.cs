@@ -55,7 +55,7 @@ public sealed class LobbySettings
     };
 
     /// <summary>The settings the tournament uses today.</summary>
-    public static LobbySettings TournamentDefaults() => new LobbySettings
+    public static LobbySettings TournamentDefaults() => new()
     {
         Impostors = 2, ConfirmEjects = false, EmergencyMeetings = 1, AnonymousVotes = true, EmergencyCooldown = 20,
         DiscussionTime = 15, VotingTime = 150, PlayerSpeed = 1.25f, CrewmateVision = 0.25f, ImpostorVision = 1f,
@@ -63,7 +63,7 @@ public sealed class LobbySettings
         TaskBarMode = 1,
     };
 
-    private static readonly string[] Distances = { "Short", "Medium", "Long" };
+    private static readonly string[] Distances = { "Short", "Medium", "Long" }, TaskBars = { "always", "in meetings", "never" };
 
     /// <summary>
     /// What in <paramref name="actual"/> doesn't match these settings, as lines like
@@ -72,19 +72,14 @@ public sealed class LobbySettings
     public List<string> Differences(LobbySettings actual)
     {
         var list = new List<string>();
-        void Int(string name, int? want, int? got)
+        void Check<T>(string name, T? want, T? got, Func<T, string> show) where T : struct
         {
-            if (want.HasValue && got.HasValue && want != got) list.Add($"{name} {got} (should be {want})");
+            if (want is { } w && got is { } g && (w is float a && g is float b ? Math.Abs(a - b) > 0.001f : !w.Equals(g)))
+                list.Add($"{name} {show(g)} (should be {show(w)})");
         }
-        void Float(string name, float? want, float? got, string unit = "")
-        {
-            if (want.HasValue && got.HasValue && Math.Abs(want.Value - got.Value) > 0.001f)
-                list.Add($"{name} {F(got.Value)}{unit} (should be {F(want.Value)}{unit})");
-        }
-        void Bool(string name, bool? want, bool? got)
-        {
-            if (want.HasValue && got.HasValue && want != got) list.Add($"{name} {(got.Value ? "on" : "off")} (should be {(want.Value ? "on" : "off")})");
-        }
+        void Int(string name, int? want, int? got) => Check(name, want, got, v => v.ToString());
+        void Bool(string name, bool? want, bool? got) => Check(name, want, got, v => v ? "on" : "off");
+        void Float(string name, float? want, float? got, string unit) => Check(name, want, got, v => F(v) + unit);
 
         Int("Impostors", Impostors, actual.Impostors);
         Bool("Confirm ejects", ConfirmEjects, actual.ConfirmEjects);
@@ -97,29 +92,22 @@ public sealed class LobbySettings
         Float("Crewmate vision", CrewmateVision, actual.CrewmateVision, "x");
         Float("Impostor vision", ImpostorVision, actual.ImpostorVision, "x");
         Float("Kill cooldown", KillCooldown, actual.KillCooldown, "s");
-        if (KillDistance.HasValue && actual.KillDistance.HasValue && KillDistance != actual.KillDistance)
-            list.Add($"Kill distance {Distance(actual.KillDistance.Value)} (should be {Distance(KillDistance.Value)})");
+        Check("Kill distance", KillDistance, actual.KillDistance, Distance);
         Bool("Visual tasks", VisualTasks, actual.VisualTasks);
         Int("Common tasks", CommonTasks, actual.CommonTasks);
         Int("Long tasks", LongTasks, actual.LongTasks);
         Int("Short tasks", ShortTasks, actual.ShortTasks);
         if (RolesOff == true && actual.RolesOff == false) list.Add("Special roles on (should all be off" + (Roles?.Count > 0 ? " but " + string.Join(", ", Roles.Keys.Select(RoleName)) : "") + ")");
-        if (TaskBarMode.HasValue && actual.TaskBarMode.HasValue && TaskBarMode != actual.TaskBarMode)
-            list.Add($"Task bar {TaskBar(actual.TaskBarMode.Value)} (should be {TaskBar(TaskBarMode.Value)})");
+        Check("Task bar", TaskBarMode, actual.TaskBarMode, mode => NameOf(TaskBars, mode));
         Bool("Ghosts do tasks", GhostsDoTasks, actual.GhostsDoTasks);
         if (Roles != null && actual.Roles != null)
-            foreach (var role in Roles)
-            {
-                if (!actual.Roles.TryGetValue(role.Key, out var got) || role.Value.Length < 2 || got.Length < 2) continue;
-                if (got[0] != role.Value[0] || got[1] != role.Value[1])
-                    list.Add($"{RoleName(role.Key)} {got[0]} at {got[1]}% (should be {role.Value[0]} at {role.Value[1]}%)");
-            }
+            foreach (var (role, want) in Roles)
+                if (actual.Roles.TryGetValue(role, out var got) && want.Length >= 2 && got.Length >= 2 && (got[0] != want[0] || got[1] != want[1]))
+                    list.Add($"{RoleName(role)} {got[0]} at {got[1]}% (should be {want[0]} at {want[1]}%)");
         if (Options != null && actual.Options != null)
-            foreach (var opt in Options)
-            {
-                if (!actual.Options.TryGetValue(opt.Key, out var got) || Math.Abs(got - opt.Value) <= 0.001) continue;
-                list.Add($"{OptionName(opt.Key)} {F((float)got)} (should be {F((float)opt.Value)})");
-            }
+            foreach (var (option, want) in Options)
+                if (actual.Options.TryGetValue(option, out var got) && Math.Abs(got - want) > 0.001)
+                    list.Add($"{OptionName(option)} {F((float)got)} (should be {F((float)want)})");
         return list;
     }
 
@@ -127,14 +115,12 @@ public sealed class LobbySettings
         $"{Impostors} impostors, kill cooldown {F(KillCooldown ?? 0)}s, {Distance(KillDistance ?? 0).ToLowerInvariant()} kill distance, " +
         $"{CommonTasks}/{LongTasks}/{ShortTasks} tasks";
 
-    private static readonly string[] TaskBars = { "always", "in meetings", "never" };
-    private static string TaskBar(int t) => t >= 0 && t < TaskBars.Length ? TaskBars[t] : t.ToString(CultureInfo.InvariantCulture);
-    public static string RoleName(string role) => RoleLabels.TryGetValue(role, out var label) ? label : role;
+    public static string RoleName(string role) => RoleLabels.GetValueOrDefault(role, role);
 
     /// <summary>"EngineerInVentMaxTime" → "Engineer in vent max time".</summary>
     public static string OptionName(string option)
     {
-        var sb = new System.Text.StringBuilder();
+        var sb = new StringBuilder();
         foreach (char c in option)
         {
             if (char.IsUpper(c) && sb.Length > 0) sb.Append(' ').Append(char.ToLowerInvariant(c));
@@ -143,6 +129,8 @@ public sealed class LobbySettings
         return sb.ToString().Replace("guardian angel", "Guardian Angel").Replace("spirit guide", "Spirit Guide");
     }
 
-    private static string Distance(int d) => d >= 0 && d < Distances.Length ? Distances[d] : d.ToString(CultureInfo.InvariantCulture);
+    private static string Distance(int distance) => NameOf(Distances, distance);
+    /// <summary>The setting's name for this value, or the number when it has none.</summary>
+    private static string NameOf(string[] names, int value) => value >= 0 && value < names.Length ? names[value] : value.ToString(CultureInfo.InvariantCulture);
     private static string F(float v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 }
