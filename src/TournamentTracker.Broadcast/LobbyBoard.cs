@@ -1,7 +1,7 @@
 namespace TournamentTracker.App.Broadcast;
 
 /// <summary>One reason a lobby is worth showing right now, with its points after fading.</summary>
-public sealed class Play
+public sealed record Play
 {
     /// <summary>Merges repeats: the same key updates the same play (e.g. "sabotage:Reactor").</summary>
     public string Key { get; set; } = "";
@@ -18,6 +18,8 @@ public sealed class Play
     public double Value { get; set; }
     /// <summary>The event that made it, as the lobby sent it (for the card and the replay).</summary>
     public JsonElement? Source { get; set; }
+    /// <summary>A state that's still on (it doesn't fade until it stops).</summary>
+    public bool Lasting => IsState && Ended == null;
 }
 
 /// <summary>A player in a lobby, with what's needed to match them to the roster.</summary>
@@ -32,12 +34,13 @@ public sealed class LobbyPlayer
     public bool? Dead { get; set; }
 }
 
-/// <summary>A lobby as the caster sees it: the latest snapshot plus what's been happening.</summary>
-public sealed class LobbyLive
+/// <summary>How a lobby's game stands, from its latest snapshot.</summary>
+public record LobbyNow
 {
-    public string Lobby { get; set; } = "";
-    public DateTime LastSeen { get; set; }
+    public string Lobby { get; init; } = "";
     public string Phase { get; set; } = "menu";
+    /// <summary>In a game, or its meeting.</summary>
+    public bool InGame => Phase is "ingame" or "meeting";
     public string? Game { get; set; }
     public int Round { get; set; }
     public string? Map { get; set; }
@@ -49,17 +52,22 @@ public sealed class LobbyLive
     public double? SabotageLeft { get; set; }
     public double? SabotageFixing { get; set; }
     public bool Danger { get; set; }
-    public string? DangerText { get; set; }
-    public string? MeetingText { get; set; }
-    /// <summary>The meeting event (caller and body), for the meeting card's players and replay.</summary>
-    public JsonElement? MeetingSource { get; set; }
-    public JsonElement? DangerSource { get; set; }
-    public bool Video { get; set; }
     public double? Clock { get; set; }
     /// <summary>The spectator view on the host's screen (lit, vision, "!", eye, focus), as it last said.</summary>
     public JsonElement? Spec { get; set; }
     /// <summary>This game's players (from its start), for picking whose vision to show.</summary>
     public List<JsonElement> Players { get; set; } = new();
+}
+
+/// <summary>A lobby as the caster sees it: the latest snapshot plus what's been happening.</summary>
+public sealed record LobbyLive : LobbyNow
+{
+    public DateTime LastSeen { get; set; }
+    public string? DangerText { get; set; }
+    public JsonElement? DangerSource { get; set; }
+    public string? MeetingText { get; set; }
+    /// <summary>The meeting event (caller and body), for the meeting card's players and replay.</summary>
+    public JsonElement? MeetingSource { get; set; }
     /// <summary>Each ending's points for this game, from the referee's mod ("points on the line").</summary>
     public JsonElement? IfEnded { get; set; }
     /// <summary>
@@ -70,31 +78,37 @@ public sealed class LobbyLive
     public Dictionary<string, Play> Plays { get; } = new();
 }
 
-/// <summary>A lobby's ranking: its score, tier, a one-line status and the plays behind it.</summary>
-public sealed class LobbyRank
+/// <summary>A lobby's ranking: its score, tier, a one-line status and the plays behind it, with a copy of how its game stands.</summary>
+public sealed record LobbyRank : LobbyNow
 {
-    public string Lobby { get; set; } = "";
-    public bool Online { get; set; }
-    public double Score { get; set; }
-    public string Tier { get; set; } = "low";
-    public string Line { get; set; } = "";
-    public string Phase { get; set; } = "";
-    public int? Crew { get; set; }
-    public int? Imps { get; set; }
-    public int? TaskPct { get; set; }
-    public string? Game { get; set; }
-    public int Round { get; set; }
-    public JsonElement? Spec { get; set; }
-    public List<JsonElement> Players { get; set; } = new();
-    public List<LobbyPlayer> People { get; set; } = new();
-    public string? Map { get; set; }
-    public string? Sabotage { get; set; }
-    public bool SabotageCritical { get; set; }
-    public double? SabotageLeft { get; set; }
-    public double? SabotageFixing { get; set; }
-    public bool Danger { get; set; }
-    public double? Clock { get; set; }
-    public List<Play> Plays { get; set; } = new();
+    public LobbyRank(LobbyNow now) : base(now) { }
+    public bool Online { get; init; }
+    public double Score { get; init; }
+    public string Tier { get; init; } = "low";
+    public string Line { get; init; } = "";
+    public List<LobbyPlayer> People { get; init; } = new();
+    public List<Play> Plays { get; init; } = new();
+}
+
+/// <summary>A lobby's events in words, for the desk's cards and the Watch page's feed (who: the name tag of the player in that property of the event).</summary>
+internal static class EventWords
+{
+    public static string In(JsonElement m) => m.Str("room") is { Length: > 0 } room ? " in " + room : "";
+
+    public static string Kill(JsonElement m, Func<string, string?> who) =>
+        $"{who("killer") ?? "Someone"} killed {who("victim") ?? "someone"}{In(m)}{(m.Flag("winning") ? ": impostors win" : "")}";
+
+    public static string Meeting(bool emergency, Func<string, string?> who) =>
+        (who("caller") ?? "Someone") + (emergency ? " called an emergency meeting" : $" reported {who("body") ?? "a"}'s body");
+
+    public static string Ejected(JsonElement m, string who) => $"{who} ejected: {(m.Flag("wasImpostor") ? "Impostor" : "not the Impostor")}";
+
+    public static string End(JsonElement m)
+    {
+        if (m.Flag("abandoned")) return "Game abandoned";
+        string how = m.Str("how") switch { "tasks" => " on tasks", "vote" => " by vote", "kills" => " by kills", "sabotage" => " by sabotage", "disconnect" => " (someone left)", _ => "" };
+        return m.Str("winner") is { Length: > 0 } winner ? $"{winner} win{how}" : "Game over";
+    }
 }
 
 /// <summary>
@@ -124,17 +138,17 @@ public sealed class LobbyBoard
     /// </summary>
     public event Action<string, Play>? PlayChanged;
     // Plays changed by the message being taken, raised once the lock is let go (only touched under it).
-    private readonly List<(string Lobby, Play Play)> _changed = new List<(string, Play)>();
+    private readonly List<(string Lobby, Play Play)> _changed = new();
 
     /// <summary>Removes lobbies altogether (the simulator's, when it stops).</summary>
     public void Forget(Func<string, bool> which)
     {
-        lock (_lock) foreach (var k in _lobbies.Keys.Where(which).ToList()) _lobbies.Remove(k);
+        lock (_lock) _lobbies.RemoveKeys(which);
     }
 
     public LobbyLive? Lobby(string name)
     {
-        lock (_lock) return _lobbies.TryGetValue(name, out var l) ? l : null;
+        lock (_lock) return _lobbies.GetValueOrDefault(name);
     }
 
     // ---- Taking messages ----------------------------------------------------------------
@@ -150,7 +164,7 @@ public sealed class LobbyBoard
     {
         string lobby = m.Str("lobby") ?? "";
         if (lobby.Length == 0) return;
-        List<(string Lobby, Play Play)>? changed = null;
+        List<(string Lobby, Play Play)> changed;
         lock (_lock)
         {
             if (!_lobbies.TryGetValue(lobby, out var l)) _lobbies[lobby] = l = new LobbyLive { Lobby = lobby };
@@ -166,15 +180,15 @@ public sealed class LobbyBoard
             }
             finally
             {
-                if (_changed.Count > 0) { changed = _changed.ToList(); _changed.Clear(); }
+                changed = _changed.ToList();
+                _changed.Clear();
             }
         }
-        if (changed != null && PlayChanged is { } raise)
-            foreach (var (name, play) in changed) raise(name, play);
+        foreach (var (name, play) in changed) PlayChanged?.Invoke(name, play);
     }
 
     /// <summary>A play changed: noted under the lock, raised after it (see <see cref="PlayChanged"/>).</summary>
-    private void Changed(LobbyLive l, Play p) => _changed.Add((l.Lobby, Copy(p)));
+    private void Changed(LobbyLive l, Play p) => _changed.Add((l.Lobby, p with { }));
 
     private void Snapshot(LobbyLive l, JsonElement m, DateTime now)
     {
@@ -183,25 +197,15 @@ public sealed class LobbyBoard
         l.Crew = m.Int("crewAlive");
         l.Imps = m.Int("impAlive");
         l.TaskPct = m.Int("taskPct");
-        l.Danger = m.Bool("danger") ?? false;
-        l.Video = m.Bool("video") ?? false;
-        if (m.TryGetProperty("spec", out var spec) && spec.ValueKind == JsonValueKind.Object) l.Spec = spec.Clone();
-        if (m.TryGetProperty("players", out var people) && people.ValueKind == JsonValueKind.Array) People(l, people, replace: true);
-        l.IfEnded = m.TryGetProperty("ifEnded", out var ie) && ie.ValueKind == JsonValueKind.Object ? ie.Clone() : null;
-        if (m.TryGetProperty("sabotage", out var s) && s.ValueKind == JsonValueKind.Object)
-        {
-            l.Sabotage = s.Str("system");
-            l.SabotageCritical = s.Bool("critical") ?? false;
-            l.SabotageLeft = s.Num("timeLeft");
-            l.SabotageFixing = s.Num("fixing");
-        }
-        else
-        {
-            l.Sabotage = null;
-            l.SabotageLeft = null;
-            l.SabotageFixing = null;
-            l.SabotageCritical = false;
-        }
+        l.Danger = m.Flag("danger");
+        if (m.Obj("spec") is { } spec) l.Spec = spec.Clone();
+        People(l, m.Arr("players"));
+        l.IfEnded = m.Obj("ifEnded")?.Clone();
+        var sabotage = m.Obj("sabotage");
+        l.Sabotage = sabotage?.Str("system");
+        l.SabotageCritical = sabotage?.Flag("critical") == true;
+        l.SabotageLeft = sabotage?.Num("timeLeft");
+        l.SabotageFixing = sabotage?.Num("fixing");
         States(l, now);
     }
 
@@ -209,56 +213,47 @@ public sealed class LobbyBoard
     private void States(LobbyLive l, DateTime now)
     {
         var c = _config();
-        bool inGame = l.Phase == "ingame" || l.Phase == "meeting";
+        bool inGame = l.InGame;
         int crew = l.Crew ?? 0, imps = l.Imps ?? 0;
+        double Limit(string rule, double usual) => c.Rule(rule).Threshold ?? usual;
+        // A state's play is named after the rule it scores by.
+        void State(string rule, bool on, string text, JsonElement? source = null)
+        {
+            var p = l.Plays.GetValueOrDefault(rule);
+            if (!on)
+            {
+                if (p != null) p.Ended ??= now;
+                return;
+            }
+            if (p is not { Ended: null }) l.Plays[rule] = p = new Play { Key = rule, Rule = rule, IsState = true, At = now, Source = source };
+            else if (p.Text == text) return;
+            p.Text = text;
+            p.Updated = now;
+            Changed(l, p);
+        }
 
-        State(l, now, "lobby", "lobby", !inGame, l.Phase == "ended" ? "Game over" : l.Phase == "menu" ? "Not in a lobby" : "In the lobby");
-        State(l, now, "inGame", "inGame", inGame, "Playing");
-        State(l, now, "meeting", "meeting", l.Phase == "meeting", l.MeetingText ?? "Meeting", l.MeetingSource);
-        State(l, now, "danger", "danger", inGame && l.Danger, l.DangerText ?? "Danger: an impostor is alone with a crewmate", l.DangerSource);
-        var crit = c.Rule("criticalSabotage");
-        bool critical = inGame && l.SabotageCritical && l.SabotageLeft.HasValue && l.SabotageLeft.Value < (crit.Threshold ?? 15);
-        string sabText = l.Sabotage == null ? "" : l.SabotageLeft.HasValue ? $"{l.Sabotage} {Math.Ceiling(l.SabotageLeft.Value)}s" : $"{l.Sabotage} sabotaged";
-        State(l, now, "criticalSabotage", "criticalSabotage", critical, sabText + ", nobody fixing");
-        State(l, now, "sabotage", "sabotage", inGame && l.Sabotage != null && !critical, sabText);
-        State(l, now, "oneKillFromWin", "oneKillFromWin", inGame && imps > 0 && crew - imps == 1, $"One kill from an impostor win ({crew} crew v {imps})");
-        State(l, now, "taskBar", "taskBar", inGame && (l.TaskPct ?? 0) >= (c.Rule("taskBar").Threshold ?? 85), $"Task bar {l.TaskPct}%");
-        State(l, now, "finalPlayers", "finalPlayers", inGame && crew + imps > 0 && crew + imps <= (c.Rule("finalPlayers").Threshold ?? 3), $"Final {crew + imps}");
-        State(l, now, "closeCounts", "closeCounts", inGame && imps > 0 && crew - imps > 1 && crew - imps <= (c.Rule("closeCounts").Threshold ?? 2), $"Close: {crew} crew v {imps}");
+        State("lobby", !inGame, l.Phase == "ended" ? "Game over" : l.Phase == "menu" ? "Not in a lobby" : "In the lobby");
+        State("inGame", inGame, "Playing");
+        State("meeting", l.Phase == "meeting", l.MeetingText ?? "Meeting", l.MeetingSource);
+        State("danger", inGame && l.Danger, l.DangerText ?? "Danger: an impostor is alone with a crewmate", l.DangerSource);
+        bool critical = inGame && l.SabotageCritical && l.SabotageLeft < Limit("criticalSabotage", 15);
+        string sabText = l.Sabotage + (l.SabotageLeft is { } left ? $" {Math.Ceiling(left)}s" : " sabotaged");
+        State("criticalSabotage", critical, sabText + ", nobody fixing");
+        State("sabotage", inGame && l.Sabotage != null && !critical, sabText);
+        State("oneKillFromWin", inGame && imps > 0 && crew - imps == 1, $"One kill from an impostor win ({crew} crew v {imps})");
+        State("taskBar", inGame && (l.TaskPct ?? 0) >= Limit("taskBar", 85), $"Task bar {l.TaskPct}%");
+        State("finalPlayers", inGame && crew + imps > 0 && crew + imps <= Limit("finalPlayers", 3), $"Final {crew + imps}");
+        State("closeCounts", inGame && imps > 0 && crew - imps > 1 && crew - imps <= Limit("closeCounts", 2), $"Close: {crew} crew v {imps}");
     }
 
-    private void State(LobbyLive l, DateTime now, string key, string rule, bool on, string text, JsonElement? source = null)
+    /// <summary>Who's in the lobby (nothing changes when the message doesn't say): a new dictionary each time, so readers holding the old one are never disturbed.</summary>
+    private static void People(LobbyLive l, JsonElement? list)
     {
-        l.Plays.TryGetValue(key, out var p);
-        if (on)
+        if (list == null) return;
+        var people = new Dictionary<int, LobbyPlayer>();
+        foreach (var p in list.Value.EnumerateArray())
         {
-            if (p == null || p.Ended != null)
-            {
-                p = new Play { Key = key, Rule = rule, IsState = true, At = now, Updated = now, Text = text, Source = source };
-                l.Plays[key] = p;
-                Changed(l, p);
-            }
-            else if (p.Text != text)
-            {
-                p.Text = text;
-                p.Updated = now;
-                Changed(l, p);
-            }
-        }
-        else if (p != null && p.Ended == null)
-        {
-            p.Ended = now;
-        }
-    }
-
-    private void People(LobbyLive l, JsonElement list, bool replace)
-    {
-        // A new dictionary each time (copy on write): readers holding the old one are never disturbed.
-        var people = replace ? new Dictionary<int, LobbyPlayer>() : new Dictionary<int, LobbyPlayer>(l.People);
-        foreach (var p in list.EnumerateArray())
-        {
-            int id = p.Int("id") ?? -1;
-            if (id < 0) continue;
+            if (p.Int("id") is not { } id || id < 0) continue;
             people[id] = new LobbyPlayer
             {
                 Id = id, Name = p.Str("name") ?? "", Color = p.Int("color") ?? 0, Key = p.Str("key") ?? "",
@@ -269,117 +264,94 @@ public sealed class LobbyBoard
     }
 
     /// <summary>A player's name as the caster shows it: the roster's, else the game's.</summary>
-    public string DisplayName(LobbyLive l, int id, string fallback)
-    {
-        if (l.People.TryGetValue(id, out var p) && RosterName?.Invoke(p.Key, p.Discord, p.Name) is { } real) return real;
-        return fallback;
-    }
+    public string DisplayName(LobbyLive l, int id, string fallback) =>
+        l.People.TryGetValue(id, out var p) && RosterName?.Invoke(p.Key, p.Discord, p.Name) is { } real ? real : fallback;
+
+    public string NameOf(LobbyPlayer p) => RosterName?.Invoke(p.Key, p.Discord, p.Name) ?? p.Name;
 
     /// <summary>A name tag ([[colour|name]]) for a player object in an event.</summary>
-    private string? Tag(LobbyLive l, JsonElement m, string prop)
-    {
-        if (!m.TryGetProperty(prop, out var p) || p.ValueKind != JsonValueKind.Object) return null;
-        int id = p.Int("id") ?? -1;
-        string fallback = p.Str("display") ?? p.Str("name") ?? p.Str("colorName") ?? "?";
-        return NameTag.Make(p.Int("color") ?? 0, DisplayName(l, id, fallback));
-    }
+    internal string? Tag(LobbyLive l, JsonElement m, string prop) => m.Obj(prop) is not { } p ? null
+        : NameTag.Make(p.Int("color") ?? 0, DisplayName(l, p.Int("id") ?? -1, p.Str("display") ?? p.Str("name") ?? p.Str("colorName") ?? "?"));
 
     private void Event(LobbyLive l, JsonElement m, DateTime now)
     {
-        string kind = m.Str("kind") ?? "";
         string? Name(string prop) => Tag(l, m, prop);
-        string Id(string prop) => m.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Object ? (p.Int("id") ?? -1).ToString() : "?";
-        string In(string? room) => room == null ? "" : " in " + room;
-        switch (kind)
+        string Id(string prop) => m.Obj(prop) is { } p ? (p.Int("id") ?? -1).ToString() : "?";
+        // A play that just happened (again: the same one, counted).
+        void Add(string key, string rule, string text)
+        {
+            var source = m.Clone();
+            if (l.Plays.TryGetValue(key, out var p) && !p.IsState) p.Repeats++;
+            else l.Plays[key] = p = new Play { Key = key, Rule = rule, At = now };
+            p.Updated = now;
+            p.Text = text;
+            p.Source = source;
+            Changed(l, p);
+        }
+        // What a state that's on already is about, now that its event is here.
+        void Tell(string state, string text)
+        {
+            if (l.Plays.GetValueOrDefault(state) is not { Ended: null } p) return;
+            p.Text = text;
+            p.Updated = now;
+            p.Source = m.Clone();
+            Changed(l, p);
+        }
+        long? t = m.Long("t");
+        switch (m.Str("kind"))
         {
             case "kill":
-            {
-                bool winning = m.Bool("winning") ?? false;
-                string text = $"{Name("killer") ?? "Someone"} killed {Name("victim") ?? "someone"}{In(m.Str("room"))}";
-                Add(l, now, $"kill:{m.Long("t")}", winning ? "winningKill" : "kill", winning ? text + ": impostors win" : text, m);
+                Add($"kill:{t}", m.Flag("winning") ? "winningKill" : "kill", EventWords.Kill(m, Name));
                 break;
-            }
             case "eject":
-            {
-                string? who = Name("ejected");
-                if (who == null) Add(l, now, $"eject:{m.Long("t")}", "ejectSkipped", m.Bool("tie") == true ? "Tied vote: nobody ejected" : "Vote skipped", m);
-                else Add(l, now, $"eject:{m.Long("t")}", "eject", $"{who} ejected: {(m.Bool("wasImpostor") == true ? "Impostor" : "not the Impostor")}", m);
+                if (Name("ejected") is { } who) Add($"eject:{t}", "eject", EventWords.Ejected(m, who));
+                else Add($"eject:{t}", "ejectSkipped", m.Flag("tie") ? "Tied vote: nobody ejected" : "Vote skipped");
                 l.MeetingText = null;
                 l.MeetingSource = null;
                 break;
-            }
             case "meeting":
                 l.MeetingSource = m.Clone();
-                l.MeetingText = m.Bool("emergency") == true
-                    ? $"{Name("caller") ?? "Someone"} called an emergency meeting"
-                    : $"{Name("caller") ?? "Someone"} reported {Name("body") ?? "a"}'s body";
-                if (l.Plays.TryGetValue("meeting", out var mp) && mp.Ended == null) { mp.Text = l.MeetingText; mp.Updated = now; mp.Source = l.MeetingSource; Changed(l, mp); }
+                l.MeetingText = EventWords.Meeting(m.Flag("emergency"), Name);
+                Tell("meeting", l.MeetingText);
                 break;
-            case "danger":
-                if (m.Str("state") == "start")
-                {
-                    l.DangerText = $"{Name("impostor") ?? "An impostor"} alone with {Name("crewmate") ?? "a crewmate"}{In(m.Str("room"))}, kill ready";
-                    l.DangerSource = m.Clone();
-                    if (l.Plays.TryGetValue("danger", out var dp) && dp.Ended == null) { dp.Text = l.DangerText; dp.Updated = now; dp.Source = l.DangerSource; Changed(l, dp); }
-                }
+            case "danger" when m.Str("state") == "start":
+                l.DangerText = $"{Name("impostor") ?? "An impostor"} alone with {Name("crewmate") ?? "a crewmate"}{EventWords.In(m)}, kill ready";
+                l.DangerSource = m.Clone();
+                Tell("danger", l.DangerText);
                 break;
-            case "vent":
-                if (m.Str("action") == "enter")
-                    Add(l, now, $"vent:{Id("player")}", "vent", $"{Name("player") ?? "Someone"} vented{In(m.Str("room"))}", m);
+            case "vent" when m.Str("action") == "enter":
+                Add($"vent:{Id("player")}", "vent", $"{Name("player") ?? "Someone"} vented{EventWords.In(m)}");
                 break;
             case "witnessed_kill":
-                Add(l, now, $"witnessed:{m.Long("t")}", "witnessedKill", $"{Name("witness") ?? "Someone"} SAW {Name("impostor") ?? "the impostor"} kill{In(m.Str("room"))}", m);
+                Add($"witnessed:{t}", "witnessedKill", $"{Name("witness") ?? "Someone"} SAW {Name("impostor") ?? "the impostor"} kill{EventWords.In(m)}");
                 break;
             case "witnessed_vent":
-                Add(l, now, $"witnessedVent:{Id("witness")}:{Id("impostor")}", "witnessedVent", $"{Name("witness") ?? "Someone"} SAW {Name("impostor") ?? "the impostor"} vent{In(m.Str("room"))}", m);
+                Add($"witnessedVent:{Id("witness")}:{Id("impostor")}", "witnessedVent", $"{Name("witness") ?? "Someone"} SAW {Name("impostor") ?? "the impostor"} vent{EventWords.In(m)}");
                 break;
             case "gameStart":
                 l.Map = m.Str("map") ?? l.Map;
-                l.Players = m.TryGetProperty("players", out var ps) && ps.ValueKind == JsonValueKind.Array ? ps.EnumerateArray().Select(x => x.Clone()).ToList() : new List<JsonElement>();
-                if (m.TryGetProperty("roster", out var rs) && rs.ValueKind == JsonValueKind.Array) People(l, rs, replace: true);
+                l.Players = m.Items("players").Select(x => x.Clone()).ToList();
+                People(l, m.Arr("roster"));
                 l.DangerText = l.MeetingText = null;
                 l.MeetingSource = null;
-                foreach (var key in l.Plays.Keys.Where(k => !l.Plays[k].IsState).ToList()) l.Plays.Remove(key);
-                Add(l, now, "gameStart", "gameStart", $"Game started on {l.Map ?? "the map"}", m);
+                l.Plays.RemoveKeys(k => !l.Plays[k].IsState);
+                Add("gameStart", "gameStart", $"Game started on {l.Map ?? "the map"}");
                 break;
             case "gameEnd":
-            {
-                string how = m.Str("how") switch { "tasks" => " on tasks", "vote" => " by vote", "kills" => " by kills", "sabotage" => " by sabotage", "disconnect" => " (someone left)", _ => "" };
-                string winner = m.Str("winner") ?? "";
-                Add(l, now, "gameEnd", "gameEnd", m.Bool("abandoned") == true ? "Game abandoned" : winner.Length > 0 ? $"{winner} win{how}" : "Game over", m);
+                Add("gameEnd", "gameEnd", EventWords.End(m));
                 break;
-            }
         }
-    }
-
-    private void Add(LobbyLive l, DateTime now, string key, string rule, string text, JsonElement source)
-    {
-        if (l.Plays.TryGetValue(key, out var p) && !p.IsState)
-        {
-            p.Repeats++;
-            p.Updated = now;
-            p.Text = text;
-            p.Source = source.Clone();
-        }
-        else
-        {
-            p = new Play { Key = key, Rule = rule, Text = text, At = now, Updated = now, Source = source.Clone() };
-            l.Plays[key] = p;
-        }
-        Changed(l, p);
     }
 
     // ---- Ranking ------------------------------------------------------------------------
 
     /// <summary>A play's points now: full while it lasts or holds, then halving every half-life.</summary>
-    public static double ValueOf(Play p, PriorityRule rule, double halfLife, DateTime now)
+    private static double ValueOf(Play p, PriorityRule rule, double halfLife, DateTime now)
     {
         if (!rule.On) return 0;
-        if (p.IsState && p.Ended == null) return rule.Points;
-        var since = p.IsState ? p.Ended!.Value : p.Updated;
-        double age = (now - since).TotalSeconds - (p.IsState ? 0 : rule.HoldSeconds);
-        if (age <= 0) return rule.Points;
-        return rule.Points * Math.Pow(0.5, age / Math.Max(0.1, halfLife));
+        if (p.Lasting) return rule.Points;
+        double age = p.IsState ? (now - p.Ended!.Value).TotalSeconds : (now - p.Updated).TotalSeconds - rule.HoldSeconds;
+        return age <= 0 ? rule.Points : rule.Points * Math.Pow(0.5, age / Math.Max(0.1, halfLife));
     }
 
     public List<LobbyRank> Ranking()
@@ -394,8 +366,7 @@ public sealed class LobbyBoard
                 bool online = (now - l.LastSeen).TotalSeconds <= c.OfflineAfterSeconds;
                 foreach (var p in l.Plays.Values) p.Value = Math.Round(ValueOf(p, c.Rule(p.Rule), c.HalfLifeSeconds, now), 1);
                 // Faded-out plays go (states that are still on stay).
-                foreach (var k in l.Plays.Where(kv => kv.Value.Value < 0.5 && !(kv.Value.IsState && kv.Value.Ended == null)).Select(kv => kv.Key).ToList())
-                    l.Plays.Remove(k);
+                l.Plays.RemoveKeys(k => l.Plays[k] is { Value: < 0.5, Lasting: false });
                 var plays = l.Plays.Values.Where(p => p.Value > 0).OrderByDescending(p => p.Value).ThenByDescending(p => p.Updated).ToList();
                 double score = 0;
                 if (online && plays.Count > 0)
@@ -404,30 +375,14 @@ public sealed class LobbyBoard
                     double top = plays[0].Value;
                     score = Math.Min(c.CeilingFor(top), top + c.OthersShare * plays.Skip(1).Sum(p => p.Value));
                 }
-                list.Add(new LobbyRank
+                list.Add(new LobbyRank(l)
                 {
-                    Lobby = l.Lobby,
                     Online = online,
                     Score = Math.Round(score, 1),
                     Tier = online ? c.TierOf(score) : "offline",
                     Line = online ? Line(l, plays) : "Offline: no data from this lobby",
-                    Phase = l.Phase,
-                    Crew = l.Crew,
-                    Imps = l.Imps,
-                    TaskPct = l.TaskPct,
-                    Game = l.Game,
-                    Round = l.Round,
-                    Spec = l.Spec,
-                    Players = l.Players,
                     People = l.People.Values.OrderBy(p => p.Id).ToList(),
-                    Map = l.Map,
-                    Sabotage = l.Sabotage,
-                    SabotageCritical = l.SabotageCritical,
-                    SabotageLeft = l.SabotageLeft,
-                    SabotageFixing = l.SabotageFixing,
-                    Danger = l.Danger,
-                    Clock = l.Clock,
-                    Plays = plays.Select(Copy).ToList(),
+                    Plays = plays.Select(p => p with { }).ToList(),
                 });
             }
         }
@@ -438,13 +393,6 @@ public sealed class LobbyBoard
     private static string Line(LobbyLive l, List<Play> plays)
     {
         string top = plays.Count > 0 ? plays[0].Text : l.Phase == "lobby" ? "In the lobby" : "Quiet";
-        bool inGame = l.Phase == "ingame" || l.Phase == "meeting";
-        return inGame && l.Crew.HasValue ? $"{top} · {l.Crew} crew v {l.Imps} imp · tasks {l.TaskPct}%" : top;
+        return l.InGame && l.Crew.HasValue ? $"{top} · {l.Crew} crew v {l.Imps} imp · tasks {l.TaskPct}%" : top;
     }
-
-    private static Play Copy(Play p) => new Play
-    {
-        Key = p.Key, Rule = p.Rule, Text = p.Text, At = p.At, Updated = p.Updated, Ended = p.Ended,
-        IsState = p.IsState, Repeats = p.Repeats, Value = p.Value, Source = p.Source,
-    };
 }

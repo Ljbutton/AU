@@ -73,7 +73,7 @@ public sealed class ArchivedGame
     public List<ArchivedMeeting> Meetings { get; set; } = new();
     public List<ArchivedSabotage> Sabotages { get; set; } = new();
 
-    public ArchivedPlayer? P(string key) => Players.FirstOrDefault(p => p.Key == key);
+    public ArchivedPlayer? P(string? key) => Players.FirstOrDefault(p => p.Key == key);
 }
 
 /// <summary>
@@ -103,8 +103,6 @@ public sealed class GameArchive
         _games.Sort((a, b) => a.StartedAt.CompareTo(b.StartedAt));
     }
 
-    public string? Folder => _folder;
-
     /// <summary>Goes up whenever a game is added, filled in or removed (what's worked out from the games is new).</summary>
     public int Version { get { lock (_lock) return _version; } }
     private int _version;
@@ -115,76 +113,64 @@ public sealed class GameArchive
     public DateTime Day => _clock().ToLocalTime().Date;
 
     /// <summary>Today's games (local date), oldest first.</summary>
-    public List<ArchivedGame> Today() { var d = _clock().ToLocalTime().Date; lock (_lock) return _games.Where(g => g.StartedAt.ToLocalTime().Date == d).ToList(); }
+    public List<ArchivedGame> Today() { var today = Day; lock (_lock) return _games.Where(g => g.StartedAt.ToLocalTime().Date == today).ToList(); }
 
     public List<ArchivedGame> InRound(int round) { lock (_lock) return _games.Where(g => g.Round == round).ToList(); }
 
-    public ArchivedGame? Live(string lobby) { lock (_lock) return _live.TryGetValue(lobby, out var g) ? g : null; }
+    public ArchivedGame? Live(string lobby) { lock (_lock) return _live.GetValueOrDefault(lobby); }
 
     /// <summary>
     /// One message from a lobby. <paramref name="who"/> turns a player object into (key, real name, colour).
-    /// <paramref name="when"/>: when it happened, for a message that arrives late (after a drop); else now.
+    /// <paramref name="when"/>: when it happened (a message that arrives late, after a drop, has its own time).
     /// </summary>
-    public void Feed(string lobby, JsonElement m, Func<JsonElement, (string Key, string Name, int Color)?> who, DateTime? when = null)
+    public void Feed(string lobby, JsonElement m, Func<JsonElement, (string Key, string Name, int Color)> who, DateTime when)
     {
-        if (!m.TryGetProperty("kind", out var k) || m.GetProperty("type").GetString() != "event") return;
-        string kind = k.GetString() ?? "";
+        if (m.Str("type") != "event") return;
+        string? kind = m.Str("kind");
         double at = m.Num("clock") ?? 0;
-        string? Key(string prop) => m.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Object ? who(p)?.Key : null;
+        string? Key(string prop) => m.Obj(prop) is { } p ? who(p).Key : null;
         ArchivedGame? done = null;
         lock (_lock)
         {
-            _live.TryGetValue(lobby, out var g);
+            if (kind == "gameStart")
+            {
+                string name = m.Str("game") ?? "";
+                _live[lobby] = new ArchivedGame
+                {
+                    Id = $"{Safe(name.Length > 0 ? name : lobby)}-{when:yyyyMMdd-HHmmss}",
+                    Lobby = lobby, Referee = lobby, Round = m.Int("round") ?? 0, Game = name, Map = m.Str("map"), StartedAt = when,
+                    Players = m.Items("players").Select(p => (p, Who: who(p)))
+                        .Select(x => new ArchivedPlayer { Id = x.p.Int("id") ?? -1, Key = x.Who.Key, Name = x.Who.Name, Color = x.Who.Color, Imp = x.p.Flag("imp") }).ToList(),
+                };
+                return;
+            }
+            if (!_live.TryGetValue(lobby, out var g)) return;
             switch (kind)
             {
-                case "gameStart":
-                    g = _live[lobby] = new ArchivedGame
-                    {
-                        Lobby = lobby, Referee = lobby,
-                        Round = m.Int("round") ?? 0,
-                        Game = m.TryGetProperty("game", out var gn) ? gn.GetString() ?? "" : "",
-                        Map = m.TryGetProperty("map", out var map) ? map.GetString() : null,
-                        StartedAt = when ?? _clock(),
-                    };
-                    g.Id = $"{Safe(g.Game.Length > 0 ? g.Game : lobby)}-{g.StartedAt:yyyyMMdd-HHmmss}";
-                    if (m.TryGetProperty("players", out var ps))
-                        foreach (var p in ps.EnumerateArray())
-                            if (who(p) is { } w)
-                                g.Players.Add(new ArchivedPlayer { Id = p.Int("id") ?? -1, Key = w.Key, Name = w.Name, Color = w.Color, Imp = p.Flag("imp") });
-                    break;
-                case "kill" when g != null:
-                {
+                case "kill":
                     var kill = new ArchivedKill { At = at, Killer = Key("killer") ?? "", Victim = Key("victim") ?? "", Room = m.Str("room"), Winning = m.Flag("winning") };
                     g.Kills.Add(kill);
                     if (g.P(kill.Killer) is { } killer) killer.Kills++;
                     if (g.P(kill.Victim) is { } victim) { victim.Death = "killed"; victim.KilledBy = kill.Killer; }
                     break;
-                }
-                case "witnessed_kill" when g != null:
+                case "witnessed_kill":
                     if (g.Kills.LastOrDefault(x => x.Killer == Key("impostor")) is { } seen) seen.Witnessed = true;
                     break;
-                case "meeting" when g != null:
+                case "meeting":
                     g.Meetings.Add(new ArchivedMeeting { At = at, Caller = Key("caller"), Body = Key("body") });
                     break;
-                case "eject" when g != null:
-                {
-                    var mt = g.Meetings.LastOrDefault() ?? new ArchivedMeeting { At = at };
-                    if (!g.Meetings.Contains(mt)) g.Meetings.Add(mt);
+                case "eject":
+                    if (g.Meetings.Count == 0) g.Meetings.Add(new ArchivedMeeting { At = at });
+                    var mt = g.Meetings[^1];
                     mt.Ejected = Key("ejected");
                     mt.WasImpostor = m.Flag("wasImpostor") ? true : mt.Ejected == null ? null : false;
                     mt.Skipped = m.Flag("skipped");
                     mt.Tie = m.Flag("tie");
-                    if (m.TryGetProperty("votes", out var votes) && votes.ValueKind == JsonValueKind.Array)
-                        foreach (var v in votes.EnumerateArray())
-                        {
-                            string? voter = PlayerKey(g, v, "voter"), target = PlayerKey(g, v, "target");
-                            if (voter != null) mt.Votes[voter] = target ?? "";
-                        }
-                    if (mt.Ejected != null && g.P(mt.Ejected) is { } out1) out1.Death = "ejected";
+                    foreach (var v in m.Items("votes"))
+                        if (PlayerKey(g, v, "voter") is { } voter) mt.Votes[voter] = PlayerKey(g, v, "target") ?? "";
+                    if (g.P(mt.Ejected) is { } gone) gone.Death = "ejected";
                     break;
-                }
-                case "sabotage" when g != null:
-                {
+                case "sabotage":
                     string sys = m.Str("system") ?? "";
                     if (m.Str("state") == "start") g.Sabotages.Add(new ArchivedSabotage { At = at, System = sys });
                     else if (g.Sabotages.LastOrDefault(x => x.System == sys && x.FixedAt == null) is { } open)
@@ -193,13 +179,12 @@ public sealed class GameArchive
                         open.LeftWhenFixed = m.Num("timeLeft");
                     }
                     break;
-                }
-                case "tasks" when g != null:
-                    if (m.Int("pct") is { } pct) g.TaskPct = pct;
+                case "tasks":
+                    g.TaskPct = m.Int("pct") ?? g.TaskPct;
                     break;
-                case "gameEnd" when g != null:
-                    g.EndedAt = when ?? _clock();
-                    g.Length = at > 0 ? at : (g.EndedAt.Value - g.StartedAt).TotalSeconds;
+                case "gameEnd":
+                    g.EndedAt = when;
+                    g.Length = at > 0 ? at : (when - g.StartedAt).TotalSeconds;
                     g.Winner = m.Str("winner");
                     g.How = m.Str("how");
                     g.Reason = m.Str("reason");
@@ -213,15 +198,13 @@ public sealed class GameArchive
                     break;
             }
         }
-        if (done != null)
-        {
-            Save(done);
-            Finished?.Invoke(done);
-        }
+        if (done == null) return;
+        Save(done);
+        Finished?.Invoke(done);
     }
 
     private static string? PlayerKey(ArchivedGame g, JsonElement v, string prop) =>
-        v.TryGetProperty(prop, out var id) && id.ValueKind == JsonValueKind.Number ? g.Players.FirstOrDefault(p => p.Id == id.GetInt32())?.Key : null;
+        v.Int(prop) is { } id ? g.Players.FirstOrDefault(p => p.Id == id)?.Key : null;
 
     /// <summary>Fills in points and wins from the tournament's scored game records (the shared results).</summary>
     public void Merge(IEnumerable<GameRecord> records)
@@ -233,12 +216,7 @@ public sealed class GameArchive
                 var g = _games.FirstOrDefault(x => !x.Scored && x.Game == rec.Name && x.Round == rec.Round && Math.Abs((x.StartedAt - rec.StartedUtc).TotalMinutes) < 15);
                 if (g == null) continue;
                 foreach (var p in rec.Players)
-                {
-                    var ap = g.P(p.Key);
-                    if (ap == null) continue;
-                    ap.Points = p.Points;
-                    ap.Won = p.Won;
-                }
+                    if (g.P(p.Key) is { } mine) (mine.Points, mine.Won) = (p.Points, p.Won);
                 g.Scored = true;
                 changed.Add(g);
                 _version++;
@@ -246,29 +224,22 @@ public sealed class GameArchive
         foreach (var g in changed) Save(g);
     }
 
-    /// <summary>Removes these lobbies' games, live and saved (the simulator's, when it stops): how many went.</summary>
-    public int Forget(Func<string, bool> which)
+    /// <summary>Removes these lobbies' games, live and saved (the simulator's, when it stops).</summary>
+    public void Forget(Func<string, bool> which)
     {
         List<ArchivedGame> gone;
         lock (_lock)
         {
-            gone = _games.Where(g => which(g.Lobby) || which(g.Referee)).ToList();
+            gone = _games.Where(g => which(g.Lobby)).ToList();
             _games.RemoveAll(gone.Contains);
             _version++;
-            foreach (var k in _live.Keys.Where(which).ToList()) _live.Remove(k);
+            _live.RemoveKeys(which);
         }
-        if (_folder != null)
-            foreach (var g in gone)
-                try { File.Delete(Path.Combine(_folder, g.Id + ".json")); } catch (Exception) { }
-        return gone.Count;
+        foreach (var g in gone) Files.Delete(PathOf(g));
     }
 
-    private void Save(ArchivedGame g)
-    {
-        if (_folder == null) return;
-        try { SafeFile.WriteAllText(Path.Combine(_folder, g.Id + ".json"), JsonSerializer.Serialize(g, JsonAs.CamelFile)); }
-        catch (Exception) { }
-    }
+    private string? PathOf(ArchivedGame g) => _folder == null ? null : Path.Combine(_folder, g.Id + ".json");
+    private void Save(ArchivedGame g) => Files.SaveJson(PathOf(g), g, JsonAs.CamelFile);
 
     private static string Safe(string s) => new string(s.Select(c => char.IsLetterOrDigit(c) || c == '-' ? c : '-').ToArray());
 }

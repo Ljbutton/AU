@@ -14,13 +14,16 @@ public static class FeedProtocol
     /// <summary>The field every message carries its version in.</summary>
     public const string V = "v";
 
-    /// <summary>Message types (the host's page also sends "voice", "health" and "skip").</summary>
+    /// <summary>Message types.</summary>
     public static class Types
     {
         public const string Event = "event";    // something happened
         public const string Snap = "snap";      // the lobby's state, once a second
         public const string Track = "track";    // everyone's screen position, for replays, once a second
         public const string Replay = "replay";  // the game's replay (map positions and timeline), every 2 s, for the caster to keep
+        public const string Voice = "voice";    // from the host's page: lobby voice status
+        public const string Health = "health";  // from the host's page: is the screen share sending pictures
+        public const string Skip = "skip";      // from the host's page: a stand-in for an old snap/track it dropped while the link was down
         public const string Host = "host";      // from the host's page: who's hosting (their Twitch channel), when it opens and when it changes
     }
 

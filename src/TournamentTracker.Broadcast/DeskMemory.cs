@@ -2,21 +2,16 @@ namespace TournamentTracker.App.Broadcast;
 
 /// <summary>
 /// Hold and the desk's automation as the caster left them, kept in Red Alert's settings.json ("Desk") so a
-/// restart mid-show keeps them: auto grid, the next-round countdown, the standings'
-/// scope, Starting soon's countdown and line, and Hold (until released, or until a time). The rest of the automation is
-/// kept in its own file already: auto switch and the be-right-back screen (health.json), the after-game
-/// table and how long each graphic stays (broadcast.json), off-screen alerts (alerts.json), lobby voice
-/// and the swoosh (obs.json), player cameras (settings.json).
+/// restart mid-show keeps them. The rest of the automation is kept in its own file already: auto switch and
+/// the be-right-back screen (health.json), the after-game table and how long each graphic stays
+/// (broadcast.json), off-screen alerts (alerts.json), lobby voice and the swoosh (obs.json), player
+/// cameras (settings.json). Older files also have AutoIntermission and WinScope (both removed): ignored.
 /// </summary>
 public sealed record DeskAutomation
 {
     public bool AutoGrid { get; set; }
-    /// <summary>Auto intermission was removed (people switch the stream): read from older files, ignored, written as false.</summary>
-    public bool AutoIntermission { get; set; }
     /// <summary>When the next round starts (UTC), for the countdown; null: none.</summary>
     public DateTime? NextRoundAt { get; set; }
-    /// <summary>The win counter's scope: the win counter was removed; read from older files, ignored.</summary>
-    public string WinScope { get; set; } = "today";
     public string StandingsScope { get; set; } = "lobby";
     /// <summary>Held until released.</summary>
     public bool Hold { get; set; }
@@ -53,10 +48,11 @@ public sealed record DeskAutomation
     public void ApplyTo(CasterDesk desk, DateTime utcNow)
     {
         desk.AutoGrid = AutoGrid;
-        desk.NextRoundAt = NextRoundAt is { } at && at.ToUniversalTime() > utcNow ? at.ToUniversalTime() : null;
+        DateTime? ToCome(DateTime? at) => at?.ToUniversalTime() is { } utc && utc > utcNow ? utc : null;
+        desk.NextRoundAt = ToCome(NextRoundAt);
         if (StandingsScope is "lobby" or "round" or "overall") desk.StandingsScope = StandingsScope;
         if (Hold || HoldUntil != null) desk.RestoreHold((Hold, HoldUntil?.ToUniversalTime(), HoldWhy));
-        if (SoonAt is { } soon && soon.ToUniversalTime() > utcNow) desk.SetSoonAt(soon.ToUniversalTime());
+        if (ToCome(SoonAt) is { } soon) desk.SetSoonAt(soon);
         if (!string.IsNullOrEmpty(SoonText)) desk.SetSoonText(SoonText);
     }
 }

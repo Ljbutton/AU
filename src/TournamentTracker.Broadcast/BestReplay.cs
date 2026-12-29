@@ -31,14 +31,14 @@ public static class BestReplay
     /// to three minutes, so an older play has usually been overtaken by a meeting or an ejection and no
     /// longer explains what's on screen.
     /// </summary>
-    public static TimeSpan Window { get; set; } = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(3);
 
     public const string NothingYet = "No replay worth showing yet.";
 
     /// <summary>A clip as Best replay rates it.</summary>
     public sealed record Rated(Clip Clip, string Tier, double Points, bool Missed);
 
-    private static int TierRank(string tier) => tier switch { "must" => 4, "veryHigh" => 3, "high" => 2, "medium" => 1, _ => 0 };
+    private static readonly string[] Tiers = { "medium", "high", "veryHigh", "must" };
 
     /// <summary>A tier as the desk writes it.</summary>
     public static string TierName(string tier) => tier switch { "must" => "MUST SHOW", "veryHigh" => "VERY HIGH", "high" => "HIGH", "medium" => "MEDIUM", _ => "LOW" };
@@ -60,8 +60,8 @@ public static class BestReplay
     /// <summary>The clips Best replay can pick now, best first.</summary>
     public static List<Rated> Rank(IEnumerable<Clip> clips, Func<string, Card?> cardOf, PriorityConfig config, DateTime now) =>
         clips.Where(c => c.State == "ready" && c.File != null)
-            .Select(c => Rate(c, cardOf, config, now)).Where(r => r != null).Select(r => r!)
-            .OrderByDescending(r => TierRank(r.Tier)).ThenByDescending(r => r.Missed).ThenByDescending(r => r.Points).ThenByDescending(r => r.Clip.EventAt)
+            .Select(c => Rate(c, cardOf, config, now)).OfType<Rated>()
+            .OrderByDescending(r => Array.IndexOf(Tiers, r.Tier)).ThenByDescending(r => r.Missed).ThenByDescending(r => r.Points).ThenByDescending(r => r.Clip.EventAt)
             .ToList();
 
     /// <summary>
@@ -81,7 +81,7 @@ public static class BestReplay
         clips.Any(c => c.State == "saving" && Rate(c, cardOf, config, now) != null);
 
     /// <summary>What goes in Preview for a pick.</summary>
-    public static PreviewReplay ForPreview(Rated r) => new PreviewReplay
+    public static PreviewReplay ForPreview(Rated r) => new()
     {
         ClipId = r.Clip.Id,
         Lobby = r.Clip.Lobby,
@@ -96,53 +96,13 @@ public sealed partial class CasterDesk
 {
     /// <summary>The lobby ranking's weights and tiers as they are now (caster-priority.json).</summary>
     public PriorityConfig Priority => _config();
-
-    /// <summary>Preview is this replay alone: Take plays it.</summary>
-    public PreviewState StageReplay(PreviewReplay replay)
-    {
-        lock (_lock) _preview = new PreviewState { Replay = replay };
-        Touch();
-        return Preview;
-    }
-
-    /// <summary>
-    /// Preview is this lobby's player camera following <paramref name="pick"/> (null: whoever it picks):
-    /// Take puts it on stream. While that camera is on stream, the new pick waits for Take, so the shot
-    /// on stream doesn't change before then; otherwise the host gets it now, so the camera is ready.
-    /// An armed camera for the lobby is taken back: it's in Preview now.
-    /// </summary>
-    public PreviewState PreviewCam(string lobby, int? pick)
-    {
-        bool onAir;
-        lock (_lock)
-        {
-            onAir = _onAir.Layout is "cam" or "cams" && _onAir.Has(lobby);
-            _preview = new PreviewState { Slots = new[] { lobby }, Chosen = "cams", CamPick = onAir ? (lobby, pick) : null };
-        }
-        Disarm(lobby);
-        if (!onAir) WantCam(lobby, pick);
-        Touch();
-        return Preview;
-    }
-
-    /// <summary>A staged replay went on (or is gone): Preview is emptied, unless something else was staged since.</summary>
-    public void ReplayTaken(PreviewState staged)
-    {
-        lock (_lock) { if (ReferenceEquals(_preview, staged)) _preview = new PreviewState(); }
-        Touch();
-    }
 }
 
 public sealed partial class BroadcastServer
 {
     /// <summary>The best replay now, for the Stream Deck's key, or null.</summary>
-    private BestReplay.Rated? BestNow()
-    {
-        var desk = _desk;
-        var replays = _replays;
-        if (desk == null || replays == null) return null;
-        return BestReplay.Pick(replays.Clips, desk.Find, desk.Priority, DateTime.UtcNow);
-    }
+    private BestReplay.Rated? BestNow() =>
+        _desk is { } desk && _replays is { } replays ? BestReplay.Pick(replays.Clips, desk.Find, desk.Priority, DateTime.UtcNow) : null;
 
     /// <summary>
     /// Best replay (/deck/replay/best, and its old links /deck/lobby/action and /deck/action): the best
@@ -152,9 +112,7 @@ public sealed partial class BroadcastServer
     /// </summary>
     private (int Status, string Message) BestReplayToPreview(bool named)
     {
-        var desk = _desk;
-        var replays = _replays;
-        if (desk == null || replays == null) return (423, "Red Alert is locked.");
+        if (_desk is not { } desk || _replays is not { } replays) return (423, "Red Alert is locked.");
         var now = DateTime.UtcNow;
         var clips = replays.Clips;
         var pick = BestReplay.Pick(clips, desk.Find, desk.Priority, now, desk.Preview.Replay?.ClipId);
@@ -168,10 +126,8 @@ public sealed partial class BroadcastServer
     /// <summary>Take with a replay in Preview: it plays, as Play last does, and leaves Preview.</summary>
     private async Task<(int Status, string Message)> TakeReplayAsync(CasterDesk desk, PreviewState staged)
     {
-        var replays = _replays;
-        if (replays == null || _obs == null) return (423, "Red Alert is locked.");
-        var clip = replays.Find(staged.Replay!.ClipId);
-        if (clip == null || clip.State != "ready")
+        if (_replays is not { } replays || _obs == null) return (423, "Red Alert is locked.");
+        if (replays.Find(staged.Replay!.ClipId) is not { State: "ready" } clip)
         {
             desk.ReplayTaken(staged);
             return (409, "That replay is gone: Preview is cleared.");

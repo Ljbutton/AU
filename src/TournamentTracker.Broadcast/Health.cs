@@ -24,7 +24,6 @@ public sealed class HealthSettings
     /// <summary>Data this much older than now (sent again after a drop) still counts for stats, not as live.</summary>
     public double StaleSeconds { get; set; } = 8;
 
-
     public static HealthSettings Load(string? path)
     {
         if (!File.Exists(path)) Files.SaveJson(path, new HealthSettings(), JsonAs.Edited);
@@ -52,17 +51,16 @@ public sealed class HealthStatus
 }
 
 /// <summary>
-/// Part 22: each lobby's health from what arrives: data (any message, the snapshot every second),
+/// Each lobby's health from what arrives: data (any message, the snapshot every second),
 /// video (the referee's send page reports whether its screen share is sending frames), audio (the
-/// lobby voice levels from Part 11) and lag (how much later than usual the data arrives).
+/// lobby voice levels) and lag (how much later than usual the data arrives).
 /// </summary>
 public sealed class LobbyHealth
 {
     private sealed class Track
     {
         public DateTime LastData;
-        public double? LastDelayMs;
-        public readonly List<(DateTime At, double Ms)> Delays = new List<(DateTime, double)>();
+        public readonly List<(DateTime At, double Ms)> Delays = new();
         public string Video = "unknown";
         /// <summary>What the send page says about the game data reaching it from The Button ("ok", "lost").</summary>
         public string DataLink = "ok";
@@ -94,21 +92,17 @@ public sealed class LobbyHealth
     /// Anything arrived from the lobby; <paramref name="hostMs"/> is when the referee's PC sent it (its
     /// clock). Sent again after a drop (<paramref name="resent"/>): the link is up, but its delay isn't lag.
     /// </summary>
-    public void Data(string lobby, long? hostMs, bool resent = false)
+    public void Data(string lobby, long hostMs, bool resent = false)
     {
         var now = _clock();
         lock (_lock)
         {
             var t = Get(lobby);
             t.LastData = now;
-            if (hostMs is { } ms && !resent)
-            {
-                // Delay = arrival − sent, on two clocks; lag is how much more than the lobby's best delay lately.
-                double delay = new DateTimeOffset(now).ToUnixTimeMilliseconds() - ms;
-                t.LastDelayMs = delay;
-                t.Delays.Add((now, delay));
-                t.Delays.RemoveAll(d => (now - d.At).TotalSeconds > 120);
-            }
+            if (resent) return;
+            // Delay = arrival − sent, on two clocks; lag is how much more than the lobby's best delay lately.
+            t.Delays.Add((now, new DateTimeOffset(now).ToUnixTimeMilliseconds() - hostMs));
+            t.Delays.RemoveAll(d => (now - d.At).TotalSeconds > 120);
         }
     }
 
@@ -126,7 +120,6 @@ public sealed class LobbyHealth
         }
     }
 
-    /// <summary>The lobby voice report (Part 11): sending or not, levels, any problem.</summary>
     public void Audio(string lobby, bool sending, double voiceDb, double gameDb, string? problem)
     {
         var now = _clock();
@@ -142,29 +135,34 @@ public sealed class LobbyHealth
     }
 
     public void Forget(string lobby) { lock (_lock) _lobbies.Remove(lobby); }
-    public void Forget(Func<string, bool> which) { lock (_lock) foreach (var k in _lobbies.Keys.Where(which).ToList()) _lobbies.Remove(k); }
+    public void Forget(Func<string, bool> which) { lock (_lock) _lobbies.RemoveKeys(which); }
 
     /// <summary>The lobby's last data arrived this long ago (null: never).</summary>
     public double? DataAge(string lobby) { lock (_lock) return _lobbies.TryGetValue(lobby, out var t) && t.LastData != default ? (_clock() - t.LastData).TotalSeconds : null; }
 
     public List<string> Lobbies { get { lock (_lock) return _lobbies.Keys.ToList(); } }
 
-    private static long Secs(double age) => (long)Math.Min(age, 999999);
+    public HealthStatus Status(string lobby) => Find(lobby) ?? new HealthStatus { Lobby = lobby, Level = "red", Problems = { "never connected" } };
 
-    public HealthStatus Status(string lobby)
+    /// <summary>A lobby's health now; null when nothing has come from it (or it was taken off the list).</summary>
+    public HealthStatus? Find(string lobby)
     {
         var s = _settings();
         var now = _clock();
         lock (_lock)
         {
+            if (!_lobbies.TryGetValue(lobby, out var t)) return null;
             var st = new HealthStatus { Lobby = lobby };
-            if (!_lobbies.TryGetValue(lobby, out var t)) { st.Level = "red"; st.Problems.Add("never connected"); return st; }
             // Heard from (the send page's health reports) but never any game data: no age to speak of.
             bool never = t.LastData == default;
             double age = never ? double.PositiveInfinity : (now - t.LastData).TotalSeconds;
             st.DataAge = never ? null : Math.Round(age, 1);
-            int level = 0;
-            void Bad(int l, string why) { level = Math.Max(level, l); st.Problems.Add(why); }
+            string silent = $"no data for {(long)Math.Min(age, 999999)}s";
+            void Bad(string why, bool down = true)
+            {
+                if (st.Level != "red") st.Level = down ? "red" : "yellow";
+                st.Problems.Add(why);
+            }
             // Video: only what the referee's page last said, and only while it's still talking to us.
             bool videoFresh = (now - t.VideoAt).TotalSeconds < Math.Max(10, s.DataRedSeconds);
             st.Video = videoFresh ? t.Video : "unknown";
@@ -172,33 +170,31 @@ public sealed class LobbyHealth
             {
                 // The page still sends video but no game data: it has lost The Button (restarted, say).
                 if (videoFresh && (t.Video == "ok" || t.DataLink == "lost"))
-                    Bad(2, "video OK, but no game data (the host's send page lost The Button: they should click Open again)");
-                else Bad(2, never ? "never sent game data" : $"no data for {Secs(age)}s");
+                    Bad("video OK, but no game data (the host's send page lost The Button: they should click Open again)");
+                else Bad(never ? "never sent game data" : silent);
             }
-            else if (age >= s.DataYellowSeconds) Bad(1, $"no data for {Secs(age)}s");
+            else if (age >= s.DataYellowSeconds) Bad(silent, down: false);
             // A window share ends with the window: after Among Us restarts the host has to pick it again.
             if (videoFresh && t.Video == "lost" && (now - t.VideoBadSince).TotalSeconds >= s.VideoRedSeconds)
-                Bad(2, "video lost (if the host restarted Among Us, they should press Pick again on their send page and pick the Among Us window)");
+                Bad("video lost (if the host restarted Among Us, they should press Pick again on their send page and pick the Among Us window)");
 
             bool voiceFresh = (now - t.VoiceAt).TotalSeconds < Math.Max(10, s.DataRedSeconds);
             if (!voiceFresh) st.Audio = "unknown";
             else if (!t.VoiceOn) st.Audio = "off";
-            else if ((now - t.LastLoud).TotalSeconds >= s.AudioSilentSeconds) { st.Audio = "silent"; Bad(1, "audio silent"); }
+            else if ((now - t.LastLoud).TotalSeconds >= s.AudioSilentSeconds) { st.Audio = "silent"; Bad("audio silent", down: false); }
             else st.Audio = "ok";
-            if (voiceFresh && t.AudioProblem != null) Bad(1, "audio: " + t.AudioProblem);
+            if (voiceFresh && t.AudioProblem != null) Bad("audio: " + t.AudioProblem, down: false);
 
-            if (t.LastDelayMs is { } d && t.Delays.Count > 0)
+            if (t.Delays.Count > 0)
             {
-                double lag = Math.Max(0, d - t.Delays.Min(x => x.Ms));
+                double lag = t.Delays[^1].Ms - t.Delays.Min(x => x.Ms);
                 st.LagMs = Math.Round(lag);
                 // So late it isn't live any more: down; late: degraded.
-                if (lag >= s.StaleSeconds * 1000 && age < s.DataYellowSeconds) Bad(2, $"data {lag / 1000:0}s late");
-                else if (lag >= s.LagYellowMs && age < s.DataYellowSeconds) Bad(1, $"high lag ({lag / 1000:0.#}s)");
+                if (lag >= s.StaleSeconds * 1000 && age < s.DataYellowSeconds) Bad($"data {lag / 1000:0}s late");
+                else if (lag >= s.LagYellowMs && age < s.DataYellowSeconds) Bad($"high lag ({lag / 1000:0.#}s)", down: false);
             }
 
-            st.Level = level == 2 ? "red" : level == 1 ? "yellow" : "green";
-            if (level == 2) t.DownSince ??= now; else t.DownSince = null;
-            st.DownSince = t.DownSince;
+            st.DownSince = t.DownSince = st.Level == "red" ? t.DownSince ?? now : null;
             return st;
         }
     }

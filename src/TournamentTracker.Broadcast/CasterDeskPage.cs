@@ -26,13 +26,13 @@ public sealed partial class CasterDesk
         var now = _clock();
         lock (_lock)
         {
-            double? gone = _pageSeen == default ? (double?)null : (now - _pageSeen).TotalSeconds;
+            double gone = _pageSeen == default ? 0 : (now - _pageSeen).TotalSeconds;
             bool back = _pageFailed || gone >= PageAwaySeconds;
             _pageSeen = now;
             _pageFailed = false;
             if (!back) return null;
             _pageGraceUntil = now.AddSeconds(PageGraceSeconds);
-            return gone ?? 0;
+            return gone;
         }
     }
 

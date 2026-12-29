@@ -103,9 +103,9 @@ public class GameReplayTests : IDisposable
         // The walls came, the map picture (too big to send) didn't.
         Assert.Equal(1, ours.GetProperty("geometry").GetProperty("walls").GetArrayLength());
         Assert.False(ours.GetProperty("geometry").TryGetProperty("background", out _));
-        // Saved next to Red Alert's settings, and found by the game's name for the Live desk.
+        // Saved next to Red Alert's settings, and listed by the game's name, which the Live desk finds it by.
         Assert.True(File.Exists(Path.Combine(RaFolder, "game-replays", GameReplays.FileNameFor(id))));
-        Assert.Equal(id, _desk.Replays.Find("LJ", ours.GetProperty("name").GetString()!));
+        Assert.Equal(ours.GetProperty("name").GetString(), row.GetProperty("Name").GetString());
     }
 
     [Fact]
@@ -139,7 +139,9 @@ public class GameReplayTests : IDisposable
         var items = doc.GetProperty("items").EnumerateArray().Select(e => e.GetRawText()).ToList();
         foreach (var json in items) _desk.Apply(json);
         foreach (var json in items) _desk.Apply(json.Replace("\"type\":\"replay\"", "\"type\":\"replay\",\"re\":true"));   // the page sends them again
-        var replay = Open(_desk.Replays.File(_desk.Replays.Find("LJ", "LJ-1")!)!);
+        var row = JsonSerializer.SerializeToElement(Assert.Single(_desk.Replays.List()));
+        Assert.Equal(("LJ", "LJ-1"), (row.GetProperty("Lobby").GetString(), row.GetProperty("Name").GetString()));
+        var replay = Open(_desk.Replays.File(row.GetProperty("Id").GetString()!)!);
         var times = replay.GetProperty("frames").EnumerateArray().Select(f => f[0].GetDouble()).ToList();
         Assert.Equal(times.Distinct().Count(), times.Count);
         Assert.Equal(times.OrderBy(x => x), times);

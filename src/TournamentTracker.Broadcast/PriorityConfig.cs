@@ -55,52 +55,50 @@ public sealed class PriorityConfig
 
     public Dictionary<string, PriorityRule> Rules { get; set; } = Defaults();
 
-    public static Dictionary<string, PriorityRule> Defaults() => new Dictionary<string, PriorityRule>
+    public static Dictionary<string, PriorityRule> Defaults() => new()
     {
         // MUST SHOW
-        ["eject"] = new PriorityRule(100, 6, null, "Must show: an ejection (the reveal). A skipped or tied vote uses ejectSkipped."),
-        ["gameEnd"] = new PriorityRule(100, 8, null, "Must show: the game ending."),
-        ["winningKill"] = new PriorityRule(100, 6, null, "Must show: the kill that wins the game for the impostors."),
+        ["eject"] = new(100, 6, null, "Must show: an ejection (the reveal). A skipped or tied vote uses ejectSkipped."),
+        ["gameEnd"] = new(100, 8, null, "Must show: the game ending."),
+        ["winningKill"] = new(100, 6, null, "Must show: the kill that wins the game for the impostors."),
         // VERY HIGH
-        ["danger"] = new PriorityRule(80, 0, null, "Very high: an impostor with kill ready next to a crewmate who's alone with them."),
-        ["criticalSabotage"] = new PriorityRule(80, 0, 15, "Very high: reactor/O2 (or the like) with fewer than Threshold seconds left."),
-        ["witnessedKill"] = new PriorityRule(80, 10, null, "Very high: a crewmate saw a kill (a meeting is probably coming)."),
+        ["danger"] = new(80, 0, null, "Very high: an impostor with kill ready next to a crewmate who's alone with them."),
+        ["criticalSabotage"] = new(80, 0, 15, "Very high: reactor/O2 (or the like) with fewer than Threshold seconds left."),
+        ["witnessedKill"] = new(80, 10, null, "Very high: a crewmate saw a kill (a meeting is probably coming)."),
         // HIGH
-        ["oneKillFromWin"] = new PriorityRule(60, 0, null, "High: one more kill and the impostors win."),
-        ["taskBar"] = new PriorityRule(60, 0, 85, "High: the task bar is at Threshold % or more."),
-        ["finalPlayers"] = new PriorityRule(60, 0, 3, "High: Threshold or fewer players left alive."),
-        ["meeting"] = new PriorityRule(60, 0, null, "High: a meeting is on."),
-        ["witnessedVent"] = new PriorityRule(60, 6, null, "High: a crewmate saw an impostor vent."),
+        ["oneKillFromWin"] = new(60, 0, null, "High: one more kill and the impostors win."),
+        ["taskBar"] = new(60, 0, 85, "High: the task bar is at Threshold % or more."),
+        ["finalPlayers"] = new(60, 0, 3, "High: Threshold or fewer players left alive."),
+        ["meeting"] = new(60, 0, null, "High: a meeting is on."),
+        ["witnessedVent"] = new(60, 6, null, "High: a crewmate saw an impostor vent."),
         // MEDIUM
-        ["sabotage"] = new PriorityRule(35, 0, null, "Medium: any sabotage is on."),
-        ["kill"] = new PriorityRule(40, 5, null, "Medium: a kill just happened (replay-worthy)."),
-        ["closeCounts"] = new PriorityRule(35, 0, 2, "Medium: the crew are only Threshold players ahead of the impostors."),
-        ["ejectSkipped"] = new PriorityRule(35, 4, null, "Medium: a vote with nobody ejected."),
-        ["vent"] = new PriorityRule(25, 3, null, "Medium-low: an impostor vented."),
-        ["gameStart"] = new PriorityRule(30, 4, null, "Medium-low: a game just started (the teams are set)."),
+        ["sabotage"] = new(35, 0, null, "Medium: any sabotage is on."),
+        ["kill"] = new(40, 5, null, "Medium: a kill just happened (replay-worthy)."),
+        ["closeCounts"] = new(35, 0, 2, "Medium: the crew are only Threshold players ahead of the impostors."),
+        ["ejectSkipped"] = new(35, 4, null, "Medium: a vote with nobody ejected."),
+        ["vent"] = new(25, 3, null, "Medium-low: an impostor vented."),
+        ["gameStart"] = new(30, 4, null, "Medium-low: a game just started (the teams are set)."),
         // LOW
-        ["inGame"] = new PriorityRule(12, 0, null, "Low: a game is running, nothing special."),
-        ["lobby"] = new PriorityRule(3, 0, null, "Low: in the lobby, before the game or between rounds."),
+        ["inGame"] = new(12, 0, null, "Low: a game is running, nothing special."),
+        ["lobby"] = new(3, 0, null, "Low: in the lobby, before the game or between rounds."),
     };
 
-    public PriorityRule Rule(string key) =>
-        Rules.TryGetValue(key, out var r) ? r : Defaults().TryGetValue(key, out var d) ? d : new PriorityRule { On = false };
+    public PriorityRule Rule(string key) => Rules.GetValueOrDefault(key) ?? new PriorityRule { On = false };
 
     /// <summary>The highest score a lobby can reach when its top play scores <paramref name="top"/>: just under the next tier.</summary>
-    public double CeilingFor(double top) =>
-        top >= Tiers.MustShow ? 100 : top >= Tiers.VeryHigh ? Tiers.MustShow - 0.1 : top >= Tiers.High ? Tiers.VeryHigh - 0.1 : top >= Tiers.Medium ? Tiers.High - 0.1 : Tiers.Medium - 0.1;
+    public double CeilingFor(double top) => TierOf(top) switch
+    {
+        "must" => 100,
+        "veryHigh" => Tiers.MustShow - 0.1,
+        "high" => Tiers.VeryHigh - 0.1,
+        "medium" => Tiers.High - 0.1,
+        _ => Tiers.Medium - 0.1,
+    };
 
     public string TierOf(double score) =>
         score >= Tiers.MustShow ? "must" : score >= Tiers.VeryHigh ? "veryHigh" : score >= Tiers.High ? "high" : score >= Tiers.Medium ? "medium" : "low";
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
+    private static readonly JsonSerializerOptions Json = new(JsonAs.Edited) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
 
@@ -108,41 +106,15 @@ public sealed class PriorityConfig
     {
         var c = JsonSerializer.Deserialize<PriorityConfig>(json, Json) ?? new PriorityConfig();
         // Rules missing from an older file get their defaults.
-        var rules = new Dictionary<string, PriorityRule>(c.Rules ?? new Dictionary<string, PriorityRule>(), StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in Defaults()) if (!rules.ContainsKey(kv.Key)) rules[kv.Key] = kv.Value;
-        c.Rules = rules;
+        c.Rules = new Dictionary<string, PriorityRule>(c.Rules ?? new(), StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, rule) in Defaults()) c.Rules.TryAdd(key, rule);
         c.Tiers ??= new PriorityTiers();
         return c;
     }
 }
 
 /// <summary>The config file: written with defaults if missing, re-read when it changes. A broken file keeps the last good one.</summary>
-public sealed class PriorityConfigFile
+public sealed class PriorityConfigFile : WatchedFile<PriorityConfig>
 {
-    private readonly WatchedFile _file;
-    public PriorityConfig Current { get; private set; } = new();
-    public string? Problem { get; private set; }
-
-    public PriorityConfigFile(string path)
-    {
-        _file = new WatchedFile(path, file => file.Write(new PriorityConfig().ToJson()));
-        Refresh(force: true);
-    }
-
-    public string Path => _file.Path;
-
-    public PriorityConfig Refresh(bool force = false)
-    {
-        try
-        {
-            if (_file.Changed(force) is not { } text) return Current;
-            Current = PriorityConfig.Parse(text);
-            Problem = null;
-        }
-        catch (Exception e)
-        {
-            Problem = $"{PriorityConfig.FileName} couldn't be read ({e.Message}); using the last good settings.";
-        }
-        return Current;
-    }
+    public PriorityConfigFile(string? path) : base(path, file => file.Write(new PriorityConfig().ToJson()), PriorityConfig.Parse) { }
 }

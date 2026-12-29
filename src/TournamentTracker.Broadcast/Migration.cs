@@ -33,15 +33,10 @@ public static class Migration
         Directory.CreateDirectory(to);
         foreach (var name in Files)
         {
-            string src = Path.Combine(buttonFolder, name), dst = Path.Combine(to, name);
-            if (!File.Exists(src) || File.Exists(dst)) continue;
-            try { File.Copy(src, dst); copied.Add(name); } catch (Exception) { }
+            if (Copy(Path.Combine(buttonFolder, name), Path.Combine(to, name))) copied.Add(name);
         }
         foreach (var swoosh in Directory.GetFiles(buttonFolder, "tt-swoosh*.webm"))
-        {
-            string dst = Path.Combine(to, Path.GetFileName(swoosh));
-            if (!File.Exists(dst)) try { File.Copy(swoosh, dst); copied.Add(Path.GetFileName(swoosh)); } catch (Exception) { }
-        }
+            if (Copy(swoosh, Path.Combine(to, Path.GetFileName(swoosh)))) copied.Add(Path.GetFileName(swoosh));
         foreach (var folder in Folders)
         {
             string src = Path.Combine(buttonFolder, folder);
@@ -54,9 +49,9 @@ public static class Migration
             try
             {
                 string app = Path.Combine(buttonFolder, "app.json");
-                if (File.Exists(app) && JsonDocument.Parse(File.ReadAllText(app)).RootElement.TryGetProperty("AdminCode", out var code) && code.ValueKind == JsonValueKind.String)
+                if (File.Exists(app) && JsonDocument.Parse(File.ReadAllText(app)).RootElement.Str("AdminCode") is { } code)
                 {
-                    settings.AdminCode = code.GetString();
+                    settings.AdminCode = code;
                     settings.Save(settingsFile);
                     copied.Add("administration code");
                 }
@@ -75,27 +70,26 @@ public static class Migration
     {
         if (Directory.Exists(newFolder) || !Directory.Exists(oldFolder)) return false;
         // WebView2's cache isn't worth taking; the app makes a new one.
-        int n = 0;
-        foreach (var file in Directory.GetFiles(oldFolder, "*", SearchOption.AllDirectories))
-        {
-            string rel = Path.GetRelativePath(oldFolder, file);
-            if (rel.StartsWith("WebView2", StringComparison.OrdinalIgnoreCase)) continue;
-            string dst = Path.Combine(newFolder, rel);
-            try { Directory.CreateDirectory(Path.GetDirectoryName(dst)!); File.Copy(file, dst); n++; } catch (Exception) { }
-        }
+        int n = CopyFolder(oldFolder, newFolder, except: "WebView2");
         Directory.CreateDirectory(newFolder);
         return n > 0;
     }
 
-    private static int CopyFolder(string from, string to)
+    /// <summary>Copies a folder's files (not those whose path in it starts with <paramref name="except"/>): how many.</summary>
+    private static int CopyFolder(string from, string to, string? except = null) =>
+        Directory.GetFiles(from, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(from, file))
+            .Count(file => (except == null || !file.StartsWith(except, StringComparison.OrdinalIgnoreCase)) && Copy(Path.Combine(from, file), Path.Combine(to, file)));
+
+    /// <summary>Copies a file unless it's there already; true when it did (one that can't be copied is left out).</summary>
+    private static bool Copy(string from, string to)
     {
-        int n = 0;
-        foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        if (!File.Exists(from) || File.Exists(to)) return false;
+        try
         {
-            string dst = Path.Combine(to, Path.GetRelativePath(from, file));
-            if (File.Exists(dst)) continue;
-            try { Directory.CreateDirectory(Path.GetDirectoryName(dst)!); File.Copy(file, dst); n++; } catch (Exception) { }
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(from, to);
+            return true;
         }
-        return n;
+        catch (Exception) { return false; }
     }
 }

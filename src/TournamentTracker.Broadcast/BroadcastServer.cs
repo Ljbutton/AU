@@ -827,7 +827,6 @@ public sealed partial class BroadcastServer : IDisposable
                 if (action == "show")
                 {
                     if (desk.Storylines.Notes(desk.FocusKeys(), 200).FirstOrDefault(n => n.Id == id) is not { } note) return Say(false, "That note is gone.");
-                    desk.ShownNote = (note.Text, DateTime.UtcNow);
                     broadcast.Settings.Set("storyline", true);
                     desk.Storylines.Mark(id, "used");
                     string words = NameTag.Plain(note.Text);

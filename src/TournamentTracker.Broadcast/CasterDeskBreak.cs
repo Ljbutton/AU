@@ -8,49 +8,29 @@ namespace TournamentTracker.App.Broadcast;
 /// </summary>
 public sealed partial class CasterDesk
 {
-    /// <summary>Seconds left in the break, rounded up.</summary>
-    private int BreakLeft(DateTime until) => Math.Max(0, (int)Math.Ceiling((until - _clock()).TotalSeconds));
-
     /// <summary>"A sponsor break is on: 18 s left. End break first." while a break is on stream, else null.</summary>
-    public string? BreakRefusal()
-    {
-        if (Break is not { } b || OnAir.Layout != "break") return null;
-        return $"A sponsor break is on: {BreakLeft(b.Until)} s left. End break first.";
-    }
+    public string? BreakRefusal() => Break is { } b && OnAir.Layout == "break" ? $"A sponsor break is on: {SecondsTo(b.Until)} s left. End break first." : null;
 
     /// <summary>What a lobby switch says when it went into a sponsor break that carries on, else null.</summary>
-    public string? BreakSaid(OnAir air)
-    {
-        if (air.Layout != "break" || Break is not { } b) return null;
-        return $"Sponsor break on ({BreakLeft(b.Until)} s left): {b.Lobby} is in the break's picture now.";
-    }
+    public string? BreakSaid(OnAir air) =>
+        air.Layout == "break" && Break is { } b ? $"Sponsor break on ({SecondsTo(b.Until)} s left): {b.Lobby} is in the break's picture now." : null;
 
     /// <summary>
     /// While a sponsor break is on: <paramref name="lobby"/> (null or empty: the break's own) goes into the
     /// break's picture, and the break carries on with its sponsor, its time and its sponsor appearance.
     /// Null when no break is on (the switch goes ahead as usual).
     /// </summary>
-    private OnAir? IntoBreak(string? lobby, string by, string? transition)
+    private OnAir? IntoBreak(string? lobby, string by, string? transition) => PutOn(() =>
     {
-        OnAir next;
-        lock (_lock)
-        {
-            if (_onAir.Layout != "break" || Break is not { } b) return null;
-            string? to = string.IsNullOrEmpty(lobby) ? b.Lobby : lobby;
-            next = new OnAir { Layout = "break", Slots = new List<string?> { to }, By = by, Since = _clock(), Transition = transition };
-            _onAir = next;
-            MarkShown(next);
-            Break = (b.Sponsor, b.Until, to);
-        }
-        Left(next);
-        Raise(next);
-        Touch();
-        return next;
-    }
+        if (_onAir.Layout != "break" || Break is not { } b) return null;
+        if (string.IsNullOrEmpty(lobby)) lobby = b.Lobby;
+        Break = (b.Sponsor, b.Until, lobby);
+        return Air("break", lobby, by, transition);
+    });
 
     /// <summary>The break over: its lobby (as it is now) full screen. Its time up, End break.</summary>
     private OnAir EndSponsorBreak(string by, string? transition = null) =>
-        ShowLayout(Break?.Lobby ?? OnAir.Slots.FirstOrDefault() ?? "", "full", null, null, by, transition);
+        ShowLayout(Break?.Lobby ?? OnAir.Lobbies.FirstOrDefault() ?? "", "full", null, null, by, transition);
 
     /// <summary>
     /// Undo now would replace the whole screen of a sponsor break (what was on before it was intermission,
@@ -58,17 +38,8 @@ public sealed partial class CasterDesk
     /// </summary>
     public string? BackRefused()
     {
-        if (BreakRefusal() is not { } no) return null;
         OnAir? back;
         lock (_switchLock) back = _previous;
-        return back == null || back.Layout is "full" or "2up" or "4up" or "grid" or "cam" or "cams" or "break" ? null : no;
-    }
-
-    /// <summary>A lobby on the grid that has dropped (down for a while, or gone quiet for good): its tile goes.</summary>
-    private bool GridDropped(string lobby)
-    {
-        var r = Board.Ranking().FirstOrDefault(x => x.Lobby.Same(lobby));
-        if (r == null) return true;
-        return DownLong(lobby) || !r.Online && !Reconnecting(lobby);
+        return back is { HasPictures: false } ? BreakRefusal() : null;
     }
 }
