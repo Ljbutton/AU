@@ -14,25 +14,25 @@ public static class ReportFormatter
 
     public static WebhookMessage GameReport(GameRecord game)
     {
-        string name = game.Round > 0 ? $"Game {game.Name} · Round {game.Round}" : $"Game {game.Name}";
-        string title = game.Winner switch
+        string name = $"Game {game.Name}" + (game.Round > 0 ? $" · Round {game.Round}" : "");
+        var (title, color) = game.Winner switch
         {
-            Outcome.Impostors => $"{name} — Impostors win",
-            Outcome.Crewmates => $"{name} — Crewmates win",
-            _ => $"{name} — no result (not counted)",
+            Outcome.Impostors => ($"{name} — Impostors win", ImpostorColor),
+            Outcome.Crewmates => ($"{name} — Crewmates win", CrewColor),
+            _ => ($"{name} — no result (not counted)", NeutralColor),
         };
-        if (game.Voided) title = $"VOID · {name} — not counted";
+        if (game.Voided) (title, color) = ($"VOID · {name} — not counted", NeutralColor);
 
         string settings = game.SettingsIssues.Count > 0 ? "⚠ **Wrong settings:** " + string.Join(", ", game.SettingsIssues) + "\n" : "";
         var summary = new Embed
         {
             Title = Clip(title, Embed.TitleLimit),
-            Color = game.Voided ? NeutralColor : game.Winner == Outcome.Impostors ? ImpostorColor : game.Winner == Outcome.Crewmates ? CrewColor : NeutralColor,
+            Color = color,
             Description = Clip(settings + (game.Voided ? VoidLabel(game) + " Kept for the record; no points or stats count.\n" : "") + PlayerTable(game), Embed.DescriptionLimit),
             Fields = GameFields(game)
-                .Append(Field("Impostors", string.Join("\n", game.Players.Where(p => p.IsImpostor).Select(p => $"{p.Label} — {p.Kills} kill{(p.Kills == 1 ? "" : "s")}")), true))
-                .Append(Field("Meetings", MeetingSummary(game), true))
-                .Append(Field("MVP", Mvp(game), true))
+                .Append(Field("Impostors", string.Join("\n", game.Players.Where(p => p.IsImpostor).Select(p => $"{p.Label} — {Count(p.Kills, "kill")}"))))
+                .Append(Field("Meetings", MeetingSummary(game)))
+                .Append(Field("MVP", Mvp(game)))
                 .ToList(),
             Footer = new EmbedFooter { Text = $"{game.Tournament}{(game.Server.Length > 0 ? " · " + game.Server : "")} · {(game.Id.Length > 0 ? game.Id : "game " + game.GameNumber)} · Lobby {game.LobbyCode}" },
             Timestamp = (game.EndedUtc ?? game.StartedUtc).ToString("o", CultureInfo.InvariantCulture),
@@ -47,14 +47,7 @@ public static class ReportFormatter
 
         // Discord caps a message at 6000 characters across its embeds, so the timeline
         // gets whatever the other two leave.
-        var timeline = new Embed
-        {
-            Title = "Timeline",
-            Color = NeutralColor,
-            Description = TimelineBlock(game.Timeline, 2600),
-        };
-
-        return new WebhookMessage { Username = BotName, Embeds = new List<Embed> { summary, points, timeline } };
+        return new WebhookMessage { Username = BotName, Embeds = new List<Embed> { summary, points, Timeline(game, 2600) } };
     }
 
     /// <summary>
@@ -63,48 +56,48 @@ public static class ReportFormatter
     /// </summary>
     public static WebhookMessage PublicReport(GameRecord game)
     {
-        var full = GameReport(game);
+        var full = GameReport(game).Embeds![0];
         var results = new Embed
         {
-            Title = full.Embeds![0].Title,
-            Color = full.Embeds[0].Color,
+            Title = full.Title,
+            Color = full.Color,
             Description = Clip((game.Voided ? VoidLabel(game) + " Not counted.\n" : "") + PublicTable(game), Embed.DescriptionLimit),
             Fields = GameFields(game).ToList(),
-            Timestamp = full.Embeds[0].Timestamp,
+            Timestamp = full.Timestamp,
         };
-        var timeline = new Embed { Title = "Timeline", Color = NeutralColor, Description = TimelineBlock(game.Timeline, 3500) };
-        return new WebhookMessage { Username = BotName, Embeds = new List<Embed> { results, timeline } };
+        return new WebhookMessage { Username = BotName, Embeds = new List<Embed> { results, Timeline(game, 3500) } };
     }
 
-    public static string PublicTable(GameRecord game)
+    private static Embed Timeline(GameRecord game, int limit) =>
+        new() { Title = "Timeline", Color = NeutralColor, Description = TimelineBlock(game.Timeline, limit) };
+
+    /// <summary>A table in a code block, where every character is as wide.</summary>
+    internal static string Table(string? header, IEnumerable<string> rows)
     {
         var sb = new StringBuilder("```\n");
-        sb.AppendLine("Player           Role          Pts Result");
-        foreach (var p in TableOrder(game))
-        {
-            sb.Append(Pad(Colors.Name(p.ColorId) + " " + p.Name, 16)).Append(' ')
-              .Append(Pad(p.Role, 11)).Append(' ')
-              .Append((game.Counted ? Signed(p.Points) : "-").PadLeft(5)).Append(' ')
-              .Append(ResultOf(game, p)).AppendLine();
-        }
-        sb.Append("```");
-        return sb.ToString();
+        if (header != null) sb.AppendLine(header);
+        foreach (var row in rows) sb.AppendLine(row);
+        return sb.Append("```").ToString();
     }
+
+    /// <summary>"1 game", "2 games".</summary>
+    internal static string Count(int n, string what) => $"{n} {what}{(n == 1 ? "" : "s")}";
+
+    private static string PublicTable(GameRecord game) =>
+        Table("Player           Role          Pts Result", TableOrder(game).Select(p =>
+            $"{WhoAndRole(p)} {(game.Counted ? Signed(p.Points) : "-"),5} {ResultOf(game, p)}"));
 
     /// <summary>One line per player: their total, then each rule that scored.</summary>
-    public static string PointsBlock(GameRecord game)
+    private static string PointsBlock(GameRecord game)
     {
         if (!game.Counted) return "Not counted: the game ended without a result.";
-        var sb = new StringBuilder("```\n");
-        foreach (var p in game.Players.OrderByDescending(p => p.Points).ThenBy(p => p.ColorId))
+        return Table(null, game.Players.OrderByDescending(p => p.Points).ThenBy(p => p.ColorId).Select(p =>
         {
             string rules = p.PointBreakdown.Count == 0
                 ? "nothing scored"
                 : string.Join(", ", p.PointBreakdown.Select(l => $"{l.Rule} {Signed(l.Points)}"));
-            sb.Append(Pad(p.Name, 12)).Append(Signed(p.Points).PadLeft(6)).Append("  ").Append(rules).AppendLine();
-        }
-        sb.Append("```");
-        return sb.ToString();
+            return $"{Pad(p.Name, 12)}{Signed(p.Points),6}  {rules}";
+        }));
     }
 
     public static string Pts(double points) => points.ToString("0.##", CultureInfo.InvariantCulture);
@@ -117,83 +110,45 @@ public static class ReportFormatter
     {
         var eligible = store.Leaderboard().Where(t => t.Games >= Math.Max(1, minGames)).ToList();
         var rows = eligible.Take(Math.Max(1, size)).ToList();
-        var sb = new StringBuilder();
-        if (mentionFor == null)
+        var lines = rows.Select((t, i) =>
         {
-            sb.Append("```\n");
-            sb.AppendLine(" #  Player            Pts   W-L   K  Vote%  Task%");
-            for (int i = 0; i < rows.Count; i++)
-            {
-                var t = rows[i];
-                sb.Append((i + 1).ToString().PadLeft(2)).Append("  ")
-                  .Append(Pad(t.Name, 15)).Append(' ')
-                  .Append(Pts(t.Points).PadLeft(5)).Append(' ')
-                  .Append($"{t.Wins}-{t.Losses}".PadLeft(5)).Append(' ')
-                  .Append(t.Kills.ToString().PadLeft(3)).Append(' ')
-                  .Append(Percent(t.VoteAccuracy, t.CorrectVotes + t.IncorrectVotes).PadLeft(6)).Append(' ')
-                  .Append(Percent(t.TaskCompletion, t.TasksTotal).PadLeft(6))
-                  .AppendLine();
-            }
-            if (rows.Count == 0) sb.AppendLine(NoPlayersYet(minGames));
-            sb.Append("```");
-        }
-        else
-        {
-            // Mentions only render outside code blocks, so this layout is a list.
-            for (int i = 0; i < rows.Count; i++)
-            {
-                var t = rows[i];
-                string? id = mentionFor(t.Key);
-                string who = id != null ? $"<@{id}>" : Escape(t.Name);
-                sb.Append($"`{(i + 1).ToString().PadLeft(2)}.` {who} — **{Pts(t.Points)}** pts · {t.Wins}-{t.Losses} · {t.Kills} K");
-                if (t.CorrectVotes + t.IncorrectVotes > 0) sb.Append($" · votes {Percent(t.VoteAccuracy, 1)}");
-                if (t.TasksTotal > 0) sb.Append($" · tasks {Percent(t.TaskCompletion, 1)}");
-                sb.AppendLine();
-            }
-            if (rows.Count == 0) sb.AppendLine(NoPlayersYet(minGames));
-        }
+            int votes = t.CorrectVotes + t.IncorrectVotes;
+            if (mentionFor == null)
+                return $"{i + 1,2}  {Pad(t.Name, 15)} {Pts(t.Points),5} {$"{t.Wins}-{t.Losses}",5} {t.Kills,3} {Percent(t.VoteAccuracy, votes),6} {Percent(t.TaskCompletion, t.TasksTotal),6}";
+            string who = mentionFor(t.Key) is string id ? $"<@{id}>" : Escape(t.Name);
+            return $"`{i + 1,2}.` {who} — **{Pts(t.Points)}** pts · {t.Wins}-{t.Losses} · {t.Kills} K"
+                + (votes > 0 ? $" · votes {Percent(t.VoteAccuracy, votes)}" : "")
+                + (t.TasksTotal > 0 ? $" · tasks {Percent(t.TaskCompletion, t.TasksTotal)}" : "");
+        }).ToList();
+        if (lines.Count == 0) lines.Add(minGames > 1 ? $"No one has played {minGames} games yet." : "No games recorded yet.");
         int hidden = store.Players.Count - eligible.Count;
 
-        return Message(new Embed
-        {
-            Title = Clip($"{store.Tournament} — Leaderboard", Embed.TitleLimit),
-            Color = LeaderboardColor,
-            Description = Clip(sb.ToString(), Embed.DescriptionLimit),
-            Footer = new EmbedFooter
-            {
-                Text = $"{store.GamesRecorded} game{(store.GamesRecorded == 1 ? "" : "s")}"
-                    + (hidden > 0 ? $" · {hidden} player{(hidden == 1 ? "" : "s")} under {minGames} games not shown" : ""),
-            },
-        });
+        // Mentions only render outside code blocks, so with them the layout is a list.
+        return Message($"{store.Tournament} — Leaderboard", LeaderboardColor,
+            mentionFor == null ? Table(" #  Player            Pts   W-L   K  Vote%  Task%", lines) : string.Concat(lines.Select(l => l + Environment.NewLine)),
+            Count(store.GamesRecorded, "game") + (hidden > 0 ? $" · {Count(hidden, "player")} under {minGames} games not shown" : ""));
     }
 
     /// <summary>A message from the bot with one embed.</summary>
     internal static WebhookMessage Message(Embed embed) =>
-        new WebhookMessage { Username = BotName, Embeds = new List<Embed> { embed } };
+        new() { Username = BotName, Embeds = new List<Embed> { embed } };
 
-    private static string NoPlayersYet(int minGames) =>
-        minGames > 1 ? $"No one has played {minGames} games yet." : "No games recorded yet.";
-
-    public static string PlayerTable(GameRecord game)
+    internal static WebhookMessage Message(string title, int color, string description, string footer) => Message(new Embed
     {
-        var sb = new StringBuilder("```\n");
-        sb.AppendLine("Player           Role        K Tasks  ✓  ✗   Pts Result");
-        foreach (var p in TableOrder(game))
+        Title = Clip(title, Embed.TitleLimit),
+        Color = color,
+        Description = Clip(description, Embed.DescriptionLimit),
+        Footer = new EmbedFooter { Text = footer },
+    });
+
+    private static string PlayerTable(GameRecord game) =>
+        Table("Player           Role        K Tasks  ✓  ✗   Pts Result", TableOrder(game).Select(p =>
         {
             string tasks = p.IsImpostor || p.TasksTotal == 0 ? "-" : $"{p.TasksCompleted}/{p.TasksTotal}";
-            sb.Append(Pad(Colors.Name(p.ColorId) + " " + p.Name, 16)).Append(' ')
-              .Append(Pad(p.Role, 11)).Append(' ')
-              .Append(p.Kills.ToString()).Append(' ')
-              .Append(tasks.PadLeft(5)).Append(' ')
-              .Append(p.EjectVotesOnImpostor.ToString().PadLeft(2)).Append(' ')
-              .Append(p.EjectVotesOnCrewmate.ToString().PadLeft(2)).Append(' ')
-              .Append(Signed(p.Points).PadLeft(5)).Append(' ')
-              .Append(ResultOf(game, p))
-              .AppendLine();
-        }
-        sb.Append("```");
-        return sb.ToString();
-    }
+            return $"{WhoAndRole(p)} {p.Kills} {tasks,5} {p.EjectVotesOnImpostor,2} {p.EjectVotesOnCrewmate,2} {Signed(p.Points),5} {ResultOf(game, p)}";
+        }));
+
+    private static string WhoAndRole(GamePlayer p) => $"{Pad(Colors.Name(p.ColorId) + " " + p.Name, 16)} {Pad(p.Role, 11)}";
 
     private static IEnumerable<GamePlayer> TableOrder(GameRecord game) =>
         game.Players.OrderByDescending(p => p.IsImpostor).ThenByDescending(p => p.Points).ThenBy(p => p.ColorId);
@@ -207,12 +162,12 @@ public static class ReportFormatter
     /// <summary>The result, map and length, at the start of both reports' fields.</summary>
     private static IEnumerable<EmbedField> GameFields(GameRecord game) => new[]
     {
-        Field("Result", Outcome.Describe(game.EndReason), true),
-        Field("Map", game.Map, true),
-        Field("Length", Clock(game.DurationSeconds), true),
+        Field("Result", Outcome.Describe(game.EndReason)),
+        Field("Map", game.Map),
+        Field("Length", Clock(game.DurationSeconds)),
     };
 
-    public static string TimelineBlock(IReadOnlyList<TimelineEvent> events, int limit)
+    private static string TimelineBlock(IReadOnlyList<TimelineEvent> events, int limit)
     {
         var lines = events.Select(e => $"{Clock(e.AtSeconds)}  {e.Text}").ToList();
         const string open = "```\n", close = "```";
@@ -228,7 +183,7 @@ public static class ReportFormatter
             lines.RemoveAt(mid);
             dropped++;
         }
-        if (dropped > 0) lines.Insert(lines.Count / 2, $"… {dropped} more event{(dropped == 1 ? "" : "s")} …");
+        if (dropped > 0) lines.Insert(lines.Count / 2, $"… {Count(dropped, "more event")} …");
 
         string body = string.Join("\n", lines.Select(l => Clip(l, budget)));
         return open + (body.Length == 0 ? "Nothing happened." : body) + "\n" + close;
@@ -237,10 +192,8 @@ public static class ReportFormatter
     private static string MeetingSummary(GameRecord game)
     {
         if (game.Meetings.Count == 0) return "None";
-        int reports = game.Meetings.Count(m => m.BodyKey != null);
-        int correct = game.Meetings.Count(m => m.EjectedWasImpostor == true);
-        int wrong = game.Meetings.Count(m => m.EjectedWasImpostor == false);
-        return $"{game.Meetings.Count} ({reports} report{(reports == 1 ? "" : "s")})\n{correct} impostor{(correct == 1 ? "" : "s")} / {wrong} crew ejected";
+        int Ejected(bool impostor) => game.Meetings.Count(m => m.EjectedWasImpostor == impostor);
+        return $"{game.Meetings.Count} ({Count(game.Meetings.Count(m => m.BodyKey != null), "report")})\n{Count(Ejected(true), "impostor")} / {Ejected(false)} crew ejected";
     }
 
     private static string Mvp(GameRecord game)
@@ -250,8 +203,8 @@ public static class ReportFormatter
         return best == null ? "—" : $"{best.Label} ({Signed(best.Points)})";
     }
 
-    private static EmbedField Field(string name, string value, bool inline) =>
-        new EmbedField { Name = name, Value = Clip(string.IsNullOrWhiteSpace(value) ? "—" : value, Embed.FieldValueLimit), Inline = inline };
+    private static EmbedField Field(string name, string value) =>
+        new() { Name = name, Value = Clip(string.IsNullOrWhiteSpace(value) ? "—" : value, Embed.FieldValueLimit), Inline = true };
 
     public static string Clock(double seconds)
     {

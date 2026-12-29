@@ -150,8 +150,8 @@ public sealed partial class TournamentSession
                 RefereeMode = AutoMute?.RefereeMode ?? false,
                 MuteSpectators = AutoMute?.MuteSpectators ?? false,
                 VoiceConnected = Presence?.Connected ?? false,
-                VoiceProblem = PresenceState?.Problem,
-                VoiceWarning = PresenceState?.Warning,
+                VoiceProblem = Presence?.Problem,
+                VoiceWarning = Presence?.Warning,
                 LiveProblem = StatusProblem,
             },
             Lock = new { Available = TournamentLobbySettings != null, On = LockedSettings != null, Settings = _settings.LobbySettings },
@@ -224,7 +224,7 @@ public sealed partial class TournamentSession
     /// <summary>!hostauth on|off: the "+25" host-only mod flag, used from the next time Among Us connects.</summary>
     private void HostAuthorityCommand(string[] args)
     {
-        string arg = FirstWord(args);
+        string arg = Arg(args);
         if (arg is "on" or "off")
         {
             _state.HostAuthorityOff = arg == "off";

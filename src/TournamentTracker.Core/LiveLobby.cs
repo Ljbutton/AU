@@ -168,7 +168,7 @@ public sealed partial class TournamentSession
     public string? TalkingVoiceChannel { get; private set; }
 
     public bool IsTalking(string playerKey) =>
-        _settings.AutoMute.ShowTalking && PresenceState is { } state && DiscordIdOf(playerKey) is { } id && state.IsTalking(id);
+        _settings.AutoMute.ShowTalking && Presence is { } state && DiscordIdOf(playerKey) is { } id && state.IsTalking(id);
 
     // ---- Auto-link ---------------------------------------------------------------------
 
@@ -251,7 +251,6 @@ public sealed partial class TournamentSession
             Spectators = _tickSpectators,
             SpectatorsMuted = AutoMute is { Enabled: true, MuteSpectators: true },
             RefereeMode = AutoMute is { Enabled: true, RefereeMode: true },
-            CommandPrefix = _settings.CommandPrefix,
             Referee = ActiveRefSlotKey is { } refKey ? Players.FirstOrDefault(p => p.Key == refKey) : null,
             Emojis = _crewEmojis,
             LinkMenuId = LinkMenuWanted ? LinkMenuId : null,
@@ -281,7 +280,6 @@ public sealed partial class TournamentSession
         h.Add(AutoMute?.RefereeMode);
         h.Add(_settings.AutoMute.MuteSpectators);
         h.Add(_tickSpectators);
-        h.Add(_settings.CommandPrefix);
         h.Add(ActiveRefSlotKey);
         h.Add(_crewEmojis.Count);
         h.Add(LinkMenuWanted);

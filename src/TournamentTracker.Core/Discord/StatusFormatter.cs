@@ -28,7 +28,6 @@ public sealed class StatusInfo
 
     /// <summary>The referee ghost slot's player, shown apart from the players.</summary>
     public PlayerSnapshot? Referee { get; set; }
-    public string CommandPrefix { get; set; } = "!";
 
     /// <summary>The bot's crewmate-head emoji IDs by colour, when it has them.</summary>
     public IReadOnlyDictionary<int, string>? Emojis { get; set; }
@@ -52,35 +51,24 @@ public static class StatusFormatter
         if (s.RefereeMode && s.Phase != VoicePhase.Menu)
             sb.AppendLine("🎙️ **Referee speaking.** Everyone else is muted until the referee is done.").AppendLine();
 
-        if (s.Phase == VoicePhase.Menu)
-        {
-            sb.AppendLine("The host closed the lobby.");
-        }
-        else if (s.Players.Count == 0)
-        {
-            sb.AppendLine("Waiting for players…");
-        }
+        if (s.Phase == VoicePhase.Menu) sb.AppendLine("The host closed the lobby.");
+        else if (s.Players.Count == 0) sb.AppendLine("Waiting for players…");
         else
         {
             foreach (var p in s.Players.OrderBy(p => p.Player.ColorId))
             {
-                string who = $"**{Colors.Name(p.Player.ColorId)}** {Escape(p.Player.Name)}";
+                string who = Who(p.Player);
                 if (EmojiId(s, p.Player.ColorId) is string emoji) who = $"<:{EmojiName(p.Player.ColorId)}:{emoji}> {who}";
                 if (p.KnownDead) who = $"💀 ~~{who}~~";
-                string discord = p.DiscordUserId != null ? $"<@{p.DiscordUserId}>" : "*not linked*";
-                sb.Append(who).Append(" · ").AppendLine(discord);
+                sb.AppendLine($"{who} · {(p.DiscordUserId != null ? $"<@{p.DiscordUserId}>" : "*not linked*")}");
             }
         }
 
         if (s.Referee != null && s.Phase != VoicePhase.Menu)
-            sb.AppendLine().AppendLine($"🎥 Referee (ghost): **{Colors.Name(s.Referee.ColorId)}** {Escape(s.Referee.Name)}");
+            sb.AppendLine().AppendLine($"🎥 Referee (ghost): {Who(s.Referee)}");
 
         if (s.Spectators > 0)
-        {
-            sb.AppendLine().Append($"Spectators in voice: {s.Spectators}");
-            if (s.SpectatorsMuted) sb.Append(" (muted during games)");
-            sb.AppendLine();
-        }
+            sb.AppendLine().AppendLine($"Spectators in voice: {s.Spectators}{(s.SpectatorsMuted ? " (muted during games)" : "")}");
 
         int linked = s.Players.Count(p => p.DiscordUserId != null);
         var footer = new List<string>();
@@ -90,34 +78,22 @@ public static class StatusFormatter
         if (s.Phase != VoicePhase.Menu && linked < s.Players.Count)
             footer.Add(menu ? "Not linked? Pick your colour below (or type /link)" : "Not linked? Type /link and your in-game name or colour");
 
-        return new WebhookMessage
+        var message = ReportFormatter.Message(new Embed
         {
-            Username = ReportFormatter.BotName,
-            Embeds = new List<Embed>
-            {
-                new Embed
-                {
-                    Title = (s.Label.Length > 0 ? s.Label + " — " : "") + (s.Round > 0 && s.Phase != VoicePhase.Menu ? $"Round {s.Round} · " : "") + Title(s.Phase),
-                    Color = Color(s.Phase),
-                    Description = ReportFormatter.Clip(sb.ToString().TrimEnd(), Embed.DescriptionLimit),
-                    Footer = footer.Count > 0 ? new EmbedFooter { Text = string.Join(" · ", footer) } : null,
-                },
-            },
-            Components = menu ? LinkMenu(s) : null,
-        };
+            Title = (s.Label.Length > 0 ? s.Label + " — " : "") + (s.Round > 0 && s.Phase != VoicePhase.Menu ? $"Round {s.Round} · " : "") + Title(s.Phase),
+            Color = Color(s.Phase),
+            Description = ReportFormatter.Clip(sb.ToString().TrimEnd(), Embed.DescriptionLimit),
+            Footer = footer.Count > 0 ? new EmbedFooter { Text = string.Join(" · ", footer) } : null,
+        });
+        if (menu) message.Components = LinkMenu(s);
+        return message;
     }
 
     /// <summary>A region's short name: "NA" for North America, "EU" for Europe; others as they are.</summary>
     public static string ShortServer(string? region)
     {
         string r = (region ?? "").Trim();
-        switch (r.ToLowerInvariant())
-        {
-            case "north america": return "NA";
-            case "europe": return "EU";
-            case "asia": return "Asia";
-            default: return r;
-        }
+        return r.ToLowerInvariant() switch { "north america" => "NA", "europe" => "EU", "asia" => "Asia", _ => r };
     }
 
     /// <summary>The emoji name for a colour's crewmate head, e.g. "tt_red".</summary>
@@ -135,17 +111,17 @@ public static class StatusFormatter
         // One option per colour: Discord turns down a menu with two options of the same value
         // (two players read as the same colour, e.g. while one's outfit hasn't loaded). The first
         // is kept, the same player picking that colour links to.
-        var options = s.Players.OrderBy(p => p.Player.ColorId).GroupBy(p => p.Player.ColorId).Select(g => g.First()).Take(24).Select(p =>
+        var options = s.Players.OrderBy(p => p.Player.ColorId).DistinctBy(p => p.Player.ColorId).Take(24).Select(p =>
         {
+            int color = p.Player.ColorId;
             string name = p.Player.Name.Length > 60 ? p.Player.Name.Substring(0, 60) : p.Player.Name;
-            var option = new Dictionary<string, object>
+            return new
             {
-                ["label"] = Colors.Name(p.Player.ColorId),
-                ["value"] = p.Player.ColorId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                ["description"] = name + (p.DiscordUserId != null ? " · linked" : ""),
+                label = Colors.Name(color),
+                value = color.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                description = name + (p.DiscordUserId != null ? " · linked" : ""),
+                emoji = EmojiId(s, color) is string emoji ? new { id = emoji, name = EmojiName(color) } : null,   // left out when null
             };
-            if (EmojiId(s, p.Player.ColorId) is string emoji) option["emoji"] = new { id = emoji, name = EmojiName(p.Player.ColorId) };
-            return (object)option;
         }).ToList();
         return new List<object>
         {
@@ -177,6 +153,6 @@ public static class StatusFormatter
         _ => 0x6B7280,
     };
 
-    private static string Escape(string s) =>
-        s.Replace("\\", "\\\\").Replace("*", "\\*").Replace("_", "\\_").Replace("~", "\\~").Replace("`", "'").Replace("|", "\\|");
+    private static string Who(PlayerSnapshot p) =>
+        $"**{Colors.Name(p.ColorId)}** " + ReportFormatter.Escape(p.Name.Replace("\\", "\\\\")).Replace("|", "\\|");
 }

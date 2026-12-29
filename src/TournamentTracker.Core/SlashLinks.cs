@@ -209,9 +209,9 @@ public sealed partial class TournamentSession
         _pendingForApp = finished.Task;
         Task.Run(async () =>
         {
-            IReadOnlyList<GuildMember> found;
+            IReadOnlyList<VoiceMember> found;
             try { found = await _rest.SearchMembersAsync(token, guild, query).ConfigureAwait(false); }
-            catch (Exception) { found = Array.Empty<GuildMember>(); }
+            catch (Exception) { found = Array.Empty<VoiceMember>(); }
             _mainThread.Enqueue(() =>
             {
                 _answeringApp = true;
@@ -221,7 +221,7 @@ public sealed partial class TournamentSession
         });
     }
 
-    private void FinishLink(PlayerSnapshot player, string query, IReadOnlyList<GuildMember> found)
+    private void FinishLink(PlayerSnapshot player, string query, IReadOnlyList<VoiceMember> found)
     {
         // An exact username or nickname wins; otherwise it has to be the only match.
         var exact = found.Where(m => m.Username.Same(query) || m.Nick.Same(query) || m.GlobalName.Same(query)).ToList();
@@ -230,7 +230,7 @@ public sealed partial class TournamentSession
         else if (picks.Count > 1) Reply($"More than one person matches @{query}: {string.Join(", ", found.Take(5).Select(m => "@" + m.Username))}. Type more of the name.");
         else
         {
-            string was = Link(player, picks[0].Id, picks[0].Username);
+            string was = Link(player, picks[0].UserId, picks[0].Username);
             Reply($"Linked {player} to @{picks[0].Username}{was}.");   // the host's own button: answered to The Button
         }
     }

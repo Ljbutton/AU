@@ -22,7 +22,7 @@ public sealed partial class TournamentSession
 
     private void OverlayCommand(string[] args)
     {
-        string arg = FirstWord(args);
+        string arg = Arg(args);
         if (arg == "on") StartOverlay();
         else if (arg == "off")
         {

@@ -45,7 +45,7 @@ public sealed partial class TournamentSession
             Reply("No tournament settings to lock: they come with a tournament or preliminary setup code.");
             return;
         }
-        string arg = FirstWord(args);
+        string arg = Arg(args);
         if (arg is "on" or "off") _lockOn = arg == "on";
         _lockNoticed = false;
         Reply(_lockOn

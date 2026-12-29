@@ -34,7 +34,7 @@ public sealed partial class TournamentSession : IDisposable
     private Task _postChain = Task.CompletedTask;
 
     public TournamentSession(TrackerSettings settings, string dataDir, ILog log,
-        HttpClient? http = null, Func<DateTime>? clock = null, IVoiceApi? voiceApi = null, IVoicePresence? presence = null,
+        HttpClient? http = null, Func<DateTime>? clock = null, IVoiceApi? voiceApi = null, VoicePresenceState? presence = null,
         Setup.SetupCode? setup = null)
     {
         // A setup code overrides the settings file; applied on a copy so the caller's object stays as it was.
@@ -88,14 +88,11 @@ public sealed partial class TournamentSession : IDisposable
                 _gateway = new ButtonGateway(dataDir, mute.BotTokens[0], mute.GuildId, listen, log);
                 _gateway.ButtonChanged += open => _mainThread.Enqueue(() => ButtonChanged(open));
                 _gateway.Start();
-                Presence = _gateway;
+                Presence = _gateway.State;
             }
-            if (PresenceState is { } state)
-            {
-                state.MessageCreated += OnChannelMessage;
-                state.InteractionCreated += OnInteraction;
-                state.Ready += OnGatewayReady;
-            }
+            Presence.MessageCreated += OnChannelMessage;
+            Presence.InteractionCreated += OnInteraction;
+            Presence.Ready += OnGatewayReady;
         }
         else if (mute.Enabled)
         {
@@ -121,7 +118,7 @@ public sealed partial class TournamentSession : IDisposable
     public LinkRegistry Links { get; }
     public GameTracker Tracker { get; }
     public AutoMuteController? AutoMute { get; }
-    public IVoicePresence? Presence { get; }
+    public VoicePresenceState? Presence { get; }
 
     /// <summary>The shared results channel, when several hosts share one leaderboard.</summary>
     public SharedResults? Shared { get; }
@@ -130,9 +127,6 @@ public sealed partial class TournamentSession : IDisposable
     public SharedLoad? Combined { get; private set; }
 
     private readonly ButtonGateway? _gateway;
-
-    /// <summary>What the bot knows of the server's voice channels (null: automute isn't set up).</summary>
-    private VoicePresenceState? PresenceState => Presence as VoicePresenceState ?? _gateway?.State;
 
     private bool InTournament => _settings.Mode == TrackerMode.Tournament;
 
@@ -446,9 +440,6 @@ public sealed partial class TournamentSession : IDisposable
 
     /// <summary>How the host does something, for messages: the button in The Button ("press Void in The Button").</summary>
     private static string HowTo(string button) => $"press {button} in The Button";
-
-    /// <summary>A command's first word ("on", "off"…) in lower case, or "".</summary>
-    private static string FirstWord(string[] args) => args.FirstOrDefault()?.ToLowerInvariant() ?? "";
 
     /// <param name="isPublic">For the whole lobby's chat (when PublicChat is on), not just the host's.</param>
     private void Reply(string text, bool isPublic = false)

@@ -256,7 +256,7 @@ public sealed partial class TournamentSession
             Reply("Safe mode isn't set up: the mod hasn't checked the game's version.");
             return;
         }
-        string arg = FirstWord(args);
+        string arg = Arg(args);
         string version = safe.GameVersion ?? "this version";
         if (arg == "off")
         {

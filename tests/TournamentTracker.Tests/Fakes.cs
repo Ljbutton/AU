@@ -83,12 +83,20 @@ public sealed class FakeVoiceApi : IVoiceApi
     public Func<string, VoiceState, DiscordResult>? Respond { get; set; }
     public TimeSpan Latency { get; set; } = TimeSpan.Zero;
 
-    public async Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, VoiceState state, CancellationToken ct)
+    public async Task<DiscordResult> SetVoiceStateAsync(string botToken, string userId, Func<VoiceState> wanted, CancellationToken ct)
     {
+        var state = wanted();
         if (Latency > TimeSpan.Zero) await Task.Delay(Latency, ct);
         Calls.Enqueue((botToken, userId, state));
         return Respond?.Invoke(userId, state) ?? new DiscordResult { Ok = true, Status = 204 };
     }
+}
+
+public static class RestTestExtensions
+{
+    /// <summary>A mute whose state is known from the start.</summary>
+    public static Task<DiscordResult> SetVoiceStateAsync(this DiscordRest rest, string botToken, string guildId, string userId, bool mute, bool deaf) =>
+        rest.SetVoiceStateAsync(botToken, guildId, userId, () => (mute, deaf), "Among Us automute");
 }
 
 /// <summary>A log that keeps every line, for tests that check what was logged.</summary>

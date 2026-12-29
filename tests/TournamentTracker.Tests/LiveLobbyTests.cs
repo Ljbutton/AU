@@ -86,11 +86,11 @@ public class VoicePresenceTests
 
         using var gateway = new VoiceGateway("tok", "g1", NullLog.Instance, $"ws://127.0.0.1:{port}/");
         gateway.Start();
-        await Wait.Until(() => gateway.Connected && gateway.Members.Count == 1 && heartbeat, 5000);
+        await Wait.Until(() => gateway.State.Connected && gateway.State.Members.Count == 1 && heartbeat, 5000);
 
         Assert.Equal("tok", identify.GetProperty("d").GetProperty("token").GetString());
         Assert.Equal(129, identify.GetProperty("d").GetProperty("intents").GetInt32());   // GUILDS | GUILD_VOICE_STATES
-        Assert.Equal("alice", gateway.Members[0].Username);
+        Assert.Equal("alice", gateway.State.Members[0].Username);
         await server;
     }
 }
@@ -116,7 +116,7 @@ public class GatewayProblemTests
         gateway.Start();
         await Wait.Until(() => gateway.State.Problem != null, 5000);
         Assert.StartsWith("Discord turned down the bot's token", gateway.State.Problem);
-        Assert.False(gateway.Connected);
+        Assert.False(gateway.State.Connected);
         await server;
     }
 }

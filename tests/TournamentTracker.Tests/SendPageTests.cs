@@ -13,6 +13,6 @@ public class SendPageTests
         Assert.Contains($"const PROTOCOL={FeedProtocol.Version};", SendPage.Html);
         Assert.Contains("v:PROTOCOL,type:'voice'", SendPage.Html);
         Assert.Contains("v:PROTOCOL,type:'health'", SendPage.Html);
-        Assert.Contains(FeedProtocol.CommandPattern, SendPage.Html);
+        Assert.Contains("^spec [a-z]+( [a-z0-9.]+)?$", SendPage.Html);
     }
 }

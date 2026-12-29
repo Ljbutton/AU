@@ -133,7 +133,7 @@ public sealed partial class TournamentSession
 
     private void SetupCommand(string[] args)
     {
-        string arg = FirstWord(args);
+        string arg = Arg(args);
         if (Tracker.InGame)
         {
             _reloadAfterGame |= arg == "reload";

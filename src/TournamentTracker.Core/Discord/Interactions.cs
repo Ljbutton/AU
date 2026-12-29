@@ -35,8 +35,8 @@ public sealed class Interaction
     /// <summary>Reads an INTERACTION_CREATE payload: a slash command or a menu pick, in a server. Null otherwise.</summary>
     public static Interaction? Parse(JsonElement d)
     {
-        int type = Int(d, "type");
-        if ((type != 2 && type != 3) || !d.TryGetProperty("data", out var data)) return null;
+        int? type = d.Int("type");
+        if (type is not (2 or 3) || !d.TryGetProperty("data", out var data)) return null;
         if (!d.TryGetProperty("member", out var member) || !member.TryGetProperty("user", out var user)) return null;
         var i = new Interaction
         {
@@ -50,13 +50,10 @@ public sealed class Interaction
             UserName = member.Str("nick") ?? user.Str("global_name") ?? user.Str("username") ?? "",
         };
         if (ulong.TryParse(member.Str("permissions"), out var perms)) i.Permissions = perms;
-        if (data.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array)
-            foreach (var v in values.EnumerateArray())
-                if (v.ValueKind == JsonValueKind.String) i.Values.Add(v.GetString() ?? "");
-        if (data.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Array)
-            foreach (var o in options.EnumerateArray())
-                if (o.Str("name") is string name && o.TryGetProperty("value", out var v))
-                    i.Options[name] = v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ToString();
+        i.Values.AddRange(data.Items("values").Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()!));
+        foreach (var o in data.Items("options"))
+            if (o.Str("name") is string name && o.TryGetProperty("value", out var v))
+                i.Options[name] = v.ToString();
         if (data.TryGetProperty("resolved", out var resolved))
         {
             if (resolved.TryGetProperty("users", out var users))
@@ -68,9 +65,6 @@ public sealed class Interaction
         }
         return i.Id.Length > 0 && i.Token.Length > 0 ? i : null;
     }
-
-    private static int Int(JsonElement e, string name) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : -1;
 }
 
 /// <summary>The server's slash commands for linking Among Us players to Discord accounts.</summary>

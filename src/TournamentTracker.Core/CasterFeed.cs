@@ -55,7 +55,7 @@ public sealed partial class TournamentSession
             Reply("Sending your game to the caster needs a bot and the private results channel (Red Alert channel) in the setup code.");
             return;
         }
-        string arg = FirstWord(args);
+        string arg = Arg(args);
         if (arg == "on") EnsureFeedId();
         if (arg is "on" or "off")
         {
