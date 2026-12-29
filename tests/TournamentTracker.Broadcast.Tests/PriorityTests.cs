@@ -244,7 +244,7 @@ public class PriorityTests : IDisposable
             Assert.Contains(tier, tiers);
 
         // A lobby whose host drops goes offline; the others keep going.
-        sim.SetOffline("SIM-2", true);
+        Assert.True(sim.Fail("SIM-2", "crash", _clock.Now));
         _clock.Advance(10);
         foreach (var json in sim.Advance(_clock.Now)) _board.Apply(json);
         Assert.False(Rank("SIM-2").Online);
