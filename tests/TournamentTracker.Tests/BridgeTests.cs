@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.Discord;
 using Xunit;

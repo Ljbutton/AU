@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
 using Xunit;

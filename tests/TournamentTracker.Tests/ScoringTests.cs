@@ -1,4 +1,3 @@
-using System.Linq;
 using TournamentTracker.Stats;
 using Xunit;
 

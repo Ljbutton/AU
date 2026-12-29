@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Net;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.App.Broadcast;
 using TournamentTracker.Setup;

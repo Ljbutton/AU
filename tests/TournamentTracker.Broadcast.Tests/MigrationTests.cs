@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TournamentTracker.App.Broadcast;
 using TournamentTracker.Setup;
 using Xunit;

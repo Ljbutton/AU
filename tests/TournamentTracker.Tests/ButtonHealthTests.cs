@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.Control;
 using Xunit;

@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.Discord;
 using TournamentTracker.Setup;

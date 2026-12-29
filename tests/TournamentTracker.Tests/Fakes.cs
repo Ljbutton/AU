@@ -1,7 +1,5 @@
-using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
 using TournamentTracker.Control;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
@@ -49,7 +47,7 @@ public static class Players
 
 public sealed class FakeClock
 {
-    public DateTime Now { get; set; } = new DateTime(2026, 9, 1, 18, 0, 0, DateTimeKind.Utc);
+    public DateTime Now { get; set; } = new(2026, 9, 1, 18, 0, 0, DateTimeKind.Utc);
     public void Advance(double seconds) => Now = Now.AddSeconds(seconds);
 }
 

@@ -1,13 +1,13 @@
-namespace TournamentTracker.Overlay
+namespace TournamentTracker.Overlay;
+
+/// <summary>
+/// The OBS browser-source page. Transparent background; pick panels with
+/// ?show=players,standings,feed and add &amp;full=1 for roles, kills and tasks (delayed
+/// streams only: it gives the game away to anyone watching live).
+/// </summary>
+public static class OverlayPage
 {
-    /// <summary>
-    /// The OBS browser-source page. Transparent background; pick panels with
-    /// ?show=players,standings,feed and add &amp;full=1 for roles, kills and tasks (delayed
-    /// streams only: it gives the game away to anyone watching live).
-    /// </summary>
-    public static class OverlayPage
-    {
-        public const string Html = @"<!doctype html>
+    public const string Html = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Tournament overlay</title>
 <style>
 :root{--panel:rgba(12,16,22,.78);--line:rgba(255,255,255,.12);--fg:#f3f5f7;--muted:#9aa6b2;--imp:#ff5a4e;--good:#4ade80;--accent:#5eead4}
@@ -69,5 +69,4 @@ async function tick(){
 }
 tick();setInterval(tick,1000);
 </script></body></html>";
-    }
 }

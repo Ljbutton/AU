@@ -1,14 +1,14 @@
-namespace TournamentTracker.App
+namespace TournamentTracker.App;
+
+/// <summary>
+/// The caster's OBS pages for the hosts' game video (sent through VDO.Ninja):
+/// "/video" is the lobby being cast, full frame, switching the moment another lobby is
+/// picked (every lobby stays connected in the background so there's no wait), and
+/// "/multiview" is every lobby at once, RedZone style. Both read "/feeds".
+/// </summary>
+public static class CasterPages
 {
-    /// <summary>
-    /// The caster's OBS pages for the hosts' game video (sent through VDO.Ninja):
-    /// "/video" is the lobby being cast, full frame, switching the moment another lobby is
-    /// picked (every lobby stays connected in the background so there's no wait), and
-    /// "/multiview" is every lobby at once, RedZone style. Both read "/feeds".
-    /// </summary>
-    public static class CasterPages
-    {
-        private const string Head = @"<!doctype html>
+    private const string Head = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Caster video</title>
 <style>
 :root{--bg:#0b0e13;--fg:#f3f5f7;--muted:#9aa6b2;--line:rgba(255,255,255,.14);--accent:#5eead4;--hot:#ff5a4e}
@@ -20,11 +20,11 @@ iframe{border:0;width:100%;height:100%;display:block;background:#000}
 [hidden]{display:none!important}
 </style>";
 
-        /// <summary>
-        /// The lobby being cast, full frame, with its game sound. OBS Browser source 1920×1080
-        /// (tick "Control audio via OBS" to mix it). ?sound=0 for picture only.
-        /// </summary>
-        public const string Video = Head + @"
+    /// <summary>
+    /// The lobby being cast, full frame, with its game sound. OBS Browser source 1920×1080
+    /// (tick "Control audio via OBS" to mix it). ?sound=0 for picture only.
+    /// </summary>
+    public const string Video = Head + @"
 <style>
 .frame{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .15s}
 .frame.on{opacity:1}
@@ -63,8 +63,8 @@ tick();setInterval(tick,700);
 const soundOn=new URLSearchParams(location.search).get('sound')!=='0';
 </script>" + Sound;
 
-        /// <summary>Every lobby at once, silent (?sound=1 plays the lobby on air). OBS Browser source 1920×1080.</summary>
-        public const string Multiview = Head + @"
+    /// <summary>Every lobby at once, silent (?sound=1 plays the lobby on air). OBS Browser source 1920×1080.</summary>
+    public const string Multiview = Head + @"
 <style>
 .grid{display:grid;gap:6px;padding:6px;height:100%}
 .tile{position:relative;border:3px solid var(--line);border-radius:10px;overflow:hidden;background:#000;min-height:0}
@@ -118,8 +118,8 @@ tick();setInterval(tick,1000);
 const soundOn=new URLSearchParams(location.search).get('sound')==='1';
 </script>" + Sound;
 
-        /// <summary>The cast lobby's game sound in a hidden frame (while the page's soundOn says so), for the video and multiview pages.</summary>
-        private const string Sound = @"
+    /// <summary>The cast lobby's game sound in a hidden frame (while the page's soundOn says so), for the video and multiview pages.</summary>
+    private const string Sound = @"
 <script>
 let soundFrame=null;
 function playSound(d){
@@ -133,12 +133,12 @@ function playSound(d){
   document.body.appendChild(soundFrame);
 }
 </script></body></html>";
-    
-        /// <summary>
-        /// A stand-in for a lobby's voice in simulation mode (?lobby=LJ): soft blips at a pitch of
-        /// its own, so in OBS you can hear the voice follow the picture without real games.
-        /// </summary>
-        public const string SimVoice = @"<!doctype html>
+
+    /// <summary>
+    /// A stand-in for a lobby's voice in simulation mode (?lobby=LJ): soft blips at a pitch of
+    /// its own, so in OBS you can hear the voice follow the picture without real games.
+    /// </summary>
+    public const string SimVoice = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Simulated lobby voice</title></head><body style=""margin:0;background:transparent"">
 <script>
 const lobby=new URLSearchParams(location.search).get('lobby')||'?';
@@ -154,11 +154,11 @@ function blip(){
 setInterval(()=>{ if(ctx.state!=='running')ctx.resume(); if(Math.random()<0.6)blip(); },400);
 </script></body></html>";
 
-        /// <summary>
-        /// A stand-in for a lobby's video in simulation mode (?lobby=LJ): big lobby name, a clock
-        /// and moving crewmates, so switching in OBS can be checked without real games.
-        /// </summary>
-        public const string SimFeed = @"<!doctype html>
+    /// <summary>
+    /// A stand-in for a lobby's video in simulation mode (?lobby=LJ): big lobby name, a clock
+    /// and moving crewmates, so switching in OBS can be checked without real games.
+    /// </summary>
+    public const string SimFeed = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Simulated lobby</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#05070b;color:#fff;font:700 16px ""Segoe UI"",system-ui,sans-serif}
@@ -177,12 +177,12 @@ function f(){for(const o of dots){o.x+=o.vx;o.y+=o.vy;if(o.x<0||o.x>1850)o.vx*=-
 document.getElementById('t').textContent='SIMULATED · '+new Date().toLocaleTimeString();requestAnimationFrame(f);}
 f();
 </script></body></html>";
-    
-        /// <summary>
-        /// The REPLAY tag over replays in OBS (TT Replay scene, transparent): a pulsing REPLAY badge
-        /// and what happened. Reads /replaynow.
-        /// </summary>
-        public const string ReplayTag = @"<!doctype html>
+
+    /// <summary>
+    /// The REPLAY tag over replays in OBS (TT Replay scene, transparent): a pulsing REPLAY badge
+    /// and what happened. Reads /replaynow.
+    /// </summary>
+    public const string ReplayTag = @"<!doctype html>
 <html><head><meta charset=""utf-8""><title>Replay tag</title>
 <style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:700 34px/1.2 ""Segoe UI"",system-ui,sans-serif;color:#fff}
@@ -229,5 +229,4 @@ async function tick(){
 }
 tick();setInterval(tick,400);
 </script></body></html>";
-    }
 }

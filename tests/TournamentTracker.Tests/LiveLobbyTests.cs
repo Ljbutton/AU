@@ -1,7 +1,5 @@
 using System.Net;
 using System.Net.WebSockets;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.Discord;
 using TournamentTracker.Stats;
 using TournamentTracker.Voice;

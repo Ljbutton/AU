@@ -59,10 +59,7 @@ public class AutoMuteTests : IDisposable
         _controller.Update(phase, players ?? _players, spectators);
     }
 
-    private async Task Settle()
-    {
-        Assert.True(await _dispatcher.WaitIdleAsync(TimeSpan.FromSeconds(3)));
-    }
+    private async Task Settle() => Assert.True(await _dispatcher.WaitIdleAsync(TimeSpan.FromSeconds(3)));
 
     [Fact]
     public async Task Follows_the_game_through_its_phases()

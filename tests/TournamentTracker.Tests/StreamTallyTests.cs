@@ -1,6 +1,4 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using Xunit;
 using static TournamentTracker.Tests.ButtonApp;
@@ -16,7 +14,7 @@ public class StreamTallyTests : IDisposable
     private readonly TempDir _dir = new();
     public void Dispose() => _dir.Dispose();
 
-    private static readonly DateTime T0 = new DateTime(2026, 10, 20, 18, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime T0 = new(2026, 10, 20, 18, 0, 0, DateTimeKind.Utc);
 
     private static JsonElement? View(StreamTally t, DateTime now) => t.View(now) is { } v ? JsonSerializer.SerializeToElement(v, TestJson.Camel) : null;
 

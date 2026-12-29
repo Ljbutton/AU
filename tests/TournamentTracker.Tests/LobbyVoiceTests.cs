@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.App.Voice;
 using TournamentTracker.Discord;

@@ -1,5 +1,3 @@
-using System.IO;
-using System.Net.Http;
 using TournamentTracker.Discord;
 using TournamentTracker.Voice;
 using Xunit;

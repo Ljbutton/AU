@@ -1,6 +1,4 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using TournamentTracker.App;
 using TournamentTracker.App.Voice;
 using TournamentTracker.Control;

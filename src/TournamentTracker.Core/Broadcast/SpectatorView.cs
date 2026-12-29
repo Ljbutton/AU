@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using TournamentTracker.Broadcast;
 using TournamentTracker.PlayerCam;
 
@@ -53,13 +50,13 @@ namespace TournamentTracker
 {
     public sealed partial class TournamentSession
     {
-        public SpectatorSettings Spectator { get; private set; } = new SpectatorSettings();
+        public SpectatorSettings Spectator { get; private set; } = new();
         /// <summary>The player camera's pictures on their way to The Button.</summary>
-        public PlayerCamFeed Cam { get; } = new PlayerCamFeed();
+        public PlayerCamFeed Cam { get; } = new();
         private byte? _camOn;
         private DateTime _camSince;
-        private readonly Dictionary<byte, DateTime> _lastActive = new Dictionary<byte, DateTime>();
-        private readonly Dictionary<(string, byte, byte), DateTime> _witnessed = new Dictionary<(string, byte, byte), DateTime>();
+        private readonly Dictionary<byte, DateTime> _lastActive = new();
+        private readonly Dictionary<(string, byte, byte), DateTime> _witnessed = new();
 
         /// <summary>True when this game is the spectator: the host, playing as the referee ghost.</summary>
         /// <remarks>Never in safe mode: the referee slot is off then, and the host plays as an ordinary player.</remarks>
