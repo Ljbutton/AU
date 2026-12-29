@@ -49,7 +49,7 @@ public sealed class ObsClient : IAsyncDisposable
     public bool Connected => _ws.State == WebSocketState.Open;
 
     /// <summary>Connects and identifies (with the password if OBS asks for one).</summary>
-    public static async Task<ObsClient> ConnectAsync(string host, int port, string? password, TimeSpan timeout)
+    public static async Task<ObsClient> ConnectAsync(string host, int port, string password, TimeSpan timeout)
     {
         var c = new ObsClient();
         using var cts = new CancellationTokenSource(timeout);
@@ -64,7 +64,7 @@ public sealed class ObsClient : IAsyncDisposable
             var identify = new Dictionary<string, object> { ["rpcVersion"] = 1, ["eventSubscriptions"] = Subscriptions };
             if (d.TryGetProperty("authentication", out var auth))
             {
-                if (string.IsNullOrEmpty(password)) throw new UnauthorizedAccessException("OBS wants a password: it's in OBS under Tools → WebSocket Server Settings → Show Connect Info.");
+                if (password.Length == 0) throw new UnauthorizedAccessException("OBS wants a password: it's in OBS under Tools → WebSocket Server Settings → Show Connect Info.");
                 identify["authentication"] = Auth(password, auth.GetProperty("salt").GetString()!, auth.GetProperty("challenge").GetString()!);
             }
             await c.SendRawAsync(new { op = 1, d = identify }, cts.Token).ConfigureAwait(false);

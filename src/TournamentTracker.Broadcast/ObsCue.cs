@@ -43,16 +43,16 @@ public sealed partial class ObsDirector
     /// <summary>The lobby's own voice link (live: no broadcast delay), or null when it sends none.</summary>
     private string? CueLink(string lobby)
     {
-        if (!_desk.Simulating && CasterDesk.IsSimLobby(lobby)) return null;
-        var feeds = VoiceFeeds?.Invoke();
-        if (feeds == null) return null;
-        foreach (var (l, url) in feeds) if (l.Same(lobby)) return url;
-        return null;
+        if (LeftOver(lobby)) return null;
+        return VoiceFeeds?.Invoke().FirstOrDefault(f => f.Lobby.Same(lobby)).Url;
     }
+
+    /// <summary>What's known of the source goes: made (or found) again when a lobby goes on.</summary>
+    private void DropCue() { _cueName = null; _cueUrl = null; CueHeard = null; }
 
     private void ForgetCue()
     {
-        _cueName = null; _cueUrl = null; CueHeard = null;
+        DropCue();
         _desktopRead = false;
         _cueChecked = false;
         _cueWanted = "\u0000";
@@ -62,27 +62,16 @@ public sealed partial class ObsDirector
     /// A TT Cue already in OBS when Red Alert connects (from before a restart) is muted, so it can't go on
     /// playing an old lobby in the headphones. Looked at once per connection, by the voice upkeep.
     /// </summary>
-    private async Task SilenceOldCueAsync(ObsClient obs, ICollection<string> inputs)
+    private async Task SilenceOldCueAsync(ObsClient obs, HashSet<string> inputs)
     {
         if (_cueChecked || !_cueGate.Wait(0)) return;
         try
         {
             _cueChecked = true;
             string name = Live(CueSource);
-            if (_cueName == null && inputs.Contains(name))
-                await obs.RequestAsync("SetInputMute", new { inputName = name, inputMuted = true }).ConfigureAwait(false);
+            if (_cueName == null && inputs.Contains(name)) await TryAsync(obs.MuteAsync(name, true)).ConfigureAwait(false);
         }
-        catch (ObsException) { }
         finally { _cueGate.Release(); }
-    }
-
-    /// <summary>The cue source was removed or renamed in OBS: made again at the next look.</summary>
-    private void CueGone(JsonElement data)
-    {
-        var name = _cueName;
-        if (name == null || data.ValueKind != JsonValueKind.Object) return;
-        foreach (var p in new[] { "inputName", "oldInputName" })
-            if (data.TryGetProperty(p, out var n) && n.ValueKind == JsonValueKind.String && n.GetString() == name) { _cueName = null; _cueUrl = null; CueHeard = null; QueueCue(force: true); return; }
     }
 
     /// <summary>
@@ -99,24 +88,25 @@ public sealed partial class ObsDirector
             await _cueGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                await obs.RequestAsync("SetInputMute", new { inputName = name, inputMuted = true }).ConfigureAwait(false);
-                await obs.RequestAsync("SetInputAudioMonitorType", new { inputName = name, monitorType = MonitorOnly }).ConfigureAwait(false);
+                await obs.MuteAsync(name, true).ConfigureAwait(false);
+                await MonitorOnlyAsync(obs, name).ConfigureAwait(false);
                 _cueUrl = null;         // the next look puts the lobby back the safe way (Monitor Only, link, unmuted)
             }
-            catch (Exception) { _cueName = null; _cueUrl = null; CueHeard = null; }
+            catch (Exception) { DropCue(); }
             finally { _cueGate.Release(); }
-            QueueCue(true);
+            CueSoon();
         });
     }
 
-    /// <summary>The desk changed (Preview among it): the headphones follow, when what they should play changed.</summary>
-    private void QueueCue() => QueueCue(false);
+    private static Task MonitorOnlyAsync(ObsClient obs, string cue) =>
+        obs.RequestAsync("SetInputAudioMonitorType", new { inputName = cue, monitorType = MonitorOnly });
 
-    private void QueueCue(bool force)
+    /// <summary>The desk changed (Preview among it): the headphones follow, when what they should play changed.</summary>
+    private void QueueCue() { if (!CueWant().Same(_cueWanted)) CueSoon(); }
+
+    private void CueSoon()
     {
-        if (_obs == null) return;
-        if (!force && CueWant().Same(_cueWanted)) return;
-        if (Interlocked.Exchange(ref _cueQueued, 1) == 1) return;
+        if (_obs == null || Interlocked.Exchange(ref _cueQueued, 1) == 1) return;
         _ = Task.Run(async () =>
         {
             Volatile.Write(ref _cueQueued, 0);
@@ -135,15 +125,13 @@ public sealed partial class ObsDirector
         await _cueGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            string? want = CueWant();
-            _cueWanted = want;
+            string? want = _cueWanted = CueWant();
             string? url = want == null ? null : CueLink(want);
             string? problem = want != null && url == null ? $"{want} sends no lobby voice: there's nothing to hear." : null;
             if (url != null)
             {
                 if (!_desktopRead) await ReadDesktopAudioAsync(obs).ConfigureAwait(false);
-                var on = DesktopAudioOn;
-                if (on.Count > 0)
+                if (DesktopAudioOn is { Count: > 0 } on)
                 {
                     problem = $"Hear Preview waits while {string.Join(", ", on)} is capturing: it could carry your headphones to the stream. Mute Desktop Audio.";
                     url = null;
@@ -153,22 +141,20 @@ public sealed partial class ObsDirector
             if (url == _cueUrl && (url == null || _cueName != null)) return;
             if (url == null)
             {
-                var name = _cueName;
-                if (name != null)
+                if (_cueName is { } name)
                 {
-                    await obs.RequestAsync("SetInputMute", new { inputName = name, inputMuted = true }).ConfigureAwait(false);
-                    await obs.RequestAsync("SetInputSettings", new { inputName = name, inputSettings = new { url = "about:blank" } }).ConfigureAwait(false);
+                    await obs.MuteAsync(name, true).ConfigureAwait(false);
+                    await obs.SetInputAsync(name, new { url = "about:blank" }).ConfigureAwait(false);
                 }
                 _cueUrl = null;
                 CueHeard = null;
                 return;
             }
-            string cue = _cueName ?? await MakeCueAsync(obs).ConfigureAwait(false);
-            _cueName = cue;
+            string cue = _cueName ??= await MakeCueAsync(obs).ConfigureAwait(false);
             // Monitor Only, said again each time it goes on: never on stream, whatever was set by hand in OBS.
-            await obs.RequestAsync("SetInputAudioMonitorType", new { inputName = cue, monitorType = MonitorOnly }).ConfigureAwait(false);
-            await obs.RequestAsync("SetInputSettings", new { inputName = cue, inputSettings = new { url } }).ConfigureAwait(false);
-            await obs.RequestAsync("SetInputMute", new { inputName = cue, inputMuted = false }).ConfigureAwait(false);
+            await MonitorOnlyAsync(obs, cue).ConfigureAwait(false);
+            await obs.SetInputAsync(cue, new { url }).ConfigureAwait(false);
+            await obs.MuteAsync(cue, false).ConfigureAwait(false);
             _cueUrl = url;
             CueHeard = want;
         }
@@ -176,7 +162,7 @@ public sealed partial class ObsDirector
         {
             // OBS said no (or the source is gone): looked at again, and made again if need be, next time.
             CueProblem = "Hear Preview: " + e.Message;
-            _cueName = null; _cueUrl = null; CueHeard = null;
+            DropCue();
         }
         finally { _cueGate.Release(); }
     }
@@ -190,20 +176,15 @@ public sealed partial class ObsDirector
         await _busy.WaitAsync().ConfigureAwait(false);
         try
         {
-            var inputs = await InputNamesAsync(obs).ConfigureAwait(false);
-            var have = await SceneNamesAsync(obs).ConfigureAwait(false);
-            var scenes = Settings.Scenes.Values.Concat(new[] { Settings.Replay.Scene }).Where(have.Contains).ToList();
-            string current = Live(CueSource);
-            var (name, ids, added) = await EnsureInputAsync(obs, CueSource, current, scenes, inputs, "browser_source",
-                new { url = "about:blank", width = 64, height = 64, reroute_audio = true, shutdown = false, restart_when_active = false },
-                enabled: true).ConfigureAwait(false);
-            if (name != current) Renamed(CueSource, name);
-            await obs.RequestAsync("SetInputMute", new { inputName = name, inputMuted = true }).ConfigureAwait(false);
-            await obs.RequestAsync("SetInputAudioMonitorType", new { inputName = name, monitorType = MonitorOnly }).ConfigureAwait(false);
+            var inputs = await obs.InputNamesAsync().ConfigureAwait(false);
+            var scenes = await ScenesAsync(obs).ConfigureAwait(false);
+            var (name, items, added) = await EnsureOwnAsync(obs, CueSource, scenes, inputs, "browser_source", SoundPage("about:blank", 64, 64)).ConfigureAwait(false);
+            await obs.MuteAsync(name, true).ConfigureAwait(false);
+            await MonitorOnlyAsync(obs, name).ConfigureAwait(false);
             if (added)
-                foreach (var (scene, id) in ids)
+                foreach (var (scene, item) in items)
                 {
-                    await obs.RequestAsync("SetSceneItemIndex", new { sceneName = scene, sceneItemId = id, sceneItemIndex = 0 }).ConfigureAwait(false);
+                    await obs.LayerAsync(scene, item, 0).ConfigureAwait(false);
                     ForgetItems(scene);
                 }
             return name;

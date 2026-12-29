@@ -1,6 +1,6 @@
 namespace TournamentTracker.App.Broadcast;
 
-/// <summary>The lobbies' voice on stream (Part 11), in obs.json.</summary>
+/// <summary>The lobbies' voice on stream, in obs.json.</summary>
 public sealed class VoiceSettings
 {
     public bool On { get; set; } = true;
@@ -38,7 +38,7 @@ public sealed class VoiceSettings
 }
 
 /// <summary>
-/// Part 11 on the caster's side: each lobby's voice (its referee's Discord and game sound, sent as
+/// Each lobby's voice (its referee's Discord and game sound, sent as
 /// its own VDO.Ninja stream) is a "TT Voice" source in every TT scene. The voice follows the
 /// picture: the full-screen lobby, or slot 1, is heard; the rest are muted. During replays,
 /// montages, intermission and when nothing is on, every voice is muted. The caster can pin one
@@ -54,20 +54,23 @@ public sealed partial class ObsDirector
     public Func<IReadOnlyList<(string Lobby, string Url)>>? VoiceFeeds { get; set; }
     public string? VoiceProblem { get; private set; }
     public List<string> InputNames { get; private set; } = new();
-    private readonly Dictionary<string, (bool Muted, double Db, int Offset)> _voiceSet = new Dictionary<string, (bool, double, int)>(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _voiceInputs = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Voice source → lobby (a source can have moved to a fresh name, "TT Voice LJ 2").</summary>
-    private readonly Dictionary<string, string> _voiceLobby = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Voice source → the link it was last given.</summary>
-    private readonly Dictionary<string, string> _voiceUrl = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record VoiceLevel(bool Muted, double Db, int Offset);
+    /// <summary>A lobby's voice source in OBS.</summary>
+    private sealed class Voice
+    {
+        public string Lobby = "", Url = "";
+        /// <summary>What OBS was last told of it; null: nothing yet.</summary>
+        public VoiceLevel? Set;
+        /// <summary>Silent since then while its host is sending sound, and when it was last reloaded for that.</summary>
+        public DateTime? SilentSince, ReloadedAt;
+    }
     /// <summary>
-    /// Guards the three voice collections above. The upkeep, a switch's voice change, the mute-all
-    /// key and the Lobby voice page all reach them from different threads; never held across an await.
+    /// The voice sources by name (a source can have moved to a fresh one, "TT Voice LJ 2"). Locked: the
+    /// upkeep, a switch, the mute-all key and the Lobby voice page reach them from different threads.
     /// </summary>
-    private readonly object _voiceLock = new();
-    private string VoiceLobby(string name) { lock (_voiceLock) return _voiceLobby.TryGetValue(name, out var l) ? l : name.StartsWith(VoicePrefix, StringComparison.Ordinal) ? name.Substring(VoicePrefix.Length) : name; }
-    private List<string> VoiceInputs() { lock (_voiceLock) return _voiceInputs.ToList(); }
-    private string _duckWas = "\u0000";
+    private readonly Dictionary<string, Voice> _voices = new(StringComparer.OrdinalIgnoreCase);
+    private List<KeyValuePair<string, Voice>> Voices() { lock (_voices) return _voices.ToList(); }
+    private string? _duckWas;           // null: each voice source's ducking is looked at again
     private OnAir? _voiceAir;
 
     /// <summary>Voice sources for every lobby that sends one, in every TT scene, and the ducking filter.</summary>
@@ -79,8 +82,7 @@ public sealed partial class ObsDirector
         await _busy.WaitAsync().ConfigureAwait(false);
         try
         {
-            var all = (await obs.RequestAsync("GetInputList").ConfigureAwait(false)).GetProperty("inputs").EnumerateArray()
-                .Select(i => (Name: i.GetProperty("inputName").GetString() ?? "", Kind: i.TryGetProperty("inputKind", out var k) ? k.GetString() ?? "" : "")).ToList();
+            var all = await obs.InputsAsync().ConfigureAwait(false);
             var inputs = all.Select(i => i.Name).ToHashSet();
             await SilenceOldCueAsync(obs, inputs).ConfigureAwait(false);
             // For the ducking picker: OBS's own inputs (the caster's mic among them), not ours.
@@ -92,58 +94,48 @@ public sealed partial class ObsDirector
                 Settings.Voice.DuckPicked = true;
                 Save();
             }
-            var scenes = Settings.Scenes.Values.Concat(new[] { Settings.Replay.Scene }).ToList();
-            var have = await SceneNamesAsync(obs).ConfigureAwait(false);
+            var scenes = await ScenesAsync(obs).ConfigureAwait(false);
             string duck = Settings.Voice.DuckUnder.Trim();
             bool duckChanged = duck != _duckWas;
-            var inScenes = scenes.Where(have.Contains).ToList();
-            var placed = new Dictionary<string, List<int>>();          // scene → our voice items in it
-            foreach (var (lobby, feedUrl) in feeds)
+            var placed = new List<(string Scene, int Item)>();
+            foreach (var (lobby, link) in feeds)
             {
-                if (!_desk.Simulating && CasterDesk.IsSimLobby(lobby)) continue;
+                if (LeftOver(lobby)) continue;
                 // As late as the lobby's picture (the broadcast delay).
-                string url = WithDelay(feedUrl);
-                string root = VoicePrefix + lobby, current = Live(root);
+                string url = WithDelay(link), root = VoicePrefix + lobby, current = Live(root);
                 bool fresh = !Usable(current, inputs);
-                bool known;
-                // Known, and with this same link (the broadcast delay changes it): not looked at again.
-                lock (_voiceLock) known = _voiceInputs.Contains(current) && _voiceUrl.TryGetValue(current, out var linked) && linked == url;
+                string? linked;         // null: it isn't one we've looked at on this connection
+                lock (_voices) linked = _voices.GetValueOrDefault(current)?.Url;
                 // Tiny and see-through: only its sound matters. Stays connected when muted, so switching is instant.
                 // In every scene, always active: a hidden source would go silent; muting decides who's heard.
-                var (name, ids, _) = await EnsureInputAsync(obs, root, current, inScenes, inputs, "browser_source",
-                    new { url, width = 64, height = 64, reroute_audio = true, shutdown = false, restart_when_active = false },
-                    enabled: true,
-                    existing: known ? null : async n =>
-                    {
-                        var cur = await obs.RequestAsync("GetInputSettings", new { inputName = n }).ConfigureAwait(false);
-                        string? was = cur.TryGetProperty("inputSettings", out var st) && st.TryGetProperty("url", out var u) ? u.GetString() : null;
-                        if (was != url) await obs.RequestAsync("SetInputSettings", new { inputName = n, inputSettings = new { url } }).ConfigureAwait(false);
-                    }).ConfigureAwait(false);
+                // Known, and with this same link (the broadcast delay changes it): not looked at again.
+                var (name, items, _) = await EnsureOwnAsync(obs, root, scenes, inputs, "browser_source", SoundPage(url, 64, 64),
+                    existing: linked == url ? null : n => CheckLinkAsync(obs, n, url, full: true)).ConfigureAwait(false);
                 if (name != current)
                 {
-                    Renamed(root, name);
-                    lock (_voiceLock) { _voiceInputs.Remove(current); _voiceSet.Remove(current); _voiceUrl.Remove(current); }
+                    lock (_voices) _voices.Remove(current);
                     fresh = true;
                 }
-                if (fresh) await obs.RequestAsync("SetInputMute", new { inputName = name, inputMuted = true }).ConfigureAwait(false);
-                foreach (var (scene, id) in ids) { if (!placed.TryGetValue(scene, out var l)) placed[scene] = l = new List<int>(); l.Add(id); }
-                bool had;
-                lock (_voiceLock) had = _voiceInputs.Contains(name);
-                if (fresh || duckChanged || !had) await DuckAsync(obs, name, duck).ConfigureAwait(false);
-                lock (_voiceLock) { _voiceInputs.Add(name); _voiceLobby[name] = lobby; _voiceUrl[name] = url; }
+                if (fresh) await obs.MuteAsync(name, true).ConfigureAwait(false);
+                placed.AddRange(items.Select(i => (i.Key, i.Value)));
+                if (fresh || duckChanged || linked == null) await DuckAsync(obs, name, duck).ConfigureAwait(false);
+                lock (_voices)
+                {
+                    if (!_voices.TryGetValue(name, out var voice)) _voices[name] = voice = new();
+                    voice.Lobby = lobby;
+                    voice.Url = url;
+                }
             }
             // At the bottom of each scene, out of the way of the pictures and graphics: every voice
             // item among the lowest ones. Each scene is looked at once (not once per lobby), and only
             // moved when one isn't there: moving each to the very bottom in turn had them push each
             // other up, so every look moved them all again.
-            foreach (var (scene, mine) in placed)
+            foreach (var scene in placed.GroupBy(p => p.Scene, p => p.Item))
             {
-                var items = await SceneItemsAsync(obs, scene).ConfigureAwait(false);
-                var order = items.Select(i => i.Id).ToList();
-                if (mine.All(id => { int at = order.IndexOf(id); return at >= 0 && at < mine.Count; })) continue;
-                for (int i = mine.Count - 1; i >= 0; i--)
-                    await obs.RequestAsync("SetSceneItemIndex", new { sceneName = scene, sceneItemId = mine[i], sceneItemIndex = 0 }).ConfigureAwait(false);
-                ForgetItems(scene);
+                var lowest = (await SceneItemsAsync(obs, scene.Key).ConfigureAwait(false)).Take(scene.Count()).Select(i => i.Id);
+                if (!scene.Except(lowest).Any()) continue;
+                foreach (int item in scene.Reverse()) await obs.LayerAsync(scene.Key, item, 0).ConfigureAwait(false);
+                ForgetItems(scene.Key);
             }
             _duckWas = duck;
             VoiceProblem = null;
@@ -153,34 +145,30 @@ public sealed partial class ObsDirector
         if (_voiceAir != null) await SetVoicesAsync(_voiceAir).ConfigureAwait(false);
     }
 
-    private readonly Dictionary<string, DateTime> _silentSince = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DateTime> _reloadedAt = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The last time a silent voice source was reloaded (shown on the Lobby voice page), or null.</summary>
     public string? VoiceNote { get; private set; }
-    public static TimeSpan SilentFor { get; set; } = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan SilentFor = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// The lobby voice on stream silent in OBS while its host's page is sending sound: its VDO.Ninja
     /// source in OBS is reloaded (it can sit connected but silent, e.g. after the host's page
     /// reconnected), at most once a minute. Only the voice that's heard, and only while OBS sends meters.
     /// </summary>
-    public async Task VoiceHealAsync(DateTime? now = null)
+    private async Task VoiceHealAsync()
     {
         var obs = _obs;
         if (obs == null || !Settings.Voice.On) return;
-        var t = now ?? DateTime.UtcNow;
+        var t = DateTime.UtcNow;
         string? loud = LoudVoice(_voiceAir ?? _desk.OnAir);
-        foreach (var name in VoiceInputs())
+        foreach (var (name, voice) in Voices())
         {
-            string lobby = VoiceLobby(name);
-            bool suspect = lobby.Same(loud)
-                && _desk.VoiceSentDb(lobby) is double sent && sent > -50
-                && Level(name) is double heard && heard <= -90;
-            if (!suspect) { _silentSince.Remove(name); continue; }
-            if (!_silentSince.TryGetValue(name, out var since)) { _silentSince[name] = t; continue; }
-            if (t - since < SilentFor || (_reloadedAt.TryGetValue(name, out var at) && (t - at).TotalSeconds < 60)) continue;
-            _silentSince.Remove(name);
-            _reloadedAt[name] = t;
+            string lobby = voice.Lobby;
+            bool suspect = lobby.Same(loud) && _desk.VoiceSentDb(lobby) > -50 && Level(name) <= -90;
+            if (!suspect) { voice.SilentSince = null; continue; }
+            voice.SilentSince ??= t;
+            if (t - voice.SilentSince < SilentFor || t - voice.ReloadedAt < TimeSpan.FromSeconds(60)) continue;
+            voice.SilentSince = null;
+            voice.ReloadedAt = t;
             try
             {
                 await obs.RequestAsync("PressInputPropertiesButton", new { inputName = name, propertyName = "refreshnocache" }).ConfigureAwait(false);
@@ -191,14 +179,12 @@ public sealed partial class ObsDirector
     }
 
     /// <summary>The caster's mic among OBS's inputs: an audio input capture, preferring one called mic.</summary>
-    public static string? PickMic(IEnumerable<(string Name, string Kind)> inputs)
-    {
-        var caps = inputs.Where(i => !i.Name.StartsWith("TT ", StringComparison.Ordinal) && i.Kind is "wasapi_input_capture" or "coreaudio_input_capture" or "pulse_input_capture" or "alsa_input_capture").ToList();
-        return caps.FirstOrDefault(i => i.Name.Contains("mic", StringComparison.OrdinalIgnoreCase)).Name ?? caps.FirstOrDefault().Name;
-    }
+    public static string? PickMic(IEnumerable<(string Name, string Kind)> inputs) =>
+        inputs.Where(i => !i.Name.StartsWith("TT ", StringComparison.Ordinal) && i.Kind is "wasapi_input_capture" or "coreaudio_input_capture" or "pulse_input_capture" or "alsa_input_capture")
+            .OrderByDescending(i => i.Name.Contains("mic", StringComparison.OrdinalIgnoreCase)).FirstOrDefault().Name;
 
     // ---- Level meters (OBS's InputVolumeMeters event) ------------------------------------------------
-    private readonly Dictionary<string, (double Db, DateTime At)> _levels = new Dictionary<string, (double, DateTime)>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (double Db, DateTime At)> _levels = new(StringComparer.OrdinalIgnoreCase);
 
     private void OnMeters(JsonElement data)
     {
@@ -207,12 +193,11 @@ public sealed partial class ObsDirector
         lock (_levels)
             foreach (var i in list.EnumerateArray())
             {
-                string name = i.TryGetProperty("inputName", out var n) ? n.GetString() ?? "" : "";
                 double peak = 0;
                 if (i.TryGetProperty("inputLevelsMul", out var ch) && ch.ValueKind == JsonValueKind.Array)
                     foreach (var c in ch.EnumerateArray())
                         if (c.ValueKind == JsonValueKind.Array && c.GetArrayLength() > 1 && c[1].ValueKind == JsonValueKind.Number) peak = Math.Max(peak, c[1].GetDouble());
-                _levels[name] = (peak <= 0.000001 ? -100 : Math.Round(20 * Math.Log10(peak), 1), now);
+                _levels[i.Str("inputName") ?? ""] = (peak <= 0.000001 ? -100 : Math.Round(20 * Math.Log10(peak), 1), now);
             }
     }
 
@@ -225,17 +210,24 @@ public sealed partial class ObsDirector
     /// <summary>The ducking compressor on a voice source, keyed to the caster's mic; removed when there's none.</summary>
     private async Task DuckAsync(ObsClient obs, string source, string duck)
     {
-        var list = await obs.RequestAsync("GetSourceFilterList", new { sourceName = source }).ConfigureAwait(false);
-        bool has = list.GetProperty("filters").EnumerateArray().Any(f => f.GetProperty("filterName").GetString() == DuckFilter);
-        if (duck.Length == 0)
-        {
-            if (has) await obs.RequestAsync("RemoveSourceFilter", new { sourceName = source, filterName = DuckFilter }).ConfigureAwait(false);
-            return;
-        }
-        var settings = new { ratio = Settings.Voice.DuckRatio, threshold = Settings.Voice.DuckThreshold, attack_time = 6, release_time = 450, output_gain = 0.0, sidechain_source = duck };
-        if (has) await obs.RequestAsync("SetSourceFilterSettings", new { sourceName = source, filterName = DuckFilter, filterSettings = settings, overlay = true }).ConfigureAwait(false);
-        else await obs.RequestAsync("CreateSourceFilter", new { sourceName = source, filterName = DuckFilter, filterKind = "compressor_filter", filterSettings = settings }).ConfigureAwait(false);
+        bool has = await HasFilterAsync(obs, source, DuckFilter).ConfigureAwait(false);
+        if (duck.Length > 0)
+            await SetFilterAsync(obs, has, source, DuckFilter, "compressor_filter",
+                new { ratio = Settings.Voice.DuckRatio, threshold = Settings.Voice.DuckThreshold, attack_time = 6, release_time = 450, output_gain = 0.0, sidechain_source = duck }).ConfigureAwait(false);
+        else if (has) await obs.RequestAsync("RemoveSourceFilter", new { sourceName = source, filterName = DuckFilter }).ConfigureAwait(false);
     }
+
+    private static async Task<bool> HasFilterAsync(ObsClient obs, string source, string filter) =>
+        (await obs.RequestAsync("GetSourceFilterList", new { sourceName = source }).ConfigureAwait(false)).GetProperty("filters").EnumerateArray().Any(f => f.Str("filterName") == filter);
+
+    /// <summary>Makes a filter on a source, or (when it <paramref name="has"/> it) gives it these settings.</summary>
+    private static Task SetFilterAsync(ObsClient obs, bool has, string source, string filter, string kind, object settings) => has
+        ? obs.RequestAsync("SetSourceFilterSettings", new { sourceName = source, filterName = filter, filterSettings = settings, overlay = true })
+        : obs.RequestAsync("CreateSourceFilter", new { sourceName = source, filterName = filter, filterKind = kind, filterSettings = settings });
+
+    /// <summary>A browser source's settings: a page whose sound goes through OBS, kept running when it isn't shown.</summary>
+    private static object SoundPage(string url, double width, double height) =>
+        new { url, width = (int)width, height = (int)height, reroute_audio = true, shutdown = false, restart_when_active = false };
 
     /// <summary>Whose voice is heard for what's on stream (null: nothing, e.g. a replay).</summary>
     public string? LoudVoice(OnAir? air)
@@ -243,8 +235,7 @@ public sealed partial class ObsDirector
         var v = Settings.Voice;
         if (!v.On || v.MuteAll) return null;
         if (v.Pin.Length > 0) return v.Pin;
-        if (air == null || air.Layout is "replay" or "intermission" or "slate" or "soon" or "none") return null;
-        return air.Slots.FirstOrDefault(s => s != null);
+        return air is null or { Layout: "replay" or "intermission" or "slate" or "soon" or "none" } ? null : air.Slots.FirstOrDefault(s => s != null);
     }
 
     /// <summary>Mutes every lobby voice but the one heard, and sets each one's volume and delay (only what changed).</summary>
@@ -254,23 +245,18 @@ public sealed partial class ObsDirector
         var obs = _obs;
         if (obs == null) return;
         string? loud = LoudVoice(air);
-        foreach (var name in VoiceInputs())
+        foreach (var (name, voice) in Voices())
         {
-            string lobby = VoiceLobby(name);
-            var want = (Muted: !lobby.Same(loud),
-                        Db: Settings.Voice.Volume.TryGetValue(lobby, out var db) ? db : 0,
-                        Offset: Settings.Voice.Offset.TryGetValue(lobby, out var ms) ? ms : 0);
-            (bool Muted, double Db, int Offset) was;
-            bool known;
-            lock (_voiceLock) known = _voiceSet.TryGetValue(name, out was);
+            var was = voice.Set;
+            var want = new VoiceLevel(!voice.Lobby.Same(loud), Settings.Voice.Volume.GetValueOrDefault(voice.Lobby), Settings.Voice.Offset.GetValueOrDefault(voice.Lobby));
             try
             {
-                if (!known || was.Muted != want.Muted) await obs.RequestAsync("SetInputMute", new { inputName = name, inputMuted = want.Muted }).ConfigureAwait(false);
-                if (!known || was.Db != want.Db) await obs.RequestAsync("SetInputVolume", new { inputName = name, inputVolumeDb = Math.Max(-100, Math.Min(26, want.Db)) }).ConfigureAwait(false);
-                if (!known || was.Offset != want.Offset) await obs.RequestAsync("SetInputAudioSyncOffset", new { inputName = name, inputAudioSyncOffset = Math.Max(-950, Math.Min(20000, want.Offset)) }).ConfigureAwait(false);
-                lock (_voiceLock) _voiceSet[name] = want;
+                if (was?.Muted != want.Muted) await obs.MuteAsync(name, want.Muted).ConfigureAwait(false);
+                if (was?.Db != want.Db) await obs.RequestAsync("SetInputVolume", new { inputName = name, inputVolumeDb = Math.Clamp(want.Db, -100, 26) }).ConfigureAwait(false);
+                if (was?.Offset != want.Offset) await obs.RequestAsync("SetInputAudioSyncOffset", new { inputName = name, inputAudioSyncOffset = Math.Clamp(want.Offset, -950, 20000) }).ConfigureAwait(false);
+                voice.Set = want;
             }
-            catch (ObsException) { lock (_voiceLock) { _voiceInputs.Remove(name); _voiceSet.Remove(name); } }    // removed in OBS: built again next time
+            catch (ObsException) { lock (_voices) _voices.Remove(name); }    // removed in OBS: built again next time
         }
     }
 
@@ -283,7 +269,7 @@ public sealed partial class ObsDirector
     public async Task VoiceChangedAsync(bool duck = false, bool rebuild = false)
     {
         Save();
-        if (duck) _duckWas = "\u0000";
+        if (duck) _duckWas = null;
         await SetVoicesAsync(_voiceAir ?? _desk.OnAir).ConfigureAwait(false);
         // Then the headphones (mute all silences them too).
         await CueAsync().ConfigureAwait(false);
@@ -293,18 +279,22 @@ public sealed partial class ObsDirector
     /// <summary>The Mute all key that works from any window (set by the app).</summary>
     public string? MuteHotkey { get; set; }
 
-    public object VoiceStatus() => new
+    public object VoiceStatus()
     {
-        Settings.Voice.On, Settings.Voice.MuteAll, Settings.Voice.Pin, Settings.Voice.DuckUnder,
-        Volume = Settings.Voice.Volume, Offset = Settings.Voice.Offset,
-        Heard = LoudVoice(_voiceAir ?? _desk.OnAir),
-        // What each lobby's voice source in OBS is putting out (muted ones still show their level).
-        Levels = VoiceInputs().GroupBy(VoiceLobby, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => Level(g.First()), StringComparer.OrdinalIgnoreCase),
-        Hotkey = MuteHotkey,
-        Sources = VoiceInputs().Select(VoiceLobby).OrderBy(x => x).ToList(),
-        Problem = VoiceProblem,
-        Note = VoiceNote,
-        Inputs = InputNames,
-        Cue = CueStatus(),
-    };
+        var v = Settings.Voice;
+        var lobbies = Voices().GroupBy(x => x.Value.Lobby, x => x.Key, StringComparer.OrdinalIgnoreCase).ToList();
+        return new
+        {
+            v.On, v.MuteAll, v.Pin, v.DuckUnder, v.Volume, v.Offset,
+            Heard = LoudVoice(_voiceAir ?? _desk.OnAir),
+            // What each lobby's voice source in OBS is putting out (muted ones still show their level).
+            Levels = lobbies.ToDictionary(g => g.Key, g => Level(g.First()), StringComparer.OrdinalIgnoreCase),
+            Hotkey = MuteHotkey,
+            Sources = lobbies.Select(g => g.Key).OrderBy(x => x),
+            Problem = VoiceProblem,
+            Note = VoiceNote,
+            Inputs = InputNames,
+            Cue = CueStatus(),
+        };
+    }
 }
