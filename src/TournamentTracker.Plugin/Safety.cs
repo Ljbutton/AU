@@ -69,16 +69,14 @@ internal static class Safety
     }
 
     /// <summary>The AmongUs.GameLibs.Steam version this DLL was compiled against (written in by the build), or null.</summary>
-    public static string? BuiltFor()
+    private static string? BuiltFor()
     {
         try
         {
-            foreach (var attribute in typeof(Safety).Assembly.GetCustomAttributes(typeof(AssemblyMetadataAttribute), false))
-                if (attribute is AssemblyMetadataAttribute meta && meta.Key == BuiltForKey && !string.IsNullOrWhiteSpace(meta.Value))
-                    return meta.Value;
+            return typeof(Safety).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(m => m.Key == BuiltForKey && !string.IsNullOrWhiteSpace(m.Value))?.Value;
         }
-        catch (Exception) { }
-        return null;
+        catch (Exception) { return null; }
     }
 
     /// <summary>Decides once, after the hooks' self-check, and says so in the log.</summary>
@@ -96,9 +94,6 @@ internal static class Safety
         if (Mode.On) log.Warn(Mode.Describe());
         else log.Info(Mode.Describe());
     }
-
-    /// <summary>What the referee slot being off means for the host.</summary>
-    public const string RefSlotAdvice = "The referee gets a role and plays as an ordinary player: turn the referee slot off until the mod is updated.";
 
     /// <summary>A feature didn't run because of safe mode: in the log and on Home, once a session for each.</summary>
     public static void HeldBack(string what, string? advice = null)

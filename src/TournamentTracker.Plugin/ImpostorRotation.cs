@@ -14,27 +14,34 @@ internal static class RoleChoice
     public static bool Collecting;
     /// <summary>Sending the final roles: those go through.</summary>
     public static bool Sending;
-    public static readonly Dictionary<byte, (PlayerControl Pc, RoleTypes Role, bool Override)> Chosen = new Dictionary<byte, (PlayerControl, RoleTypes, bool)>();
+    public static readonly Dictionary<byte, (PlayerControl Pc, RoleTypes Role, bool Override)> Chosen = new();
     private static readonly Random Random = new();
 
+    /// <summary>From the game's role hook (so as the host, with a session: see Hook.Run).</summary>
     public static void Begin()
     {
         Chosen.Clear();
         var session = TournamentPlugin.Session;
         // Safe mode is held from here (the game's first move) until the lobby: the referee slot
         // can't switch on or off half way through a game.
-        if (Game.IsHost) Safety.HoldForGame();
-        bool wanted = Game.IsHost && session != null && (session.RotationOn || session.RefSlotKey != null);
+        Safety.HoldForGame();
+        bool wanted = session.RotationOn || session.RefSlotKey != null;
         // Safe mode: the game's own role messages go out untouched (holding them back and sending
         // them again is exactly what a newer game might not accept).
-        if (wanted && Safety.GameOn && session != null)
+        if (wanted && Safety.GameOn)
         {
-            if (session.RotationOn) Safety.HeldBack("the impostor rotation");
-            if (session.RefSlotKey != null) Safety.HeldBack("the referee ghost slot", Safety.RefSlotAdvice);
+            HeldBack(session);
             TournamentPlugin.Logger.Warn("Roles: safe mode is on, so the game's own roles stand this game (no rotation, no referee slot).");
             wanted = false;
         }
         Collecting = wanted;
+    }
+
+    /// <summary>Safe mode leaves out what would have changed the roles: said once a session for each.</summary>
+    public static void HeldBack(TournamentSession session)
+    {
+        if (session.RefSlotKey != null) Safety.HeldBack("the referee ghost slot", "The referee gets a role and plays as an ordinary player: turn the referee slot off until the mod is updated.");
+        if (session.RotationOn) Safety.HeldBack("the impostor rotation");
     }
 
     public static void Finish()
@@ -50,14 +57,10 @@ internal static class RoleChoice
         var plan = new Dictionary<byte, ushort>();
         try
         {
-            var chosen = new Dictionary<byte, (ushort, bool)>();
-            foreach (var kv in Chosen) chosen[kv.Key] = ((ushort)kv.Value.Role, RoleManager.IsImpostorRole(kv.Value.Role));
+            var chosen = Chosen.ToDictionary(kv => kv.Key, kv => ((ushort)kv.Value.Role, Impostor: RoleManager.IsImpostorRole(kv.Value.Role)));
             var players = Game.Players();
-            byte? referee = session?.RefSlotPlayerId(players);
-            int impostors = 0;
-            foreach (var c in chosen.Values) if (c.Item2) impostors++;
-            var picks = session?.PickImpostors(players, impostors);
-            plan = RolePlan.Plan(chosen, referee, picks, Random);
+            var picks = session.PickImpostors(players, chosen.Values.Count(c => c.Impostor));
+            plan = RolePlan.Plan(chosen, session.RefSlotPlayerId(players), picks, Random);
         }
         catch (Exception e)
         {

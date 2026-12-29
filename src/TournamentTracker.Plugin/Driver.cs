@@ -20,18 +20,10 @@ internal static class Driver
     /// the main thread).
     /// </summary>
     private static readonly TickStagger Ticks = new(TickSeconds, 3);
-    private static VoicePhase _tickPhase = VoicePhase.Menu;
-    private static float _nextPublicChat;
-    private static VoicePhase _lastPhase = VoicePhase.Menu;
+    private static VoicePhase _tickPhase = VoicePhase.Menu, _lastPhase = VoicePhase.Menu;
+    private static float _nextPublicChat, _nextLockCheck;
     private static readonly Queue<string> PublicQueue = new();
-    private static bool _loggedError;
-    private static float _nextLockCheck;
-    private static bool _loggedReplay;
-    private static bool _loggedTheater;
-    private static bool _loggedFeed;
-    private static bool _loggedOverlay;
-    private static bool _loggedReferee;
-    private static bool _loggedTalking;
+    private static bool _loggedError, _loggedFeed;
 
     /// <summary>Set once a game has ended, until the lobby returns, so the start fallback can't reopen it.</summary>
     private static bool _roundOver;
@@ -39,40 +31,62 @@ internal static class Driver
     /// <summary>Set when !setup changed the code; the session is rebuilt on the next frame.</summary>
     public static bool RestartRequested;
 
+    /// <summary>One part of a frame: timed for the profiler, and on its own, so one that fails (logged once) leaves the rest running.</summary>
+    private sealed record Step(FrameProfiler.Part Part, string What, Action Work)
+    {
+        private bool _logged;
+
+        public void Run()
+        {
+            try { using (FrameProfiler.Time(Part)) Work(); }
+            catch (Exception e)
+            {
+                if (!_logged) TournamentPlugin.Logger.Error($"{What} failed: {e}");
+                _logged = true;
+            }
+        }
+    }
+
+    // Lambdas, not the methods themselves: one the game no longer has the types for then fails in its own step, not here.
+    private static readonly Step
+        Cam = new(FrameProfiler.Part.PlayerCam, "Player camera", () => PlayerCamera.Tick()),
+        Theatre = new(FrameProfiler.Part.Theatre, "Replay theatre", () => ReplayTheater.Update()),
+        Replay = new(FrameProfiler.Part.Replay, "Replay recording", () => ReplayCapture.Update());
+
+    private static readonly Step[] Screen =
+    {
+        new(FrameProfiler.Part.Nameplates, "Nameplates", () => Nameplates.Update()),
+        new(FrameProfiler.Part.OverlayUpdate, "Spectator view", () => SpectatorOverlay.Update()),
+        new(FrameProfiler.Part.Zoom, "Zoom", () => GhostZoom.Update()),
+        new(FrameProfiler.Part.Referee, "Referee ghost", () => { RefSlot.Update(); RefereeHider.Update(); MiniChat.Update(); MiniVitals.Update(); CamAudio.Update(); }),
+        new(FrameProfiler.Part.Talking, "Who's talking", () => TalkingLights.Update()),
+    };
+
     /// <summary>After the camera has moved this frame: the spectator view's vision follows it.</summary>
+    private static readonly Step[] Late =
+    {
+        new(FrameProfiler.Part.OverlayLate, "Spectator view", () => SpectatorOverlay.LateUpdate()),
+        new(FrameProfiler.Part.Referee, "Referee chat", () => { RefSlot.KeepChat(); RefSlot.KeepHidden(); }),
+    };
+
     public static void LateUpdate()
     {
         if (ReplayTheater.Active) return;
-        try { using (FrameProfiler.Time(FrameProfiler.Part.OverlayLate)) SpectatorOverlay.LateUpdate(); }
-        catch (Exception e) { if (!_loggedOverlay) TournamentPlugin.Logger.Error("Spectator view failed: " + e); _loggedOverlay = true; }
-        try { using (FrameProfiler.Time(FrameProfiler.Part.Referee)) { RefSlot.KeepChat(); RefSlot.KeepHidden(); } }
-        catch (Exception e) { if (!_loggedReferee) TournamentPlugin.Logger.Error("Referee chat failed: " + e); _loggedReferee = true; }
+        foreach (var step in Late) step.Run();
     }
-    private static bool _loggedCam;
 
     public static void Update()
     {
         FrameProfiler.BeginFrame();
-        try { using (FrameProfiler.Time(FrameProfiler.Part.PlayerCam)) PlayerCamera.Tick(); }
-        catch (Exception e) { if (!_loggedCam) TournamentPlugin.Logger.Error("Player camera failed: " + e); _loggedCam = true; }
+        Cam.Run();
         if (RestartRequested)
         {
             RestartRequested = false;
             Restart();
         }
-        try { using (FrameProfiler.Time(FrameProfiler.Part.Theatre)) ReplayTheater.Update(); }
-        catch (Exception e) { if (!_loggedTheater) TournamentPlugin.Logger.Error("Replay theatre failed: " + e); _loggedTheater = true; }
+        Theatre.Run();
         if (ReplayTheater.Active) return;
-        try { using (FrameProfiler.Time(FrameProfiler.Part.Nameplates)) Nameplates.Update(); }
-        catch (Exception e) { if (!_loggedOverlay) TournamentPlugin.Logger.Error("Nameplates failed: " + e); _loggedOverlay = true; }
-        try { using (FrameProfiler.Time(FrameProfiler.Part.OverlayUpdate)) SpectatorOverlay.Update(); }
-        catch (Exception e) { if (!_loggedOverlay) TournamentPlugin.Logger.Error("Spectator view failed: " + e); _loggedOverlay = true; }
-        try { using (FrameProfiler.Time(FrameProfiler.Part.Zoom)) GhostZoom.Update(); }
-        catch (Exception e) { if (!_loggedError) TournamentPlugin.Logger.Error("Zoom failed: " + e); _loggedError = true; }
-        try { using (FrameProfiler.Time(FrameProfiler.Part.Referee)) { RefSlot.Update(); RefereeHider.Update(); MiniChat.Update(); MiniVitals.Update(); CamAudio.Update(); } }
-        catch (Exception e) { if (!_loggedReferee) TournamentPlugin.Logger.Error("Referee ghost failed: " + e); _loggedReferee = true; }
-        try { using (FrameProfiler.Time(FrameProfiler.Part.Talking)) TalkingLights.Update(); }
-        catch (Exception e) { if (!_loggedTalking) TournamentPlugin.Logger.Error("Who's talking failed: " + e); _loggedTalking = true; }
+        foreach (var step in Screen) step.Run();
 
         var session = TournamentPlugin.Session;
         if (session == null) return;
@@ -97,8 +111,7 @@ internal static class Driver
                 Game.LocalChat("Everyone unmuted; automute is OFF. Press Automute on The Button's Home to turn it back on.");
             }
 
-            try { using (FrameProfiler.Time(FrameProfiler.Part.Replay)) ReplayCapture.Update(); }
-            catch (Exception e) { if (!_loggedReplay) TournamentPlugin.Logger.Error("Replay recording failed: " + e); _loggedReplay = true; }
+            Replay.Run();
 
             switch (Ticks.Next(Time.unscaledTime))
             {
@@ -122,25 +135,23 @@ internal static class Driver
             players = phase == VoicePhase.Menu ? new List<PlayerSnapshot>() : Game.Players();
         _tickPhase = phase;
 
-        // (Safe mode, held for each game from its roles on, is let go here too: session.VoiceTick below.)
         if (phase == VoicePhase.Lobby || phase == VoicePhase.Menu) _roundOver = false;
-        // Safe mode with the referee slot or the rotation on: said on Home in the lobby, before the
-        // game starts (both need the role messages held back, which safe mode doesn't do).
-        if (phase == VoicePhase.Lobby && Game.IsHost && Safety.On)
+        if (phase == VoicePhase.Lobby)
         {
-            if (session.RefSlotKey != null) Safety.HeldBack("the referee ghost slot", Safety.RefSlotAdvice);
-            if (session.RotationOn) Safety.HeldBack("the impostor rotation");
-        }
-        // Not during the start countdown (or for a few seconds after it stops): putting settings
-        // back sends them to every player, and none should go out as the game starts.
-        if (phase == VoicePhase.Lobby && Game.IsHost && Game.Starting()) _nextLockCheck = Time.unscaledTime + 3f;
-        if (phase == VoicePhase.Lobby && Game.IsHost && Time.unscaledTime >= _nextLockCheck)
-        {
-            _nextLockCheck = Time.unscaledTime + 1f;
-            var locked = session.LockedSettings;
-            // Safe mode: putting settings back sends them to every player, so the lock only watches.
-            if (locked != null && Safety.On) Safety.HeldBack("the settings lock");
-            else if (locked != null) session.SettingsRestored(LobbyLock.Enforce(locked));
+            // Safe mode with the referee slot or the rotation on: said on Home in the lobby, before the
+            // game starts (both need the role messages held back, which safe mode doesn't do).
+            if (Safety.On) RoleChoice.HeldBack(session);
+            // Not during the start countdown (or for a few seconds after it stops): putting settings
+            // back sends them to every player, and none should go out as the game starts.
+            if (Game.Starting()) _nextLockCheck = Time.unscaledTime + 3f;
+            else if (Time.unscaledTime >= _nextLockCheck)
+            {
+                _nextLockCheck = Time.unscaledTime + 1f;
+                var locked = session.LockedSettings;
+                // Safe mode: putting settings back sends them to every player, so the lock only watches.
+                if (locked != null && Safety.On) Safety.HeldBack("the settings lock");
+                else if (locked != null) session.SettingsRestored(LobbyLock.Enforce(locked));
+            }
         }
         if (phase == VoicePhase.Tasks && !session.Tracker.InGame && ShipStatus.Instance != null)
             StartGame();
@@ -199,12 +210,11 @@ internal static class Driver
         catch (Exception e) { TournamentPlugin.Logger.Error("Referee ghost failed: " + e); }
     }
 
+    /// <summary>From the game's end hook (so as the host, with a session: see Hook.Run).</summary>
     public static void EndGame(string reason)
     {
-        var session = TournamentPlugin.Session;
-        if (session == null || !Game.IsHost) return;
         _roundOver = true;
-        session.GameEnded(reason, Game.Players());
+        TournamentPlugin.Session.GameEnded(reason, Game.Players());
     }
 
     private static void Restart()
