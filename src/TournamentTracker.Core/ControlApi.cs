@@ -161,7 +161,7 @@ public sealed partial class TournamentSession
             RefSlotActive = ActiveRefSlotKey != null,
             HostAuthority = new { On = HostAuthority, Active = HostAuthorityActive },
             // Both new in 0.1.63 (The Button treats them as optional, for older mods).
-            SafeMode = SafeMode?.Status(),
+            SafeMode = SafeMode is { } safe ? new { safe.On, safe.Reason, safe.GameVersion, safe.BuiltFor, safe.Overridden } : null,
             LastDisconnect = Disconnects?.Status(),
             LiveData = LiveDataState(),
             Overlay = new { On = Overlay != null, Url = Overlay?.Url },
