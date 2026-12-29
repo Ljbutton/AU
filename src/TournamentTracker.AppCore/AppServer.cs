@@ -1097,7 +1097,6 @@ public sealed class AppServer : IDisposable
     }
 
     /// <summary>One of the mod's commands: its own answer (a JsonElement), or why it couldn't be asked.</summary>
-
     private async Task<object> CommandAsync(string command)
     {
         if (GamePath == null || command.Trim().Length == 0) return Replies(false, FindGameFirst);

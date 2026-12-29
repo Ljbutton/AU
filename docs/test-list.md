@@ -767,3 +767,29 @@ _Real lobbies (Simulation off: simulated breaks are never logged); a sponsor wit
 
 - [ ] Discord leaderboard (Post → Leaderboard, or after a game in settings-file mode): the footer says how many games and nothing about crew or impostor wins
 - [ ] Red Alert: nowhere on the desk, the Watch page or the stream shows impostor v crewmate win totals
+
+## New in 0.1.69 (Red Alert 0.3.21)
+
+_The code was made smaller; nothing should look or work differently. These are the parts only a real game, a real Windows PC or real OBS can show._
+
+### In Among Us
+- [ ] As the referee: the mini chat, the player list, the mini vitals, the vision rings, the talking outline (map, lobby and meeting) and the task bar all look and work as in 0.1.68
+- [ ] A 10-player game with automute: everyone is muted at the start, meetings unmute the living, the dead talk only to the dead, everyone is unmuted at the end
+- [ ] The live status message, the results, the leaderboard and a round summary arrive in Discord with the same words and layout
+- [ ] A referee voids a game (`!void` in the results channel) → the boards leave it out; delete the `!void` message after a minute → it stays out
+
+### The Button
+- [ ] 0.1.68 updates itself to 0.1.69, opens again in the same place, and updates the mod with Among Us closed
+- [ ] Send the game to the caster: start, change what's shared, voice on and off, player camera on and off, stop
+- [ ] Back up, forget and restore tournament data; make a support bundle → README.txt lists every file and no secret is in it
+
+### Red Alert
+- [ ] 0.3.20 updates to 0.3.21, opens in the same place, and settings, roster, sponsors, graphics and lobby numbers are all still there
+- [ ] Preview, Take, a cut, a grid, a player camera and back, Undo, Panic and its end, intermission, Be right back, Starting soon
+- [ ] A lobby on stream drops (close its game) → auto switch counts down and moves as before; a grid closes up; the lobby comes back
+- [ ] A sponsor break with a cut during it → the sponsor stays and the break ends on time
+- [ ] A replay, a montage after a game, a clip from the archive; lobby voice, ducking and mute all
+- [ ] Twitch: sign in, a poll, a prediction, a chat vote, a shoutout
+- [ ] The Watch page from another PC: sign in, pictures, **Show this**, and a suggestion arriving on the desk
+- [ ] The Stream Deck: lobby, cam, Preview, Take and sponsor keys light and work as before
+- [ ] The on-stream graphics in OBS look the same: names, status bar, standings, ticker, top 3, player card, storyline
