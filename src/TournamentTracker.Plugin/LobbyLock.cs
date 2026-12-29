@@ -10,69 +10,74 @@ internal static class LobbyLock
 {
     private static readonly HashSet<string> Failed = new();
 
+    /// <summary>One setting: from the game into the settings, and back (when they say what it should be).</summary>
+    private sealed record Setting(string What, Action<IGameOptions, LobbySettings> Read, Action<IGameOptions, LobbySettings> Write);
+
+    private static Setting Int(string what, Int32OptionNames option, Func<LobbySettings, int?> get, Action<LobbySettings, int> set) =>
+        new(what, (o, s) => set(s, o.GetInt(option)), (o, s) => { if (get(s) is int v) o.SetInt(option, v); });
+    private static Setting Float(string what, FloatOptionNames option, Func<LobbySettings, float?> get, Action<LobbySettings, float> set) =>
+        new(what, (o, s) => set(s, o.GetFloat(option)), (o, s) => { if (get(s) is float v) o.SetFloat(option, v); });
+    private static Setting Bool(string what, BoolOptionNames option, Func<LobbySettings, bool?> get, Action<LobbySettings, bool> set) =>
+        new(what, (o, s) => set(s, o.GetBool(option)), (o, s) => { if (get(s) is bool v) o.SetBool(option, v); });
+
+    private static readonly Setting[] Settings =
+    {
+        Int("impostors", Int32OptionNames.NumImpostors, s => s.Impostors, (s, v) => s.Impostors = v),
+        Bool("confirm ejects", BoolOptionNames.ConfirmImpostor, s => s.ConfirmEjects, (s, v) => s.ConfirmEjects = v),
+        Int("emergency meetings", Int32OptionNames.NumEmergencyMeetings, s => s.EmergencyMeetings, (s, v) => s.EmergencyMeetings = v),
+        Bool("anonymous votes", BoolOptionNames.AnonymousVotes, s => s.AnonymousVotes, (s, v) => s.AnonymousVotes = v),
+        Int("emergency cooldown", Int32OptionNames.EmergencyCooldown, s => s.EmergencyCooldown, (s, v) => s.EmergencyCooldown = v),
+        Int("discussion time", Int32OptionNames.DiscussionTime, s => s.DiscussionTime, (s, v) => s.DiscussionTime = v),
+        Int("voting time", Int32OptionNames.VotingTime, s => s.VotingTime, (s, v) => s.VotingTime = v),
+        Float("player speed", FloatOptionNames.PlayerSpeedMod, s => s.PlayerSpeed, (s, v) => s.PlayerSpeed = v),
+        Float("crewmate vision", FloatOptionNames.CrewLightMod, s => s.CrewmateVision, (s, v) => s.CrewmateVision = v),
+        Float("impostor vision", FloatOptionNames.ImpostorLightMod, s => s.ImpostorVision, (s, v) => s.ImpostorVision = v),
+        Float("kill cooldown", FloatOptionNames.KillCooldown, s => s.KillCooldown, (s, v) => s.KillCooldown = v),
+        Int("kill distance", Int32OptionNames.KillDistance, s => s.KillDistance, (s, v) => s.KillDistance = v),
+        Bool("visual tasks", BoolOptionNames.VisualTasks, s => s.VisualTasks, (s, v) => s.VisualTasks = v),
+        Int("common tasks", Int32OptionNames.NumCommonTasks, s => s.CommonTasks, (s, v) => s.CommonTasks = v),
+        Int("long tasks", Int32OptionNames.NumLongTasks, s => s.LongTasks, (s, v) => s.LongTasks = v),
+        Int("short tasks", Int32OptionNames.NumShortTasks, s => s.ShortTasks, (s, v) => s.ShortTasks = v),
+        Int("task bar", Int32OptionNames.TaskBarMode, s => s.TaskBarMode, (s, v) => s.TaskBarMode = v),
+        Bool("ghosts do tasks", BoolOptionNames.GhostsDoTasks, s => s.GhostsDoTasks, (s, v) => s.GhostsDoTasks = v),
+    };
+
     /// <summary>The lobby's settings; roles and role options only for those <paramref name="want"/> names.</summary>
     public static LobbySettings Read(LobbySettings? want = null)
     {
         var o = Game.Options();
         var s = new LobbySettings();
         if (o == null) return s;
-        s.Impostors = Try("impostors", () => o.GetInt(Int32OptionNames.NumImpostors));
-        s.ConfirmEjects = Try("confirm ejects", () => o.GetBool(BoolOptionNames.ConfirmImpostor));
-        s.EmergencyMeetings = Try("emergency meetings", () => o.GetInt(Int32OptionNames.NumEmergencyMeetings));
-        s.AnonymousVotes = Try("anonymous votes", () => o.GetBool(BoolOptionNames.AnonymousVotes));
-        s.EmergencyCooldown = Try("emergency cooldown", () => o.GetInt(Int32OptionNames.EmergencyCooldown));
-        s.DiscussionTime = Try("discussion time", () => o.GetInt(Int32OptionNames.DiscussionTime));
-        s.VotingTime = Try("voting time", () => o.GetInt(Int32OptionNames.VotingTime));
-        s.PlayerSpeed = Try("player speed", () => o.GetFloat(FloatOptionNames.PlayerSpeedMod));
-        s.CrewmateVision = Try("crewmate vision", () => o.GetFloat(FloatOptionNames.CrewLightMod));
-        s.ImpostorVision = Try("impostor vision", () => o.GetFloat(FloatOptionNames.ImpostorLightMod));
-        s.KillCooldown = Try("kill cooldown", () => o.GetFloat(FloatOptionNames.KillCooldown));
-        s.KillDistance = Try("kill distance", () => o.GetInt(Int32OptionNames.KillDistance));
-        s.VisualTasks = Try("visual tasks", () => o.GetBool(BoolOptionNames.VisualTasks));
-        s.CommonTasks = Try("common tasks", () => o.GetInt(Int32OptionNames.NumCommonTasks));
-        s.LongTasks = Try("long tasks", () => o.GetInt(Int32OptionNames.NumLongTasks));
-        s.ShortTasks = Try("short tasks", () => o.GetInt(Int32OptionNames.NumShortTasks));
-        s.TaskBarMode = Try("task bar", () => o.GetInt(Int32OptionNames.TaskBarMode));
-        s.GhostsDoTasks = Try("ghosts do tasks", () => o.GetBool(BoolOptionNames.GhostsDoTasks));
-        var on = want?.Roles ?? new Dictionary<string, int[]>();
-        s.RolesOff = Try("roles", () =>
+        foreach (var setting in Settings) Try("read", setting.What, () => setting.Read(o, s));
+        Try("read", "roles", () =>
         {
             var roles = o.RoleOptions;
-            foreach (var role in SpecialRoles())
+            s.RolesOff = !RolesToBeOff(want).Any(role =>
             {
-                if (on.ContainsKey(role.ToString())) continue;      // meant to be on
-                try
-                {
-                    if (roles.GetNumPerGame(role) > 0 && roles.GetChancePerGame(role) > 0) return false;
-                }
-                catch (Exception) { /* a role this version doesn't have */ }
-            }
-            return true;
+                try { return roles.GetNumPerGame(role) > 0 && roles.GetChancePerGame(role) > 0; }
+                catch (Exception) { return false; /* a role this version doesn't have */ }
+            });
         });
         if (want?.Roles != null)
         {
-            s.Roles = new Dictionary<string, int[]>();
+            s.Roles = new();
             foreach (var name in want.Roles.Keys)
             {
-                if (!Enum.TryParse(name, out RoleTypes role)) { Unknown("role " + name); continue; }
-                try { s.Roles[name] = new[] { o.RoleOptions.GetNumPerGame(role), o.RoleOptions.GetChancePerGame(role) }; }
-                catch (Exception e) { if (Failed.Add("read role " + name)) TournamentPlugin.Logger.Warn($"Settings lock can't read {name}: {e.Message}"); }
+                if (!Enum.TryParse(name, out RoleTypes role)) Unknown("role " + name);
+                else Try("read", name, () => s.Roles[name] = new[] { o.RoleOptions.GetNumPerGame(role), o.RoleOptions.GetChancePerGame(role) });
             }
         }
         if (want?.Options != null)
         {
-            s.Options = new Dictionary<string, double>();
+            s.Options = new();
             foreach (var name in want.Options.Keys)
-            {
-                try
+                Try("read", name, () =>
                 {
                     if (Enum.TryParse(name, out FloatOptionNames f)) s.Options[name] = o.GetFloat(f);
                     else if (Enum.TryParse(name, out BoolOptionNames b)) s.Options[name] = o.GetBool(b) ? 1 : 0;
                     else if (Enum.TryParse(name, out Int32OptionNames i)) s.Options[name] = o.GetInt(i);
                     else Unknown("option " + name);
-                }
-                catch (Exception e) { if (Failed.Add("read " + name)) TournamentPlugin.Logger.Warn($"Settings lock can't read {name}: {e.Message}"); }
-            }
+                });
         }
         return s;
     }
@@ -85,89 +90,55 @@ internal static class LobbyLock
         var changed = want.Differences(Read(want));
         if (changed.Count == 0) return changed;
 
-        if (want.Impostors.HasValue) Do("impostors", () => o.SetInt(Int32OptionNames.NumImpostors, want.Impostors.Value));
-        if (want.ConfirmEjects.HasValue) Do("confirm ejects", () => o.SetBool(BoolOptionNames.ConfirmImpostor, want.ConfirmEjects.Value));
-        if (want.EmergencyMeetings.HasValue) Do("emergency meetings", () => o.SetInt(Int32OptionNames.NumEmergencyMeetings, want.EmergencyMeetings.Value));
-        if (want.AnonymousVotes.HasValue) Do("anonymous votes", () => o.SetBool(BoolOptionNames.AnonymousVotes, want.AnonymousVotes.Value));
-        if (want.EmergencyCooldown.HasValue) Do("emergency cooldown", () => o.SetInt(Int32OptionNames.EmergencyCooldown, want.EmergencyCooldown.Value));
-        if (want.DiscussionTime.HasValue) Do("discussion time", () => o.SetInt(Int32OptionNames.DiscussionTime, want.DiscussionTime.Value));
-        if (want.VotingTime.HasValue) Do("voting time", () => o.SetInt(Int32OptionNames.VotingTime, want.VotingTime.Value));
-        if (want.PlayerSpeed.HasValue) Do("player speed", () => o.SetFloat(FloatOptionNames.PlayerSpeedMod, want.PlayerSpeed.Value));
-        if (want.CrewmateVision.HasValue) Do("crewmate vision", () => o.SetFloat(FloatOptionNames.CrewLightMod, want.CrewmateVision.Value));
-        if (want.ImpostorVision.HasValue) Do("impostor vision", () => o.SetFloat(FloatOptionNames.ImpostorLightMod, want.ImpostorVision.Value));
-        if (want.KillCooldown.HasValue) Do("kill cooldown", () => o.SetFloat(FloatOptionNames.KillCooldown, want.KillCooldown.Value));
-        if (want.KillDistance.HasValue) Do("kill distance", () => o.SetInt(Int32OptionNames.KillDistance, want.KillDistance.Value));
-        if (want.VisualTasks.HasValue) Do("visual tasks", () => o.SetBool(BoolOptionNames.VisualTasks, want.VisualTasks.Value));
-        if (want.CommonTasks.HasValue) Do("common tasks", () => o.SetInt(Int32OptionNames.NumCommonTasks, want.CommonTasks.Value));
-        if (want.LongTasks.HasValue) Do("long tasks", () => o.SetInt(Int32OptionNames.NumLongTasks, want.LongTasks.Value));
-        if (want.ShortTasks.HasValue) Do("short tasks", () => o.SetInt(Int32OptionNames.NumShortTasks, want.ShortTasks.Value));
-        if (want.TaskBarMode.HasValue) Do("task bar", () => o.SetInt(Int32OptionNames.TaskBarMode, want.TaskBarMode.Value));
-        if (want.GhostsDoTasks.HasValue) Do("ghosts do tasks", () => o.SetBool(BoolOptionNames.GhostsDoTasks, want.GhostsDoTasks.Value));
-        var on = want.Roles ?? new Dictionary<string, int[]>();
+        foreach (var setting in Settings) Try("set", setting.What, () => setting.Write(o, want));
         if (want.RolesOff == true)
-            Do("roles", () =>
+            Try("set", "roles", () =>
             {
                 var roles = o.RoleOptions;
-                foreach (var role in SpecialRoles())
+                foreach (var role in RolesToBeOff(want))
                 {
-                    if (on.ContainsKey(role.ToString())) continue;
                     try { roles.SetRoleRate(role, 0, 0); }
                     catch (Exception) { /* a role this version doesn't have */ }
                 }
             });
-        foreach (var pair in on)
-        {
-            if (pair.Value == null || pair.Value.Length < 2 || !Enum.TryParse(pair.Key, out RoleTypes role)) continue;
-            int count = Math.Max(0, Math.Min(15, pair.Value[0])), chance = Math.Max(0, Math.Min(100, pair.Value[1]));
-            Do("role " + pair.Key, () => o.RoleOptions.SetRoleRate(role, count, chance));
-        }
+        if (want.Roles != null)
+            foreach (var (name, rate) in want.Roles)
+                if (rate is { Length: >= 2 } && Enum.TryParse(name, out RoleTypes role))
+                    Try("set", "role " + name, () => o.RoleOptions.SetRoleRate(role, Math.Clamp(rate[0], 0, 15), Math.Clamp(rate[1], 0, 100)));
         if (want.Options != null)
-            foreach (var pair in want.Options)
-            {
-                string name = pair.Key;
-                double v = pair.Value;
-                if (Enum.TryParse(name, out FloatOptionNames f)) Do(name, () => o.SetFloat(f, (float)v));
-                else if (Enum.TryParse(name, out BoolOptionNames b)) Do(name, () => o.SetBool(b, v >= 0.5));
-                else if (Enum.TryParse(name, out Int32OptionNames i)) Do(name, () => o.SetInt(i, (int)Math.Round(v)));
-            }
+            foreach (var (name, v) in want.Options)
+                Try("set", name, () =>
+                {
+                    if (Enum.TryParse(name, out FloatOptionNames f)) o.SetFloat(f, (float)v);
+                    else if (Enum.TryParse(name, out BoolOptionNames b)) o.SetBool(b, v >= 0.5);
+                    else if (Enum.TryParse(name, out Int32OptionNames i)) o.SetInt(i, (int)Math.Round(v));
+                });
 
-        NetLog.Sent("settings sync (" + string.Join(", ", changed.Count > 4 ? changed.GetRange(0, 4) : changed) + (changed.Count > 4 ? $" and {changed.Count - 4} more" : "") + ")");
-        Do("sync", () => GameManager.Instance.LogicOptions.SyncOptions());
+        NetLog.Sent("settings sync (" + string.Join(", ", changed.Take(4)) + (changed.Count > 4 ? $" and {changed.Count - 4} more" : "") + ")");
+        Try("set", "sync", () => GameManager.Instance.LogicOptions.SyncOptions());
         return changed;
     }
 
-    /// <summary>Every role other than plain crewmate, impostor and their ghosts.</summary>
-    private static IEnumerable<RoleTypes> SpecialRoles()
-    {
-        foreach (RoleTypes role in Enum.GetValues(typeof(RoleTypes)))
+    /// <summary>Every role other than plain crewmate, impostor, their ghosts, and those meant to be on.</summary>
+    private static IEnumerable<RoleTypes> RolesToBeOff(LobbySettings? want) =>
+        Enum.GetValues<RoleTypes>().Where(role =>
         {
             string name = role.ToString();
-            if (name == "Crewmate" || name == "Impostor" || name.EndsWith("Ghost", StringComparison.Ordinal)) continue;
-            yield return role;
-        }
-    }
+            return name != "Crewmate" && name != "Impostor" && !name.EndsWith("Ghost", StringComparison.Ordinal) && want?.Roles?.ContainsKey(name) != true;
+        });
 
     private static void Unknown(string what)
     {
         if (Failed.Add("unknown " + what)) TournamentPlugin.Logger.Warn($"Settings lock: this game version has no {what}; it's skipped.");
     }
 
-    private static T? Try<T>(string what, Func<T> read) where T : struct
+    /// <summary>Reads or sets one thing: if it can't, that's all that's missed (logged once).</summary>
+    private static void Try(string verb, string what, Action action)
     {
-        try { return read(); }
+        try { action(); }
         catch (Exception e)
         {
-            if (Failed.Add("read " + what)) TournamentPlugin.Logger.Warn($"Settings lock can't read {what}: {e.Message}");
-            return null;
-        }
-    }
-
-    private static void Do(string what, Action write)
-    {
-        try { write(); }
-        catch (Exception e)
-        {
-            if (Failed.Add("write " + what)) TournamentPlugin.Logger.Warn($"Settings lock can't set {what}: {e.Message}");
+            if (Failed.Add(verb + " " + what)) TournamentPlugin.Logger.Warn($"Settings lock can't {verb} {what}: {e.Message}");
         }
     }
 }

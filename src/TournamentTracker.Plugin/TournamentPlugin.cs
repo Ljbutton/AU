@@ -39,7 +39,7 @@ public sealed class TournamentPlugin : BasePlugin
         int failed = 0;
         var riskyFailed = new List<string>();
         var patchClasses = typeof(TournamentPlugin).Assembly.GetTypes()
-            .Where(t => t.GetCustomAttributes(typeof(HarmonyPatch), false).Length > 0);
+            .Where(t => t.IsDefined(typeof(HarmonyPatch), false));
         foreach (var type in patchClasses)
         {
             try
@@ -47,21 +47,19 @@ public sealed class TournamentPlugin : BasePlugin
                 // A hook whose parameters don't match the game's method compiles into a broken
                 // method that throws on every call (and the game's own code never runs): skipped.
                 var mismatch = HookCheck.Mismatch(type);
-                if (mismatch != null)
+                if (mismatch == null)
                 {
-                    failed++;
-                    if (type.IsDefined(typeof(RiskyAttribute), false)) riskyFailed.Add(type.Name);
-                    Log.LogError($"Not hooking {type.Name}: {mismatch} That part of the mod is off; the game runs as normal.");
+                    _harmony.CreateClassProcessor(type).Patch();
                     continue;
                 }
-                _harmony.CreateClassProcessor(type).Patch();
+                Log.LogError($"Not hooking {type.Name}: {mismatch} That part of the mod is off; the game runs as normal.");
             }
             catch (Exception e)
             {
-                failed++;
-                if (type.IsDefined(typeof(RiskyAttribute), false)) riskyFailed.Add(type.Name);
                 Log.LogError($"Could not hook {type.Name}; that part of tracking is off. {e.Message}");
             }
+            failed++;
+            if (type.IsDefined(typeof(RiskyAttribute), false)) riskyFailed.Add(type.Name);
         }
         if (failed > 0) Log.LogError($"Self-check: {failed} hook(s) not in place (see above). Everything else works.");
         else Log.LogInfo("Self-check: every hook is in place.");

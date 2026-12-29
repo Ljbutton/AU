@@ -33,7 +33,9 @@ internal static class FrameProfiler
     private static int _frames;
     private static double _frameTotal, _worstFrame;
     private static float _nextLog, _nextSummary;
-    private static int _gc0, _gc1, _gc2, _il2cppGc = -1;
+    /// <summary>Collections counted at the last line: .NET's by generation, and the game's own (-1 unknown).</summary>
+    private static readonly int[] LastGc = new int[3];
+    private static int _il2cppGc = -1;
     private static int _frameGc0;
     private static bool _il2cppGcFailed;
 
@@ -50,14 +52,10 @@ internal static class FrameProfiler
         public void Dispose()
         {
             if (_start == 0) return;
-            Add(_part, (Stopwatch.GetTimestamp() - _start) * TicksToMs);
+            double ms = (Stopwatch.GetTimestamp() - _start) * TicksToMs;
+            NewFrame();
+            Frame[(int)_part] += ms;
         }
-    }
-
-    private static void Add(Part part, double ms)
-    {
-        NewFrame();
-        Frame[(int)part] += ms;
     }
 
     /// <summary>Called first thing every frame: F10, and the report for the frame before.</summary>
@@ -74,16 +72,20 @@ internal static class FrameProfiler
 
     private static void Reset()
     {
-        Array.Clear(Frame, 0, Count);
-        Array.Clear(Sum, 0, Count);
-        Array.Clear(Worst, 0, Count);
-        Array.Clear(Calls, 0, Count);
+        Array.Clear(Frame);
+        AppendGc();          // only to count from here: every line starts by clearing this one
+        _frameGc0 = LastGc[0];
+        _frame = UnityEngine.Time.frameCount;
+        NewSummary();
+    }
+
+    private static void NewSummary()
+    {
+        Array.Clear(Sum);
+        Array.Clear(Worst);
+        Array.Clear(Calls);
         _frames = 0;
         _frameTotal = _worstFrame = 0;
-        _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
-        _il2cppGc = Il2CppCollections();
-        _frameGc0 = _gc0;
-        _frame = UnityEngine.Time.frameCount;
         _nextSummary = UnityEngine.Time.unscaledTime + 10f;
     }
 
@@ -113,7 +115,6 @@ internal static class FrameProfiler
         _frameTotal += total;
         if (total > _worstFrame) _worstFrame = total;
         float t = UnityEngine.Time.unscaledTime;
-        bool gcHere = GC.CollectionCount(0) != _frameGc0;
         if (total > SlowMs && t >= _nextLog)
         {
             _nextLog = t + 1f;
@@ -122,37 +123,36 @@ internal static class FrameProfiler
                 .Append((UnityEngine.Time.unscaledDeltaTime * 1000).ToString("0.0")).Append(" ms):");
             for (int i = 0; i < Count; i++)
                 if (Frame[i] >= 0.05) Line.Append(' ').Append((Part)i).Append('=').Append(Frame[i].ToString("0.00"));
-            if (gcHere) Line.Append(" [a .NET collection ran this frame]");
-            AppendGc(Line);
+            if (GC.CollectionCount(0) != _frameGc0) Line.Append(" [a .NET collection ran this frame]");
+            AppendGc();
             TournamentPlugin.Logger.Warn(Line.ToString());
         }
         if (t >= _nextSummary && _frames > 0)
         {
-            _nextSummary = t + 10f;
             Line.Clear();
             Line.Append("Frame profiler: last ").Append(_frames).Append(" frames, mod average ").Append((_frameTotal / _frames).ToString("0.00"))
                 .Append(" ms, worst ").Append(_worstFrame.ToString("0.0")).Append(" ms. Average/worst per part:");
             for (int i = 0; i < Count; i++)
                 if (Calls[i] > 0) Line.Append(' ').Append((Part)i).Append('=').Append((Sum[i] / _frames).ToString("0.00")).Append('/').Append(Worst[i].ToString("0.0"));
-            AppendGc(Line);
+            AppendGc();
             TournamentPlugin.Logger.Info(Line.ToString());
-            Array.Clear(Sum, 0, Count);
-            Array.Clear(Worst, 0, Count);
-            Array.Clear(Calls, 0, Count);
-            _frames = 0;
-            _frameTotal = _worstFrame = 0;
+            NewSummary();
         }
-        Array.Clear(Frame, 0, Count);
+        Array.Clear(Frame);
     }
 
     /// <summary>Collections since the last line: .NET (the mod's side) by generation, and the game's own.</summary>
-    private static void AppendGc(StringBuilder sb)
+    private static void AppendGc()
     {
-        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
-        sb.Append(" | GC since last line: .NET gen0 +").Append(g0 - _gc0).Append(" gen1 +").Append(g1 - _gc1).Append(" gen2 +").Append(g2 - _gc2);
-        _gc0 = g0; _gc1 = g1; _gc2 = g2;
+        Line.Append(" | GC since last line: .NET");
+        for (int gen = 0; gen < LastGc.Length; gen++)
+        {
+            int now = GC.CollectionCount(gen);
+            Line.Append(" gen").Append(gen).Append(" +").Append(now - LastGc[gen]);
+            LastGc[gen] = now;
+        }
         int game = Il2CppCollections();
-        if (game >= 0 && _il2cppGc >= 0) sb.Append(", game +").Append(game - _il2cppGc);
+        if (game >= 0 && _il2cppGc >= 0) Line.Append(", game +").Append(game - _il2cppGc);
         _il2cppGc = game;
     }
 

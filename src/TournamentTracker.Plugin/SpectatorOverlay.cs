@@ -1,8 +1,7 @@
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
-using InnerNet;
-using TMPro;
 using TournamentTracker.Broadcast;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace TournamentTracker.Plugin;
 
@@ -46,7 +45,6 @@ internal static class SpectatorOverlay
     private static Material? _material;
     private static Sprite? _eyeSprite;
     private static bool _shadowOff;
-    private static int _wallMask = -1;
 
     private static readonly List<Frame.Player> Alive = new();
     private static readonly List<Frame.Player> Crew = new();
@@ -55,7 +53,6 @@ internal static class SpectatorOverlay
     private sealed class Sight
     {
         public float[] Reach = Array.Empty<float>();
-        public int Rays;
         public float Radius, X, Y, CastAt = -1;
         public int Version;
         public float Fade;
@@ -89,16 +86,9 @@ internal static class SpectatorOverlay
     public static void Update()
     {
         var session = TournamentPlugin.Session;
-        bool active = session != null && Game.IsHost && Spectator(session)
-            && AmongUsClient.Instance != null && AmongUsClient.Instance.GameState == InnerNetClient.GameStates.Started
-            && ShipStatus.Instance != null && MeetingHud.Instance == null && ExileController.Instance == null;
-        if (active)
-        {
-            var local = PlayerControl.LocalPlayer;
-            active = local != null && Frame.Get(local.PlayerId) is { Dead: true };
-        }
-        _active = active;
-        if (!active)
+        _active = session != null && Game.IsHost && Spectator(session) && Game.Started && ShipStatus.Instance != null && !Game.InMeeting
+            && PlayerControl.LocalPlayer is var local && local != null && Frame.Get(local.PlayerId) is { Dead: true };
+        if (!_active)
         {
             Clear();
             return;
@@ -136,19 +126,17 @@ internal static class SpectatorOverlay
         GatherAlive(session);
         if (s.Vision == "focus" && s.Dim > 0.001f)
         {
-            // Every living crewmate, or just the one the caster picked.
+            // Just the living crewmate the caster picked, else every one.
             Crew.Clear();
-            bool picked = false;
-            if (s.Focus is int one)
-                foreach (var p in Alive)
-                    if (!p.Impostor && p.Id == one) { Crew.Add(p); picked = true; }
-            if (!picked)
+            foreach (var p in Alive)
+                if (!p.Impostor && p.Id == s.Focus) Crew.Add(p);
+            if (Crew.Count == 0)
                 foreach (var p in Alive)
                     if (!p.Impostor) Crew.Add(p);
-            using (FrameProfiler.Time(FrameProfiler.Part.OverlayDim)) DrawDim(Crew, s.Dim);
+            using (FrameProfiler.Time(FrameProfiler.Part.OverlayDim)) DrawDim(s.Dim);
         }
         else HideDim();
-        if (s.Vision == "rings") using (FrameProfiler.Time(FrameProfiler.Part.OverlayRings)) DrawRings(Alive);
+        if (s.Vision == "rings") using (FrameProfiler.Time(FrameProfiler.Part.OverlayRings)) DrawRings();
         else HideRings();
     }
 
@@ -197,12 +185,12 @@ internal static class SpectatorOverlay
                     if (other.Impostor && !other.InVent && Sees(pc, other)) { sees = true; break; }
             SetEye(pc, sees);
         }
-        foreach (var (id, eye) in Eyes) if (!IsIn(Alive, id)) eye.Sees = false;
+        foreach (var (id, eye) in Eyes) if (!IsAlive(id)) eye.Sees = false;
 
         // Someone saw an impostor go into a vent.
         foreach (var pc in Alive)
         {
-            bool was = WasInVent.TryGetValue(pc.Id, out var v) && v;
+            WasInVent.TryGetValue(pc.Id, out bool was);
             WasInVent[pc.Id] = pc.InVent;
             if (was || !pc.InVent || !pc.Impostor) continue;
             foreach (var crew in Alive)
@@ -221,8 +209,7 @@ internal static class SpectatorOverlay
         if (session == null || !session.IsSpectator || Safety.GameOn || killer == null) return;
         var k = Frame.Get(killer.PlayerId);
         if (k == null) return;
-        var kp = killer.transform.position;
-        k.Pos = new Vector2(kp.x, kp.y);
+        k.Pos = killer.transform.position;
         _pass++;
         foreach (var pc in Frame.Players)
         {
@@ -233,8 +220,6 @@ internal static class SpectatorOverlay
             session.Witnessed("kill", pc.Id, killer.PlayerId, FeedReader.Place(victim));
         }
     }
-
-    private static int WallMask => _wallMask >= 0 ? _wallMask : (_wallMask = 1 << LayerMask.NameToLayer("Shadow"));
 
     // Each player's light radius, asked of the game once per pass (a frame's drawing, a check, a
     // kill) and shared by the sight and every "sees" between players in it, not asked for each.
@@ -250,31 +235,13 @@ internal static class SpectatorOverlay
         return RadiusNow[p.Id] = ShipStatus.Instance.CalculateLightRadius(p.Data);
     }
 
-    // The rays' directions for each ray count (60, 72, 120), worked out once: a new Vector2 for every
-    // ray crossed into the game's native code, tens of thousands of times a second.
-    private static readonly Dictionary<int, (float[] Cos, float[] Sin)> Directions = new Dictionary<int, (float[], float[])>();
-
-    private static (float[] Cos, float[] Sin) DirectionsFor(int rays)
-    {
-        if (Directions.TryGetValue(rays, out var d)) return d;
-        var cos = new float[rays];
-        var sin = new float[rays];
-        for (int i = 0; i < rays; i++)
-        {
-            float a = TwoPi * i / rays;
-            cos[i] = MathF.Cos(a);
-            sin[i] = MathF.Sin(a);
-        }
-        return Directions[rays] = (cos, sin);
-    }
-
     /// <summary>The viewer has the other player in their real sight: close enough, and no wall in between.</summary>
     private static bool Sees(Frame.Player viewer, Frame.Player other)
     {
         float dx = other.Pos.x - viewer.Pos.x, dy = other.Pos.y - viewer.Pos.y;
         float r = Radius(viewer);
         if (dx * dx + dy * dy > r * r) return false;
-        return Physics2D.Linecast(viewer.Pos, other.Pos, WallMask).collider == null;
+        return Physics2D.Linecast(viewer.Pos, other.Pos, Walls.Mask).collider == null;
     }
 
     /// <summary>
@@ -287,28 +254,14 @@ internal static class SpectatorOverlay
         float now = Time.unscaledTime;
         float r = Radius(p);
         float dx = p.Pos.x - sight.X, dy = p.Pos.y - sight.Y;
-        bool stale = sight.Rays != rays || MathF.Abs(r - sight.Radius) > 0.01f || now - sight.CastAt >= CastAnyway
+        bool stale = sight.Reach.Length != rays || MathF.Abs(r - sight.Radius) > 0.01f || now - sight.CastAt >= CastAnyway
             || (dx * dx + dy * dy > MovedFar * MovedFar && now - sight.CastAt >= CastEvery);
         if (!stale) return sight;
         if (sight.Reach.Length != rays) sight.Reach = new float[rays];
-        var origin = p.Pos;
-        var (cos, sin) = DirectionsFor(rays);
-        int mask = WallMask;
-        for (int i = 0; i < rays; i++)
-        {
-            Vector2 dir = default;
-            dir.x = cos[i];
-            dir.y = sin[i];
-            var hit = Physics2D.Raycast(origin, dir, r, mask);
-            // No wall: a zero distance (nothing hit). Players never start inside a wall's edge.
-            // Read straight from the result (its "distance" getter is another call into the game).
-            float d = hit.m_Distance;
-            sight.Reach[i] = d > 0f ? d : r;
-        }
-        sight.Rays = rays;
+        Walls.Cast(p.Pos, r, sight.Reach);
         sight.Radius = r;
-        sight.X = origin.x;
-        sight.Y = origin.y;
+        sight.X = p.Pos.x;
+        sight.Y = p.Pos.y;
         sight.CastAt = now;
         sight.Version++;
         return sight;
@@ -320,15 +273,14 @@ internal static class SpectatorOverlay
     {
         if (_root != null) return;
         _root = new GameObject("TT Spectator View");
-        UnityEngine.Object.DontDestroyOnLoad(_root);
-        // One material for the whole session (a new one at every rebuild, after each meeting, was never let go).
+        Object.DontDestroyOnLoad(_root);
+        // One material for the whole session (a new one at every rebuild, after each meeting, is never let go).
         if (_material == null) _material = new Material(Shader.Find("Sprites/Default"));
     }
 
     private static void Layer(GameObject go)
     {
-        var local = PlayerControl.LocalPlayer;
-        if (local != null) go.layer = local.gameObject.layer;
+        Drawing.OnPlayersLayer(go);
         go.transform.SetParent(_root!.transform, false);
     }
 
@@ -338,7 +290,7 @@ internal static class SpectatorOverlay
     /// is smoothed as it's stretched over the screen, so it looks like the game's own vision.
     /// Drawn again only when something in it moved, and only the pixels that changed are sent.
     /// </summary>
-    private static void DrawDim(List<Frame.Player> crew, float dim)
+    private static void DrawDim(float dim)
     {
         var camera = Camera.main;
         if (camera == null) { HideDim(); return; }
@@ -373,10 +325,10 @@ internal static class SpectatorOverlay
         foreach (var (id, sight) in Sights)
         {
             bool shown = false;
-            foreach (var p in crew) if (p.Id == id) { shown = !p.InVent; break; }
+            foreach (var p in Crew) if (p.Id == id) { shown = !p.InVent; break; }
             if (!shown) sight.Fade = MathF.Max(0f, sight.Fade - dt / 0.2f);
         }
-        foreach (var p in crew)
+        foreach (var p in Crew)
         {
             var sight = SightOf(p, rays);
             sight.Fade = p.InVent ? MathF.Max(0f, sight.Fade - dt / 0.2f) : MathF.Min(1f, sight.Fade + dt / 0.2f);
@@ -389,10 +341,10 @@ internal static class SpectatorOverlay
         {
             DimKeyShown.Clear();
             DimKeyShown.AddRange(DimKey);
-            Rasterize(crew, x0, y0, sx, sy, dim);
+            Rasterize(x0, y0, sx, sy, dim);
             Place(cx, cy, halfW, halfH);
         }
-        if (!_dim.gameObject.activeSelf) _dim.gameObject.SetActive(true);
+        _dim.gameObject.Show(true);
     }
 
     private static float _dimX = float.NaN, _dimY, _dimW, _dimH;
@@ -405,18 +357,18 @@ internal static class SpectatorOverlay
         _dim.transform.localScale = new Vector3(halfW * 2, halfH * 2 / ((float)DimH / DimW), 1);
     }
 
-    private static void Rasterize(List<Frame.Player> crew, float x0, float y0, float sx, float sy, float dim)
+    private static void Rasterize(float x0, float y0, float sx, float sy, float dim)
     {
         var seen = _seen!;
         Array.Clear(seen, 0, seen.Length);
-        foreach (var p in crew)
+        foreach (var p in Crew)
         {
             if (!Sights.TryGetValue(p.Id, out var sight) || sight.Fade <= 0.001f) continue;
             float fade = sight.Fade;
             // Centred where they are now (the reach from the last cast, moved with them: at most a few hundredths off).
             float ox = p.Pos.x, oy = p.Pos.y;
             var reach = sight.Reach;
-            int n = sight.Rays;
+            int n = reach.Length;
             float outer = sight.Radius + Soft, outer2 = outer * outer;
             int ix0 = Math.Max(0, (int)MathF.Floor((ox - outer - x0) / sx)), ix1 = Math.Min(DimW - 1, (int)MathF.Ceiling((ox + outer - x0) / sx));
             int iy0 = Math.Max(0, (int)MathF.Floor((oy - outer - y0) / sy)), iy1 = Math.Min(DimH - 1, (int)MathF.Ceiling((oy + outer - y0) / sy));
@@ -470,15 +422,16 @@ internal static class SpectatorOverlay
 
     private static void HideDim()
     {
-        if (_dim != null && _dim.gameObject.activeSelf) _dim.gameObject.SetActive(false);
+        if (_dim != null) _dim.gameObject.Show(false);
         DimKeyShown.Clear();
         foreach (var sight in Sights.Values) sight.Fade = 0;
     }
 
     /// <summary>A thin, faint outline of each living player's sight, in their colour.</summary>
-    private static void DrawRings(List<Frame.Player> alive)
+    private static void DrawRings()
     {
-        foreach (var p in alive)
+        var (cos, sin) = Walls.Directions(RingRays);
+        foreach (var p in Alive)
         {
             if (!Rings.TryGetValue(p.Id, out var ring) || ring.Line == null)
             {
@@ -489,7 +442,7 @@ internal static class SpectatorOverlay
                 line.loop = true;
                 line.widthMultiplier = 0.035f;
                 line.useWorldSpace = true;
-                var c = ColorOf(p.Data);
+                var c = Drawing.PlayerColour(p.Data, out _);
                 c.a = 0.45f;
                 line.startColor = c;
                 line.endColor = c;
@@ -507,12 +460,11 @@ internal static class SpectatorOverlay
                 var pts = ring.Points;
                 for (int i = 0; i < RingRays; i++)
                 {
-                    float a = TwoPi * i / RingRays;
                     // Never right on top of the player (inside a wall's edge): keeps the line from folding over.
                     float d = MathF.Max(sight.Reach[i], 0.15f);
                     Vector3 v = default;
-                    v.x = ox + MathF.Cos(a) * d;
-                    v.y = oy + MathF.Sin(a) * d;
+                    v.x = ox + cos[i] * d;
+                    v.y = oy + sin[i] * d;
                     v.z = Z - 0.01f;
                     pts[i] = v;
                 }
@@ -521,12 +473,12 @@ internal static class SpectatorOverlay
             Show(ring, true);
         }
         foreach (var (id, ring) in Rings)
-            if (ring.Line != null && !IsIn(alive, id)) Show(ring, false);
+            if (ring.Line != null && !IsAlive(id)) Show(ring, false);
     }
 
-    private static bool IsIn(List<Frame.Player> list, byte id)
+    private static bool IsAlive(byte id)
     {
-        foreach (var p in list) if (p.Id == id) return true;
+        foreach (var p in Alive) if (p.Id == id) return true;
         return false;
     }
 
@@ -542,48 +494,22 @@ internal static class SpectatorOverlay
         foreach (var ring in Rings.Values) if (ring.Line != null) Show(ring, false);
     }
 
-    private static Color ColorOf(NetworkedPlayerInfo? data)
-    {
-        int id = data != null && data.DefaultOutfit != null ? data.DefaultOutfit.ColorId : 0;
-        var colors = Palette.PlayerColors;
-        return id >= 0 && id < colors.Length ? (Color)colors[id] : Color.white;
-    }
-
     private static void SetEye(Frame.Player p, bool sees)
     {
         if (!Eyes.TryGetValue(p.Id, out var eye) || eye.Go == null)
         {
             if (!sees) return;
-            var go = new GameObject("TT Eye " + p.Id);
-            Layer(go);
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = EyeSprite();
-            sr.color = new Color(1, 1, 1, 0);
-            eye = Eyes[p.Id] = new Eye { Go = go, Sprite = sr, Shown = true };
+            var sr = Drawing.Picture("TT Eye " + p.Id, EyeSprite());
+            Layer(sr.gameObject);
+            eye = Eyes[p.Id] = new Eye { Go = sr.gameObject, Sprite = sr, Shown = true };
         }
         eye.Sees = sees;
         // Its place by the name only matters while it shows (measuring the name lays its text out).
         if (!sees && !eye.Shown) return;
-        Measure(p, eye);
-        Follow(p, eye);
-    }
-
-    /// <summary>Where just right of the player's name is (its width is measured here, 15 times a second, not every frame).</summary>
-    private static void Measure(Frame.Player p, Eye eye)
-    {
         eye.OffX = 0.55f;
         eye.OffY = 0.62f;
-        try
-        {
-            var name = p.Pc.cosmetics != null ? p.Pc.cosmetics.nameText : null;
-            if (name != null)
-            {
-                var np = name.transform.position;
-                eye.OffX = np.x + name.preferredWidth * name.transform.lossyScale.x / 2 + 0.2f - p.Pos.x;
-                eye.OffY = np.y - p.Pos.y;
-            }
-        }
-        catch (Exception) { }
+        Drawing.BesideName(p, p.Pos, 1, 0.2f, ref eye.OffX, ref eye.OffY);
+        Follow(p, eye);
     }
 
     private static void Follow(Frame.Player p, Eye eye) =>
@@ -591,14 +517,8 @@ internal static class SpectatorOverlay
 
     private static void Flash(byte id)
     {
-        if (Eyes.TryGetValue(id, out var eye) && eye.Go != null) eye.FlashUntil = Time.unscaledTime + 2f;
-        else
-        {
-            var p = Frame.Get(id);
-            if (p == null) return;
-            SetEye(p, true);
-            if (Eyes.TryGetValue(id, out eye)) eye.FlashUntil = Time.unscaledTime + 2f;
-        }
+        if ((!Eyes.TryGetValue(id, out var eye) || eye.Go == null) && Frame.Get(id) is { } p) SetEye(p, true);
+        if (Eyes.TryGetValue(id, out eye)) eye.FlashUntil = Time.unscaledTime + 2f;
     }
 
     /// <summary>Every frame: fade the eyes (0.2 s), flash them, follow the players.</summary>
@@ -610,7 +530,7 @@ internal static class SpectatorOverlay
             if (eye.Go == null) continue;
             bool flashing = now < eye.FlashUntil;
             float target = flashing ? 1f : eye.Sees && s.Eye ? 0.4f : 0f;
-            float alpha = MoveTowards(Math.Max(eye.Alpha, 0f), target, dt / 0.2f * (flashing ? 1f : 0.4f));
+            float alpha = Drawing.MoveTowards(Math.Max(eye.Alpha, 0f), target, dt / 0.2f * (flashing ? 1f : 0.4f));
             if (flashing) alpha = 0.75f + 0.25f * MathF.Sin(now * 14f);
             bool on = alpha > 0.01f;
             if (alpha != eye.Alpha)
@@ -627,9 +547,6 @@ internal static class SpectatorOverlay
         }
     }
 
-    private static float MoveTowards(float current, float target, float maxDelta) =>
-        MathF.Abs(target - current) <= maxDelta ? target : current + MathF.Sign(target - current) * maxDelta;
-
     /// <summary>A small eye, drawn once: white almond outline with a dark pupil.</summary>
     private static Sprite EyeSprite()
     {
@@ -644,12 +561,13 @@ internal static class SpectatorOverlay
                 float edge = 1 - nx * nx;
                 float inside = MathF.Abs(ny) - edge * 0.95f;
                 float pupil = MathF.Sqrt(nx * nx * 2.4f + ny * ny * 2.4f);
-                Color32 c = new(0, 0, 0, 0);
-                if (inside < 0) c = new Color32(255, 255, 255, 235);
-                if (inside < 0 && inside > -0.16f) c = new Color32(20, 20, 24, 255);
-                if (pupil < 0.55f && inside < 0) c = new Color32(20, 20, 24, 255);
-                if (pupil < 0.2f && inside < 0) c = new Color32(255, 255, 255, 255);
-                px[y * w + x] = c;
+                px[y * w + x] = (inside, pupil) switch
+                {
+                    (>= 0, _) => new Color32(0, 0, 0, 0),
+                    (_, < 0.2f) => new Color32(255, 255, 255, 255),
+                    (> -0.16f, _) or (_, < 0.55f) => new Color32(20, 20, 24, 255),
+                    _ => new Color32(255, 255, 255, 235),
+                };
             }
         return _eyeSprite = Drawing.MakeSprite(px, w, h, 150f);
     }
@@ -659,11 +577,11 @@ internal static class SpectatorOverlay
     {
         Lit(false);
         if (_root == null) return;
-        UnityEngine.Object.Destroy(_root);
+        Object.Destroy(_root);
         _root = null;
-        if (_dim != null && _dim.sprite != null) UnityEngine.Object.Destroy(_dim.sprite);
+        if (_dim != null && _dim.sprite != null) Object.Destroy(_dim.sprite);
         _dim = null;
-        if (_dimTex != null) UnityEngine.Object.Destroy(_dimTex);
+        if (_dimTex != null) Object.Destroy(_dimTex);
         _dimTex = null;
         _dimPx = null;
         _alphaShown = null;
@@ -677,6 +595,7 @@ internal static class SpectatorOverlay
         _spectatorAt = -1;
     }
 }
+
 /// <summary>
 /// On the referee's screen only: players' nameplates show their roster names (from the caster),
 /// and impostors' names are red, in the game and in meetings. Purely local text; nobody

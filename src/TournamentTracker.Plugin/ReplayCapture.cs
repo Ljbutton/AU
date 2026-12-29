@@ -62,8 +62,7 @@ internal static class ReplayCapture
         try
         {
             var map = session.ReplayMapInUse;
-            int mapId = Game.Options()?.MapId ?? -1;
-            if (map != null) map.Background = MapPhoto.For(mapId, map);
+            if (map != null) map.Background = MapPhoto.For(Game.MapId(), map);
         }
         catch (Exception e) { TournamentPlugin.Logger.Warn("Replay: no map picture (" + e.Message + ")."); }
     }
@@ -79,8 +78,7 @@ internal static class ReplayCapture
             if (o == null) continue;
             outfits[all[i].PlayerId] = new ReplayOutfit { Hat = o.HatId ?? "", Skin = o.SkinId ?? "", Visor = o.VisorId ?? "", Pet = o.PetId ?? "", NamePlate = o.NamePlateId ?? "" };
         }
-        int mapId = Game.Options()?.MapId ?? -1;
-        session.ReplayDetails(mapId, outfits);
+        session.ReplayDetails(Game.MapId(), outfits);
     }
 
     /// <summary>A collider as a line of world points x0,y0,x1,y1… (closed for areas).</summary>

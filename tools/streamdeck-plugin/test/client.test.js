@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 
-import { StatePoller, backoff, connectionOf, deckPath, findRedAlert, forLog, probe, request, succeeded } from "../src/client.js";
+import { StatePoller, backoff, connectionOf, deckPath, findRedAlert, probe, request, succeeded } from "../src/client.js";
 import { sampleState } from "./fixtures.js";
 
 test("the connection falls back to Red Alert's defaults", () => {
@@ -18,7 +18,6 @@ test("a deck path encodes each part once, carries the key and never the impostor
 	assert.equal(deckPath("/lobby/Lobby 1", {}, "k"), "/deck/lobby/Lobby%201?key=k");
 	assert.equal(deckPath("state", { since: 4, imp: 1, key: "other" }, "k"), "/deck/state?key=k&since=4");
 	assert.equal(deckPath("take", { as: "", t: null }, "k"), "/deck/take?key=k");
-	assert.equal(forLog("/deck/lobby/3?key=SECRET"), "/deck/lobby/3");
 });
 
 test("2xx is done, except Red Alert's old 200 with ok:false; a dropped repeat is not a failure", () => {

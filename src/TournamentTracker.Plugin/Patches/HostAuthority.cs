@@ -15,8 +15,7 @@ namespace TournamentTracker.Plugin.Patches;
 /// <remarks>
 /// The version goes to the server as Among Us connects, so the setting (hostauth on|off, on by
 /// default) is read in the menus and held for the whole connection: changed in a lobby, it applies
-/// from the main menu. Online games only. Nothing new is sent to anyone: the referee stays
-/// record-only (no exile, kill, second role or task message).
+/// from the main menu. Online games only.
 /// </remarks>
 internal static class HostAuthority
 {
@@ -48,8 +47,7 @@ internal static class HostAuthority
         // In the menus or connecting: the setting as it is now. In a lobby or a game: as it was sent.
         if (client!.GameState == InnerNetClient.GameStates.NotJoined) _sent = Wanted;
         // Revision 25 and up is already modded (another mod, or asked twice): never added twice.
-        if (!_sent || version % 50 >= 25) return version;
-        return version + 25;
+        return !_sent || version % 50 >= 25 ? version : version + 25;
     }
 
     /// <summary>This connection said it's modded (the game's own check asks this).</summary>
@@ -101,19 +99,8 @@ internal static class HostOnlyMessageGuard
 {
     public static bool Prefix(PlayerControl __instance, byte __0)
     {
-        switch ((RpcCalls)__0)
-        {
-            case RpcCalls.Exiled:
-            case RpcCalls.SetName:
-            case RpcCalls.MurderPlayer:
-            case RpcCalls.StartMeeting:
-            case RpcCalls.SetRole:
-            case RpcCalls.ProtectPlayer:
-            case RpcCalls.RejectShapeshift:
-                break;
-            default:
-                return true;
-        }
+        if ((RpcCalls)__0 is not (RpcCalls.Exiled or RpcCalls.SetName or RpcCalls.MurderPlayer or RpcCalls.StartMeeting
+            or RpcCalls.SetRole or RpcCalls.ProtectPlayer or RpcCalls.RejectShapeshift)) return true;
         try
         {
             var client = AmongUsClient.Instance;

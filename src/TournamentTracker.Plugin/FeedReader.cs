@@ -53,7 +53,7 @@ internal static class FeedReader
     public static FeedPlace Place(PlayerControl pc)
     {
         var p = pc.transform.position;
-        return new FeedPlace { X = p.x, Y = p.y, Room = RoomAt(new Vector2(p.x, p.y)), Camera = Camera() };
+        return new FeedPlace { X = p.x, Y = p.y, Room = RoomAt(p), Camera = Camera() };
     }
 
     /// <summary>The game's kill distances: short, medium, long.</summary>
@@ -75,7 +75,7 @@ internal static class FeedReader
     private static ShipStatus? _roomsOf;
 
     // Each player's room from the last tick, kept while they stay put.
-    private static readonly Dictionary<byte, (float X, float Y, string? Room)> LastRoom = new Dictionary<byte, (float, float, string?)>();
+    private static readonly Dictionary<byte, (float X, float Y, string? Room)> LastRoom = new();
     private const float SameSpot = 0.05f;
 
     private static string? RoomOf(byte id, Vector2 at)
@@ -93,7 +93,7 @@ internal static class FeedReader
         if (ship == null || _roomFailed) return null;
         try
         {
-            if (!ReferenceEquals(_roomsOf, ship) || _roomsOf == null)
+            if (!ReferenceEquals(_roomsOf, ship))
             {
                 Rooms.Clear();
                 LastRoom.Clear();
@@ -139,20 +139,13 @@ internal static class FeedReader
                 if (system == null) continue;
                 bool on = false;
                 float? left = null, fixing = null;
-                var reactor = system.TryCast<ReactorSystemType>();
-                var o2 = system.TryCast<LifeSuppSystemType>();
-                var heli = system.TryCast<HeliSabotageSystem>();
-                var lights = system.TryCast<SwitchSystem>();
-                var comms = system.TryCast<HudOverrideSystemType>();
-                var hqComms = system.TryCast<HqHudSystemType>();
-                var mushrooms = system.TryCast<MushroomMixupSabotageSystem>();
-                if (reactor != null) { on = reactor.IsActive; left = reactor.Countdown; fixing = Fixing(() => reactor.UserConsolePairs.Count); }
-                else if (o2 != null) { on = o2.IsActive; left = o2.Countdown; fixing = Fixing(() => o2.CompletedConsoles.Count); }
-                else if (heli != null) { on = heli.IsActive; left = heli.Countdown; fixing = Fixing(() => heli.CompletedConsoles.Count); }
-                else if (lights != null) on = lights.IsActive;
-                else if (comms != null) on = comms.IsActive;
-                else if (hqComms != null) on = hqComms.IsActive;
-                else if (mushrooms != null) on = mushrooms.IsActive;
+                if (system.TryCast<ReactorSystemType>() is { } reactor) { on = reactor.IsActive; left = reactor.Countdown; fixing = Fixing(() => reactor.UserConsolePairs.Count); }
+                else if (system.TryCast<LifeSuppSystemType>() is { } o2) { on = o2.IsActive; left = o2.Countdown; fixing = Fixing(() => o2.CompletedConsoles.Count); }
+                else if (system.TryCast<HeliSabotageSystem>() is { } heli) { on = heli.IsActive; left = heli.Countdown; fixing = Fixing(() => heli.CompletedConsoles.Count); }
+                else if (system.TryCast<SwitchSystem>() is { } lights) on = lights.IsActive;
+                else if (system.TryCast<HudOverrideSystemType>() is { } comms) on = comms.IsActive;
+                else if (system.TryCast<HqHudSystemType>() is { } hqComms) on = hqComms.IsActive;
+                else if (system.TryCast<MushroomMixupSabotageSystem>() is { } mushrooms) on = mushrooms.IsActive;
                 if (on) frame.Sabotages.Add(new FeedSabotage { System = type.ToString(), TimeLeft = left, Fixing = fixing });
             }
         }

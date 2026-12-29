@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using InnerNet;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace TournamentTracker.Plugin;
 
@@ -18,7 +20,7 @@ internal static class TalkingLights
     private static Sprite? _ring, _speaker;
     private static readonly Dictionary<IntPtr, Light> Cards = new();
     private static readonly Dictionary<byte, Light> Icons = new();
-    private static readonly Dictionary<string, (string Key, Color Colour)> KeyByName = new Dictionary<string, (string, Color)>();
+    private static readonly Dictionary<string, (string Key, Color Colour)> KeyByName = new();
     private static MeetingHud? _meeting;
     private static bool _told;
 
@@ -42,8 +44,8 @@ internal static class TalkingLights
         bool hosting = session != null && Game.IsHost && client != null;
         var meeting = hosting ? MeetingHud.Instance : null;
         bool lobby = hosting && client!.GameState == InnerNetClient.GameStates.Joined;
-        if (meeting != _meeting) { ClearCards(); _meeting = meeting; _told = false; }
-        if (!lobby) ClearIcons();
+        if (meeting != _meeting) { Clear(Cards); _meeting = meeting; _told = false; }
+        if (!lobby) Clear(Icons);
 
         if (hosting && Time.unscaledTime >= _next && (meeting != null || lobby))
         {
@@ -69,15 +71,19 @@ internal static class TalkingLights
             string key = PlayerSnapshot.MakeKey(p.Data.FriendCode, real);
             var colour = ColourOf(p.Data);
             KeyByName[real.Trim()] = (key, colour);
-            if (session.DisplayName(key) is string shown) KeyByName[shown.Trim()] = (key, colour);
+            if (session.DisplayName(key) is string roster) KeyByName[roster.Trim()] = (key, colour);
         }
         // The map open over the meeting: no outlines on top of it.
         bool mapOpen = MapBehaviour.Instance != null && MapBehaviour.Instance.IsOpen;
+        int cards = 0, known = 0;
         foreach (var area in meeting.playerStates)
         {
             if (area == null || area.NameText == null) continue;
-            bool talking = KeyByName.TryGetValue(Plain(area.NameText.text), out var who) && session.IsTalking(who.Key)
-                && area.gameObject.activeInHierarchy && area.transform.localScale != Vector3.zero && !mapOpen;
+            bool matched = KeyByName.TryGetValue(Plain(area.NameText.text), out var who);
+            bool shown = area.transform.localScale != Vector3.zero;     // not the referee's (RefereeHider)
+            if (shown) cards++;
+            if (shown && matched) known++;
+            bool talking = matched && shown && !mapOpen && session.IsTalking(who.Key) && area.gameObject.activeInHierarchy;
             if (!Cards.TryGetValue(area.Pointer, out var light) || light.Go == null)
             {
                 if (!talking) continue;
@@ -86,31 +92,16 @@ internal static class TalkingLights
             if (talking) light.Colour = who.Colour;
             light.On = talking;
         }
-        if (!_told)
-        {
-            // Once a meeting, for the log: how many cards were matched to players.
-            _told = true;
-            int cards = 0, known = 0;
-            foreach (var area in meeting.playerStates)
-                if (area != null && area.NameText != null && area.transform.localScale != Vector3.zero) { cards++; if (KeyByName.ContainsKey(Plain(area.NameText.text))) known++; }
-            TournamentPlugin.Logger.Info($"Who's talking: meeting with {cards} cards, {known} matched to players.");
-        }
+        // Once a meeting, for the log.
+        if (!_told) TournamentPlugin.Logger.Info($"Who's talking: meeting with {cards} cards, {known} matched to players.");
+        _told = true;
     }
 
     /// <summary>A card's name without any colour tags, trimmed.</summary>
     private static string Plain(string? text)
     {
-        if (string.IsNullOrEmpty(text)) return "";
-        if (text!.IndexOf('<') < 0) return text.Trim();
-        var sb = new System.Text.StringBuilder(text.Length);
-        bool tag = false;
-        foreach (char c in text)
-        {
-            if (c == '<') tag = true;
-            else if (c == '>') tag = false;
-            else if (!tag) sb.Append(c);
-        }
-        return sb.ToString().Trim();
+        if (text == null) return "";
+        return (text.Contains('<') ? Regex.Replace(text, "<[^>]*>?|>", "") : text).Trim();
     }
 
     /// <summary>
@@ -121,35 +112,33 @@ internal static class TalkingLights
     private static Light CardLight(PlayerVoteArea area)
     {
         var bg = area.Background;
-        var go = new GameObject("TT Talking");
+        var sr = Drawing.Picture("TT Talking", Ring());
+        var go = sr.gameObject;
         // On the card's own layer: the meeting screen is drawn by the screen-overlay camera,
         // which leaves out the default layer.
         go.layer = area.gameObject.layer;
-        var sr = go.AddComponent<SpriteRenderer>();
-        sr.sprite = Ring();
-        sr.color = new Color(1, 1, 1, 0);
         // Just above the banner, below everything drawn over the meeting (the map).
         sr.sortingOrder = (bg != null ? bg.sortingOrder : 0) + 1;
 
+        // No banner picture (shouldn't happen): the card's own position and the usual banner size.
+        var on = area.transform;
+        Vector3 size = new(2.7f, 0.65f, 0), centre = Vector3.zero;
         if (bg != null && bg.sprite != null)
         {
             sr.sortingLayerID = bg.sortingLayerID;
-            go.transform.SetParent(bg.transform, false);
-            var size = bg.drawMode != SpriteDrawMode.Simple ? (Vector3)bg.size : bg.sprite.bounds.size;
-            var centre = bg.drawMode != SpriteDrawMode.Simple ? Vector3.zero : bg.sprite.bounds.center;
-            go.transform.localPosition = new Vector3(centre.x, centre.y, -0.05f);
-            // The ring sprite is 1 unit wide and RingHigh high, its outline inset by the glow; a touch
-            // larger than the banner so its corners sit inside the outline.
-            go.transform.localScale = new Vector3(size.x / (1 - 2 * RingGlow / RingW) * 1.02f, size.y / (1 - 2 * RingGlow / RingH) / RingHigh * 1.06f, 1);
-            go.transform.localRotation = Quaternion.identity;
+            on = bg.transform;
+            if (bg.drawMode != SpriteDrawMode.Simple) size = bg.size;
+            else
+            {
+                size = bg.sprite.bounds.size;
+                centre = bg.sprite.bounds.center;
+            }
         }
-        else
-        {
-            // No banner picture (shouldn't happen): fall back to the card's own position and the usual banner size.
-            go.transform.SetParent(area.transform, false);
-            go.transform.localPosition = new Vector3(0, 0, -0.05f);
-            go.transform.localScale = new Vector3(2.7f / (1 - 2 * RingGlow / RingW) * 1.02f, 0.65f / (1 - 2 * RingGlow / RingH) / RingHigh * 1.06f, 1);
-        }
+        go.transform.SetParent(on, false);
+        go.transform.localPosition = new Vector3(centre.x, centre.y, -0.05f);
+        // The ring sprite is 1 unit wide and RingHigh high, its outline inset by the glow; a touch
+        // larger than the banner so its corners sit inside the outline.
+        go.transform.localScale = new Vector3(size.x / (1 - 2 * RingGlow / RingW) * 1.02f, size.y / (1 - 2 * RingGlow / RingH) / RingHigh * 1.06f, 1);
         return new Light { Go = go, Sprite = sr };
     }
 
@@ -160,12 +149,11 @@ internal static class TalkingLights
         foreach (var p in Frame.Players)
         {
             if (p.Data == null) continue;
-            string key = PlayerSnapshot.MakeKey(p.Data.FriendCode, p.Data.PlayerName ?? "");
-            bool talking = session.IsTalking(key) && !p.Disconnected;
+            bool talking = session.IsTalking(Game.Key(p.Data)) && !p.Disconnected;
             if (!Icons.TryGetValue(p.Id, out var light) || light.Go == null)
             {
                 if (!talking) continue;
-                light = Icons[p.Id] = IconLight(p);
+                light = Icons[p.Id] = IconLight(p.Id);
             }
             if (talking) light.Colour = ColourOf(p.Data);
             light.On = talking;
@@ -177,34 +165,20 @@ internal static class TalkingLights
             if (Frame.Get(id) == null) light.On = false;
     }
 
-    private static Light IconLight(Frame.Player p)
+    private static Light IconLight(byte id)
     {
-        var go = new GameObject("TT Talking " + p.Id);
-        UnityEngine.Object.DontDestroyOnLoad(go);
-        var local = PlayerControl.LocalPlayer;
-        if (local != null) go.layer = local.gameObject.layer;
-        var sr = go.AddComponent<SpriteRenderer>();
-        sr.sprite = Speaker();
-        sr.color = new Color(1, 1, 1, 0);
-        return new Light { Go = go, Sprite = sr, Follow = p.Pc.transform, Wanders = true };
+        var sr = Drawing.Picture("TT Talking " + id, Speaker());
+        var go = sr.gameObject;
+        Object.DontDestroyOnLoad(go);
+        Drawing.OnPlayersLayer(go);
+        return new Light { Go = go, Sprite = sr, Wanders = true };
     }
 
     /// <summary>Just left of the player's name (measured ten times a second; followed every frame).</summary>
     private static void Place(Frame.Player p, Light light)
     {
         float x = -0.75f, y = 0.62f;
-        try
-        {
-            var name = p.Pc.cosmetics != null ? p.Pc.cosmetics.nameText : null;
-            if (name != null)
-            {
-                var np = name.transform.position;
-                var body = p.Pc.transform.position;
-                x = np.x - name.preferredWidth * name.transform.lossyScale.x / 2 - 0.22f - body.x;
-                y = np.y - body.y;
-            }
-        }
-        catch (Exception) { }
+        Drawing.BesideName(p, p.Pc.transform.position, -1, 0.22f, ref x, ref y);
         light.Offset = new Vector3(x, y, -0.5f);
     }
 
@@ -216,15 +190,12 @@ internal static class TalkingLights
         foreach (var light in lights)
         {
             if (light.Go == null) continue;
-            float target = light.On ? 0.95f : 0f;
-            float a = Math.Max(light.Alpha, 0f);
-            a = Math.Abs(target - a) <= step ? target : a + Math.Sign(target - a) * step;
+            float a = Drawing.MoveTowards(Math.Max(light.Alpha, 0f), light.On ? 0.95f : 0f, step);
             if (a != light.Alpha)
             {
                 light.Alpha = a;
                 light.Sprite.color = new Color(light.Colour.r, light.Colour.g, light.Colour.b, a);
-                bool show = a > 0.01f;
-                if (light.Go.activeSelf != show) light.Go.SetActive(show);
+                light.Go.Show(a > 0.01f);
             }
             if (light.Wanders && light.Follow == null && light.Alpha > 0)
             {
@@ -248,32 +219,15 @@ internal static class TalkingLights
     /// </summary>
     private static Color ColourOf(NetworkedPlayerInfo? data)
     {
-        int id = data != null && data.DefaultOutfit != null ? data.DefaultOutfit.ColorId : -1;
-        var colors = Palette.PlayerColors;
-        Color c = id >= 0 && id < colors.Length ? (Color)colors[id] : Color.white;
-        float light = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-        if (light < 0.3f)
-        {
-            float k = (0.3f - light) / 0.3f * 0.45f;
-            c = new Color(c.r + (1 - c.r) * k, c.g + (1 - c.g) * k, c.b + (1 - c.b) * k, 1);
-        }
-        return c;
+        var c = Drawing.PlayerColour(data, out float light);
+        return light < 0.3f ? Color.Lerp(c, Color.white, (0.3f - light) / 0.3f * 0.45f) : c;
     }
 
-    private static void ClearCards()
+    private static void Clear<TKey>(Dictionary<TKey, Light> lights) where TKey : notnull
     {
-        foreach (var light in Cards.Values)
-        {
-            if (light.Go != null) UnityEngine.Object.Destroy(light.Go);
-        }
-        Cards.Clear();
-    }
-
-    private static void ClearIcons()
-    {
-        if (Icons.Count == 0) return;
-        foreach (var light in Icons.Values) if (light.Go != null) UnityEngine.Object.Destroy(light.Go);
-        Icons.Clear();
+        if (lights.Count == 0) return;
+        foreach (var light in lights.Values) if (light.Go != null) Object.Destroy(light.Go);
+        lights.Clear();
     }
 
     // ---- The pictures, drawn once ----------------------------------------------------------------

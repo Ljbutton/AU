@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
-using InnerNet;
 using TournamentTracker.PlayerCam;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -65,9 +64,13 @@ internal static class PlayerCamera
         var session = TournamentPlugin.Session;
         var main = Camera.main;
         bool on = session != null && Game.IsHost && main != null && session.Spectator.Cam && session.Cam.Wanted
-                  && AmongUsClient.Instance != null && AmongUsClient.Instance.GameState == InnerNetClient.GameStates.Started
-                  && MeetingHud.Instance == null && ExileController.Instance == null;
-        if (!on) { _placed = false; _readPending = false; if (_shadeGo != null && _shadeGo.activeSelf) _shadeGo.SetActive(false); return; }
+                  && Game.Started && !Game.InMeeting;
+        if (!on)
+        {
+            _placed = _readPending = false;
+            if (_shadeGo != null) _shadeGo.Show(false);
+            return;
+        }
         // Last frame's picture, finished by now.
         if (_readPending) { _readPending = false; Read(session!); }
 
@@ -122,28 +125,24 @@ internal static class PlayerCamera
         RenderTexture.active = before;
         // Straight from the texture's own pixels where the game allows it (no copy made in between).
         IntPtr pixels = Pixels(_tex);
-        if (pixels != IntPtr.Zero)
+        if (pixels == IntPtr.Zero)
         {
-            Marshal.Copy(pixels, buffer, 0, Math.Min(buffer.Length, size));
-        }
-        else
-        {
-            var raw = _tex.GetRawTextureData();
-            int bytes = Math.Min(buffer.Length, raw.Length);
             // The pixels start after the array's header (4 pointers in IL2CPP).
-            Marshal.Copy(IntPtr.Add(raw.Pointer, 4 * IntPtr.Size), buffer, 0, bytes);
+            var raw = _tex.GetRawTextureData();
+            pixels = IntPtr.Add(raw.Pointer, 4 * IntPtr.Size);
+            size = raw.Length;
         }
+        Marshal.Copy(pixels, buffer, 0, Math.Min(buffer.Length, size));
         session.Cam.Submit(PlayerCamFeed.Width, PlayerCamFeed.Height, bottomUp: true);
     }
 
     // ---- The texture's pixels without a copy ----------------------------------------------
     // GetRawTextureData() makes a new 2 MB array in the game's memory for every picture (60 MB a
-    // second on stream), and the game's garbage collector then stops the game for each clear-up:
-    // a regular stutter while the camera is on. Unity's own GetRawTextureData<T>() reads the
-    // texture's pixels in place, through its native Texture2D::GetWritableImageData(frame); the
-    // camera asks that directly (looked up once by name; Unity 2022.3's signature: the texture
-    // object, the frame number, a pointer back). Anything wrong with it and the camera carries on
-    // the old way, logged once: it never turns the camera off.
+    // second on stream), and the game stutters each time its garbage collector clears up. Unity's own
+    // GetRawTextureData<T>() reads the texture's pixels in place, through its native
+    // Texture2D::GetWritableImageData(frame); the camera asks that directly (looked up once by name;
+    // Unity 2022.3's signature: the texture object, the frame number, a pointer back). Anything wrong
+    // with it and the camera carries on the old way, logged once: it never turns the camera off.
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr WritableImageData(IntPtr texture, int frame);
@@ -190,11 +189,7 @@ internal static class PlayerCamera
     private static GameObject? _shadeGo;
     private static Mesh? _shadeMesh;
     private static Il2CppStructArray<Vector3>? _verts;
-    private static int _wallMask = -1;
-    // The rays' directions, worked out once with plain .NET maths: Unity's crosses into the game's
-    // native code on every call (sine, cosine, max, each new vector), about a thousand times a picture.
-    private static readonly float[] RayCos = new float[Rays], RaySin = new float[Rays];
-    private static bool _raysReady;
+    private static readonly float[] Reach = new float[Rays];
     private static float _castX = float.NaN, _castY, _castR, _castAt;
 
     private static bool Shade(Frame.Player who, Camera cam)
@@ -205,34 +200,18 @@ internal static class PlayerCamera
             if (_shadeGo == null && !MakeShade()) return false;
             float r = ShipStatus.Instance.CalculateLightRadius(who.Data);
             if (r <= 0.05f) return false;
-            if (_wallMask < 0) _wallMask = 1 << LayerMask.NameToLayer("Shadow");
-            if (!_raysReady)
-            {
-                for (int i = 0; i < Rays; i++)
-                {
-                    float a = MathF.PI * 2f * i / Rays;
-                    RayCos[i] = MathF.Cos(a);
-                    RaySin[i] = MathF.Sin(a);
-                }
-                _raysReady = true;
-            }
             var origin = who.Pos;
             float now = Time.unscaledTime;
             // Standing still with the same sight (doing a task): last picture's shape still fits.
             bool same = MathF.Abs(origin.x - _castX) < Still && MathF.Abs(origin.y - _castY) < Still && r == _castR && now - _castAt < CastAnyway;
             if (!same)
             {
+                Walls.Cast(origin, r, Reach);
+                var (cos, sin) = Walls.Directions(Rays);
                 var verts = _verts!;
                 for (int i = 0; i < Rays; i++)
                 {
-                    float cx = RayCos[i], cy = RaySin[i];
-                    Vector2 dir = default;
-                    dir.x = cx;
-                    dir.y = cy;
-                    var hit = Physics2D.Raycast(origin, dir, r, _wallMask);
-                    // No wall: a zero distance (nothing hit).
-                    float hd = hit.m_Distance;
-                    float d = hd > 0f ? hd : r;
+                    float cx = cos[i], cy = sin[i], d = Reach[i];
                     float inner = MathF.Max(d - Soft * 0.5f, 0.1f), edge = d + Soft * 0.5f, far = d + Far;
                     Vector3 v = default;
                     v.x = origin.x + cx * inner; v.y = origin.y + cy * inner;
@@ -271,8 +250,7 @@ internal static class PlayerCamera
         if (_shadeFailed) return false;
         _shadeGo = new GameObject("TT Player camera sight");
         Object.DontDestroyOnLoad(_shadeGo);
-        var local = PlayerControl.LocalPlayer;
-        if (local != null) _shadeGo.layer = local.gameObject.layer;
+        Drawing.OnPlayersLayer(_shadeGo);
         _shadeMesh = new Mesh();
         _verts = new Il2CppStructArray<Vector3>(Rays * 3);
         _castX = float.NaN;            // a new mesh: cast for the first picture
@@ -285,12 +263,13 @@ internal static class PlayerCamera
             colours[i * 3] = clear;
             colours[i * 3 + 1] = dark;
             colours[i * 3 + 2] = dark;
-            int a = i * 3, b = ((i + 1) % Rays) * 3, t = i * 12;
             // The soft edge (inner → edge), then the dark (edge → far).
-            tris[t] = a; tris[t + 1] = b; tris[t + 2] = a + 1;
-            tris[t + 3] = b; tris[t + 4] = b + 1; tris[t + 5] = a + 1;
-            tris[t + 6] = a + 1; tris[t + 7] = b + 1; tris[t + 8] = a + 2;
-            tris[t + 9] = b + 1; tris[t + 10] = b + 2; tris[t + 11] = a + 2;
+            for (int band = 0; band < 2; band++)
+            {
+                int a = i * 3 + band, b = (i + 1) % Rays * 3 + band, t = i * 12 + band * 6;
+                tris[t] = a; tris[t + 1] = b; tris[t + 2] = a + 1;
+                tris[t + 3] = b; tris[t + 4] = b + 1; tris[t + 5] = a + 1;
+            }
         }
         _shadeMesh.vertices = _verts;
         _shadeMesh.colors = colours;
