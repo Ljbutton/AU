@@ -122,6 +122,19 @@ public sealed class TempDir : IDisposable
 
 public static class Wait
 {
+    /// <summary>A web server on a free port of this PC (another test may have taken the one tried first).</summary>
+    public static HttpListener Listen(out int port)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            var listener = new HttpListener();
+            port = Random.Shared.Next(20000, 40000);
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try { listener.Start(); return listener; }
+            catch (HttpListenerException) when (tries < 20) { }
+        }
+    }
+
     public static async Task Until(Func<Task<bool>> condition, int timeoutMs = 3000)
     {
         var until = DateTime.UtcNow.AddMilliseconds(timeoutMs);

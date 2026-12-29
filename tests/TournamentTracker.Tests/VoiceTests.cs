@@ -265,10 +265,10 @@ public class MuteDispatcherTests
     public async Task Superseded_states_are_never_sent()
     {
         var api = new FakeVoiceApi { Latency = TimeSpan.FromMilliseconds(100) };
-        using var d = new MuteDispatcher(api, new[] { "t" }, NullLog.Instance);
+        using var d = new MuteDispatcher(api, new[] { "t" }, NullLog.Instance, lanesPerBot: 1);
 
         d.SetDesired("1", new VoiceState(true, true));
-        d.SetDesired("2", new VoiceState(true, true));   // queued behind "1"
+        d.SetDesired("2", new VoiceState(true, true));   // queued behind "1" (one at a time here)
         d.SetDesired("2", VoiceState.Open);               // replaced before it was sent
         Assert.True(await d.WaitIdleAsync(TimeSpan.FromSeconds(3)));
 

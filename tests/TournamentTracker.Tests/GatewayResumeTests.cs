@@ -10,7 +10,7 @@ namespace TournamentTracker.Tests;
 /// <summary>A local stand-in for Discord's gateway: each connection runs the test's script.</summary>
 public sealed class FakeGatewayServer : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly Task _accept;
 
     public sealed class Conn
@@ -66,9 +66,8 @@ public sealed class FakeGatewayServer : IDisposable
     /// <param name="refuse">Connections (by index) turned away before they become a websocket, as when the network is down.</param>
     public FakeGatewayServer(Func<Conn, Task> script, Func<int, bool>? refuse = null)
     {
-        Port = Random.Shared.Next(20000, 40000);
-        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
-        _listener.Start();
+        _listener = Wait.Listen(out int port);
+        Port = port;
         _accept = Task.Run(async () =>
         {
             while (_listener.IsListening)

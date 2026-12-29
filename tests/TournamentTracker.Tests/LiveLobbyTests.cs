@@ -45,10 +45,7 @@ public class VoicePresenceTests
     public async Task Gateway_identifies_heartbeats_and_reads_voice_states()
     {
         // A tiny local stand-in for Discord's gateway.
-        int port = Random.Shared.Next(20000, 40000);
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        using var listener = Wait.Listen(out int port);
         JsonElement identify = default;
         bool heartbeat = false;
 
@@ -100,10 +97,7 @@ public class GatewayProblemTests
     [Fact]
     public async Task A_refused_bot_token_is_reported_for_the_app()
     {
-        int port = Random.Shared.Next(20000, 40000);
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+        using var listener = Wait.Listen(out int port);
         var server = Task.Run(async () =>
         {
             var ws = (await (await listener.GetContextAsync()).AcceptWebSocketAsync(null)).WebSocket;
