@@ -230,8 +230,9 @@ public static class Standings
         List<CutTiebreak> bumps, Func<CutTiebreak, bool> inScope)
     {
         var totals = Build(all, "").Players;
+        // A game can be voided on the game's thread while this runs on another: a player may be in one of the two and not the other.
         var rows = Build(scope, "").Leaderboard()
-            .Select(t => new StandingRow { Stats = t, Total = totals[t.Key].Points })
+            .Select(t => new StandingRow { Stats = t, Total = (totals.GetValueOrDefault(t.Key) ?? t).Points })
             .ToList();
         foreach (var b in bumps)
             foreach (var key in b.BumpedKeys)
@@ -321,8 +322,8 @@ public static class Standings
             .GroupBy(t => home[t.Key])
             .Select(server =>
             {
-                var top = server.OrderByDescending(t => furthest[t.Key]).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase).First();
-                int best = furthest[top.Key];
+                var top = server.OrderByDescending(t => furthest.GetValueOrDefault(t.Key)).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase).First();
+                int best = furthest.GetValueOrDefault(top.Key);
                 return new ServerStanding
                 {
                     Server = server.Key,

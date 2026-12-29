@@ -84,7 +84,8 @@ public sealed partial class TournamentSession
         string lobby = LobbyLabel();
         foreach (var (game, file, commands) in load.Unsettled)
         {
-            if (!game.Host.Same(lobby)) continue;
+            // Changed by its host since the channel was read (while an earlier one was being reposted): the next read settles it.
+            if (!game.Host.Same(lobby) || !load.GameRecords.Contains(game)) continue;
             var built = commands.Select(c => c.Command.MessageId).ToList();
             string key = string.Join(",", built);
             if (!_settledVoids.Add(key)) continue;
