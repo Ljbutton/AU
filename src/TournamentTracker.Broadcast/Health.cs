@@ -142,7 +142,7 @@ public sealed class LobbyHealth
     }
 
     public void Forget(string lobby) { lock (_lock) _lobbies.Remove(lobby); }
-    public void Forget(Func<string, bool> which) { lock (_lock) foreach (var k in _lobbies.Keys.Where(which).ToList()) _lobbies.Remove(k); }
+    public void Forget(Func<string, bool> which) { lock (_lock) _lobbies.RemoveKeys(which); }
 
     /// <summary>The lobby's last data arrived this long ago (null: never).</summary>
     public double? DataAge(string lobby) { lock (_lock) return _lobbies.TryGetValue(lobby, out var t) && t.LastData != default ? (_clock() - t.LastData).TotalSeconds : null; }
@@ -151,14 +151,17 @@ public sealed class LobbyHealth
 
     private static long Secs(double age) => (long)Math.Min(age, 999999);
 
-    public HealthStatus Status(string lobby)
+    public HealthStatus Status(string lobby) => Find(lobby) ?? new HealthStatus { Lobby = lobby, Level = "red", Problems = { "never connected" } };
+
+    /// <summary>A lobby's health now; null when nothing has come from it (or it was taken off the list).</summary>
+    public HealthStatus? Find(string lobby)
     {
         var s = _settings();
         var now = _clock();
         lock (_lock)
         {
+            if (!_lobbies.TryGetValue(lobby, out var t)) return null;
             var st = new HealthStatus { Lobby = lobby };
-            if (!_lobbies.TryGetValue(lobby, out var t)) { st.Level = "red"; st.Problems.Add("never connected"); return st; }
             // Heard from (the send page's health reports) but never any game data: no age to speak of.
             bool never = t.LastData == default;
             double age = never ? double.PositiveInfinity : (now - t.LastData).TotalSeconds;

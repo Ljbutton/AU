@@ -27,14 +27,16 @@ public sealed class Roster
     public const string OverridesName = "roster-overrides.json";
     public const string Header = "name,discord_id,in_game_names,friend_codes,pronunciation";
 
-    private readonly WatchedFile? _file;
+    private readonly WatchedFile<List<RosterEntry>> _file;
     private readonly string? _overridesPath;
     private readonly object _lock = new();
-    private List<RosterEntry> _entries = new();
-    private Dictionary<string, string> _overrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _overrides = new(StringComparer.OrdinalIgnoreCase);
 
-    public string? Path => _file?.Path;
-    public string? Problem { get; private set; }
+    // Lines without a name: said while the rest is used.
+    private string? _skipped;
+
+    public string? Path => _file.Path;
+    public string? Problem => _file.Problem ?? _skipped;
     /// <summary>
     /// Goes up whenever who's who could have changed (the file read again, a pick by hand, simulation's
     /// players added or taken away), so names worked out before are worked out again.
@@ -46,34 +48,21 @@ public sealed class Roster
 
     public Roster(string? path)
     {
-        _file = path == null ? null : new WatchedFile(path, file => file.Write(Header + "\n" +
+        _file = new(path, file => file.Write(Header + "\n" +
             "# One player per line. in_game_names and friend_codes can hold several, split with ;\n" +
             "# Example (the # makes a line a note; delete it to use the line):\n" +
-            "# Jake Rivera,123456789012345678,JakeR;jakey,coolfox#1234,JAKE rivv-AIR-uh\n", Encoding.UTF8));
+            "# Jake Rivera,123456789012345678,JakeR;jakey,coolfox#1234,JAKE rivv-AIR-uh\n", Encoding.UTF8),
+            text =>
+            {
+                (var entries, _skipped) = Parse(text);
+                lock (_lock) _version++;
+                return entries;
+            }, "; using the last good copy");
         _overridesPath = path == null ? null : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path) ?? ".", OverridesName);
-        try { if (Files.ReadJson<Dictionary<string, string>>(_overridesPath) is { } saved) _overrides = new Dictionary<string, string>(saved, StringComparer.OrdinalIgnoreCase); }
-        catch (Exception) { }
-        Refresh(force: true);
+        foreach (var (key, name) in Files.ReadJson<Dictionary<string, string>>(_overridesPath) ?? new()) _overrides[key] = name;
     }
 
-    public IReadOnlyList<RosterEntry> Entries
-    {
-        get { Refresh(); lock (_lock) return _entries.Concat(Extra).ToList(); }
-    }
-
-    /// <summary>Re-reads roster.csv when it changes (an example is written the first time).</summary>
-    public void Refresh(bool force = false)
-    {
-        if (_file == null) return;
-        try
-        {
-            if (_file.Changed(force) is not { } text) return;
-            var (entries, problem) = Parse(text);
-            lock (_lock) { _entries = entries; _version++; }
-            Problem = problem;
-        }
-        catch (Exception e) { Problem = $"{FileName} couldn't be read ({e.Message}); using the last good copy."; }
-    }
+    public IReadOnlyList<RosterEntry> Entries => _file.Refresh().Concat(Extra).ToList();
 
     /// <summary>Reads the CSV: a header line, then one player per line; # lines are notes.</summary>
     public static (List<RosterEntry> Entries, string? Problem) Parse(string text)
@@ -83,6 +72,7 @@ public sealed class Roster
         var lines = text.Replace("\r\n", "\n").Split('\n');
         int[] col = { 0, 1, 2, 3, 4 };
         bool header = false;
+        static List<string> Several(string cell) => cell.Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         for (int n = 0; n < lines.Length; n++)
         {
             string line = lines[n].Trim();
@@ -107,8 +97,8 @@ public sealed class Roster
             {
                 Name = name,
                 DiscordId = discord.Length > 0 ? discord : null,
-                InGameNames = Cell(col[2]).Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(),
-                FriendCodes = Cell(col[3]).Split(';').Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0).ToList(),
+                InGameNames = Several(Cell(col[2])),
+                FriendCodes = Several(Cell(col[3]).ToLowerInvariant()),
                 Pronunciation = Cell(col[4]).Length > 0 ? Cell(col[4]) : null,
             });
         }
@@ -140,33 +130,19 @@ public sealed class Roster
     /// <summary>The roster entry for a lobby player, and how it was found.</summary>
     public (RosterEntry? Entry, MatchHow How) Match(string key, string? discordId, string inGameName)
     {
-        // The roster as it is (it's replaced whole when the file is read again, never changed in
-        // place) and simulation's extras: no copy of the whole roster for every name asked for.
-        Refresh();
-        List<RosterEntry> entries;
-        string? manual;
-        lock (_lock) { entries = _entries; _overrides.TryGetValue(key, out manual); }
+        // Simulation's extras are taken as they are now; the roster itself is replaced whole when it's read again.
+        var entries = _file.Refresh();
         IEnumerable<RosterEntry> all = Extra.Count == 0 ? entries : entries.Concat(Extra.ToArray());
-        if (manual != null)
-        {
-            if (manual.Length == 0) return (null, MatchHow.Manual);          // picked "nobody"
-            var m = all.FirstOrDefault(e => e.Name.Same(manual));
-            if (m != null) return (m, MatchHow.Manual);
-        }
-        if (!string.IsNullOrEmpty(discordId))
-        {
-            var d = all.FirstOrDefault(e => e.DiscordId == discordId);
-            if (d != null) return (d, MatchHow.Discord);
-        }
+        string? manual;
+        lock (_lock) _overrides.TryGetValue(key, out manual);
+        if (manual?.Length == 0) return (null, MatchHow.Manual);          // picked "nobody"
+        if (manual != null && all.FirstOrDefault(e => e.Name.Same(manual)) is { } picked) return (picked, MatchHow.Manual);
+        if (!string.IsNullOrEmpty(discordId) && all.FirstOrDefault(e => e.DiscordId == discordId) is { } linked) return (linked, MatchHow.Discord);
         // Keys are the friend code (or "name:…" for players without one).
-        if (!key.StartsWith("name:", StringComparison.Ordinal))
-        {
-            var f = all.FirstOrDefault(e => e.FriendCodes.Contains(key.ToLowerInvariant()));
-            if (f != null) return (f, MatchHow.FriendCode);
-        }
-        var g = all.Where(e => e.InGameNames.Any(n => n.Same(inGameName.Trim()))).ToList();
-        if (g.Count == 1) return (g[0], MatchHow.InGameName);
-        return (null, MatchHow.None);
+        if (!key.StartsWith("name:", StringComparison.Ordinal) && all.FirstOrDefault(e => e.FriendCodes.Contains(key.ToLowerInvariant())) is { } friend) return (friend, MatchHow.FriendCode);
+        // Two with the same in-game name: can't tell which.
+        var named = all.Where(e => e.InGameNames.Any(n => n.Same(inGameName.Trim()))).Take(2).ToList();
+        return named.Count == 1 ? (named[0], MatchHow.InGameName) : (null, MatchHow.None);
     }
 
     /// <summary>Picks the roster entry for a player by hand ("" for nobody, null to go back to automatic).</summary>
@@ -180,7 +156,6 @@ public sealed class Roster
             Files.SaveJson(_overridesPath, _overrides, JsonAs.Indented);
         }
     }
-
 }
 
 /// <summary>Names in caster texts: "[[colour|Name]]" tokens become a colour swatch and the name on screen.</summary>

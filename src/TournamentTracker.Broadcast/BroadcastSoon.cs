@@ -22,15 +22,10 @@ public sealed partial class BroadcastApp
             SoonSponsor(null);
             return null;
         }
-        var all = _desk.Sponsors.Sponsors;
-        var list = all.Where(s => s.Placements.Contains(SoonKey)).ToList();
-        if (list.Count == 0) list = all.Where(s => s.Placements.Contains("break")).ToList();
-        Sponsor? sp = null;
-        if (list.Count > 0)
-        {
-            long turn = (long)Math.Max(0, (_desk.Now - air.Since).TotalSeconds) / SoonSponsorSeconds;
-            sp = list[(int)(turn % list.Count)];
-        }
+        var list = _desk.Sponsors.For(SoonKey);
+        if (list.Count == 0) list = _desk.Sponsors.For("break");
+        long turn = (long)Math.Max(0, (_desk.Now - air.Since).TotalSeconds) / SoonSponsorSeconds;
+        var sp = list.Count == 0 ? null : list[(int)(turn % list.Count)];
         SoonSponsor(sp);
         int? left = _desk.SoonLeft();
         return new
@@ -40,7 +35,7 @@ public sealed partial class BroadcastApp
             left,
             now = left == 0,
             text = _desk.SoonText,
-            sponsor = sp == null ? null : new { name = sp.Name, logo = SponsorBook.LogoUrl(sp), tagline = sp.Tagline },
+            sponsor = Shown(sp),
         };
     }
 
