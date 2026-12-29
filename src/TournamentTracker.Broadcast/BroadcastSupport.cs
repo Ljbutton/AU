@@ -118,7 +118,7 @@ public sealed partial class BroadcastServer
 
     private static JsonElement? Element(Func<object?> make)
     {
-        try { var o = make(); return o == null ? null : JsonSerializer.SerializeToElement(o, Json); }
+        try { var o = make(); return o == null ? null : JsonSerializer.SerializeToElement(o, JsonAs.Camel); }
         catch (Exception) { return null; }
     }
 
@@ -188,7 +188,7 @@ public sealed partial class BroadcastServer
             deck = DeckPort(),
             twitch = tw == null ? null : new { tw.Settings.Off, tw.Settings.TestMode, SignedIn = tw.Auth.Token != null, tw.Connected, tw.Problem },
         };
-        return JsonSerializer.Serialize(state, new JsonSerializerOptions(Json) { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        return JsonSerializer.Serialize(state, new JsonSerializerOptions(JsonAs.Camel) { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
     private string SupportSummary(IReadOnlyList<string> pageWarnings)

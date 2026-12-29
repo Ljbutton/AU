@@ -11,7 +11,6 @@ namespace TournamentTracker.App;
 public sealed class CasterServer : IDisposable
 {
     public const int DefaultPort = 8767;
-    private static readonly JsonSerializerOptions Camel = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Organizer _org;
     private readonly OverlayServer? _server;
     private readonly object _lock = new();
@@ -70,15 +69,15 @@ public sealed class CasterServer : IDisposable
         string? want = Pinned ?? Follow?.Invoke();
         lock (_lock)
         {
-            if (want != null && lobbies.Any(l => string.Equals(l.Label, want, StringComparison.OrdinalIgnoreCase))) _cast = want;
-            else if (_cast == null || !lobbies.Any(l => string.Equals(l.Label, _cast, StringComparison.OrdinalIgnoreCase)))
+            if (want != null && lobbies.Any(l => l.Label.Same(want))) _cast = want;
+            else if (_cast == null || !lobbies.Any(l => l.Label.Same(_cast)))
                 _cast = lobbies.Where(l => l.Data.GetProperty("phase").GetString() != "Menu").OrderByDescending(l => l.Sent).Select(l => l.Label).FirstOrDefault() ?? _cast;
-            var hit = lobbies.FirstOrDefault(l => string.Equals(l.Label, _cast, StringComparison.OrdinalIgnoreCase));
+            var hit = lobbies.FirstOrDefault(l => l.Label.Same(_cast));
             data = hit.Label != null ? hit.Data : (JsonElement?)null;
         }
         if (data == null) return;
-        _server.SafeJson = JsonSerializer.Serialize(OverlayState(data.Value, full: false), Camel);
-        _server.FullJson = JsonSerializer.Serialize(OverlayState(data.Value, full: true), Camel);
+        _server.SafeJson = JsonSerializer.Serialize(OverlayState(data.Value, full: false), JsonAs.Camel);
+        _server.FullJson = JsonSerializer.Serialize(OverlayState(data.Value, full: true), JsonAs.Camel);
     }
 
     /// <summary>
@@ -133,7 +132,7 @@ public sealed class CasterServer : IDisposable
                     Hot = _org.Hot(l.Label, full: false),
                 };
             }).ToList(),
-        }, Camel);
+        }, JsonAs.Camel);
     }
 
     private (string Type, byte[] Body)? Page(string path)

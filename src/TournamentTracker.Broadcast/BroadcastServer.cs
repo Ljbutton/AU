@@ -72,7 +72,6 @@ public sealed class BroadcastEnvironment
 public sealed partial class BroadcastServer : IDisposable
 {
     public const int DefaultPort = 8768;
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
@@ -259,7 +258,7 @@ public sealed partial class BroadcastServer : IDisposable
         string route = path.Split('?')[0];
         if (route == "/broadcast") return ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(Resource("ui/broadcast.html")));
         // With the broadcast delay, its game data as it was that long ago (in step with the lobbies' pictures).
-        if (route == "/broadcast/state") return ("application/json", JsonSerializer.SerializeToUtf8Bytes(app.OnStream(Json), Json));
+        if (route == "/broadcast/state") return ("application/json", JsonSerializer.SerializeToUtf8Bytes(app.OnStream(JsonAs.Camel), JsonAs.Camel));
         if (route == "/broadcast/logo") return app.Logo();
         // Players' crewmate heads, for every name on stream, and the fonts.
         return UiFiles.Asset(typeof(BroadcastServer).Assembly, route);
@@ -317,7 +316,7 @@ public sealed partial class BroadcastServer : IDisposable
     {
         if (desk.Simulating && caster.Url != null)
             foreach (var r in desk.Board.Ranking())
-                if (!list.Any(l => string.Equals(l.Lobby, r.Lobby, StringComparison.OrdinalIgnoreCase)))
+                if (!list.Any(l => l.Lobby.Same(r.Lobby)))
                     list.Add((r.Lobby, caster.Url + page + "?lobby=" + Uri.EscapeDataString(r.Lobby)));
         return list;
     }
@@ -385,7 +384,7 @@ public sealed partial class BroadcastServer : IDisposable
     // ---- Serving --------------------------------------------------------------------------------
 
     private static (int, string, byte[]) Text(int status, string type, string text) => (status, type, Encoding.UTF8.GetBytes(text));
-    private static (int, string, byte[]) Ok(object value) => Text(200, "application/json", JsonSerializer.Serialize(value, Json));
+    private static (int, string, byte[]) Ok(object value) => Text(200, "application/json", JsonSerializer.Serialize(value, JsonAs.Camel));
     /// <summary>A button's answer: {ok, message}.</summary>
     private static (int, string, byte[]) Say(bool ok, string? message) => Ok(new { ok, message });
     private const string Locked = "Administration is locked.";
@@ -482,7 +481,7 @@ public sealed partial class BroadcastServer : IDisposable
             {
                 // The tournament's lobbies (for casting the overlay), with what the caster pages show.
                 if (_organizer == null) return Text(404, "application/json", "{\"error\":\"locked\"}");
-                var view = JsonSerializer.SerializeToNode(_organizer.State(), Json)!.AsObject();
+                var view = JsonSerializer.SerializeToNode(_organizer.State(), JsonAs.Camel)!.AsObject();
                 view["casterUrl"] = _caster?.Url;
                 view["casterProblem"] = _caster?.Problem;
                 view["cast"] = _caster?.Casting;
@@ -753,7 +752,7 @@ public sealed partial class BroadcastServer : IDisposable
                         return Say(true, "Downloading ffmpeg (about 100 MB)…");
                     case "game":
                     {
-                        var game = _desk.Archive.Games.LastOrDefault(g => id.Length == 0 || string.Equals(g.Lobby, id, StringComparison.OrdinalIgnoreCase));
+                        var game = _desk.Archive.Games.LastOrDefault(g => id.Length == 0 || g.Lobby.Same(id));
                         if (game == null) return Say(false, "No finished game yet.");
                         _ = Task.Run(() => _montages.GameAsync(game));
                         return Say(true, $"Building a montage of {game.Lobby}'s last game…");

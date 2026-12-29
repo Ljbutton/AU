@@ -74,11 +74,10 @@ public sealed class TwitchToken
     public string Login { get; set; } = "";
     public List<string> Scopes { get; set; } = new();
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    public static TwitchToken? Load(string? path) => Files.ReadJson<TwitchToken>(path, Json);
+    public static TwitchToken? Load(string? path) => Files.ReadJson<TwitchToken>(path, JsonAs.CamelFile);
     public void Save(string? path)
     {
-        if (path != null) Files.WriteJson(path, this, Json);
+        if (path != null) Files.WriteJson(path, this, JsonAs.CamelFile);
     }
 }
 

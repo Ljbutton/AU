@@ -505,7 +505,7 @@ public sealed class DiscordRest
 
     private static bool IsGlobal(HttpResponseMessage response, string body)
     {
-        if (string.Equals(Header(response, "X-RateLimit-Global"), "true", StringComparison.OrdinalIgnoreCase)) return true;
+        if (Header(response, "X-RateLimit-Global").Same("true")) return true;
         try
         {
             using var doc = JsonDocument.Parse(body);

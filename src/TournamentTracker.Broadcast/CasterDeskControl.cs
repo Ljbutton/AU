@@ -81,7 +81,7 @@ public sealed partial class CasterDesk
         lock (_lock)
         {
             var slots = _preview.Slots.ToList();
-            int at = slots.FindIndex(x => string.Equals(x, lobby, StringComparison.OrdinalIgnoreCase));
+            int at = slots.FindIndex(x => x.Same(lobby));
             if (at >= 0) slots.RemoveAt(at); else slots.Add(lobby);
             _preview = new PreviewState { Slots = slots, Chosen = slots.Count == 0 ? null : _preview.Chosen };
         }
@@ -303,7 +303,7 @@ public sealed partial class CasterDesk
         List<string> dropped;
         lock (_lock)
         {
-            dropped = _armed.Keys.Where(l => !next.Slots.Any(s => string.Equals(s, l, StringComparison.OrdinalIgnoreCase))).ToList();
+            dropped = _armed.Keys.Where(l => !next.Slots.Any(s => s.Same(l))).ToList();
             foreach (var l in dropped) _armed.Remove(l);
             if (dropped.Count > 0) ArmedDropped = ($"Armed camera for {string.Join(", ", dropped)} cancelled: you switched by hand", _clock());
         }
@@ -377,7 +377,7 @@ public sealed partial class CasterDesk
             if (HoldBack($"{lobby}'s armed camera")) continue;
             Disarm(lobby);
             if (CamPick(lobby) != pick) WantCam(lobby, pick);
-            bool among = air.Layout == "cams" && air.Slots.Any(s => string.Equals(s, lobby, StringComparison.OrdinalIgnoreCase));
+            bool among = air.Layout == "cams" && air.Slots.Any(s => s.Same(lobby));
             if (!among) Show(lobby, "cam", null, null, "armed", transition);
             return true;
         }
@@ -483,7 +483,7 @@ public sealed partial class CasterDesk
             if (old == no) continue;
             lock (_numbered)
             {
-                foreach (var other in _numbered.Where(kv => kv.Value.No == no && !string.Equals(kv.Key, lobby, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Value).ToList())
+                foreach (var other in _numbered.Where(kv => kv.Value.No == no && !kv.Key.Same(lobby)).Select(kv => kv.Value).ToList())
                 {
                     other.No = old;
                     other.Seen = now;

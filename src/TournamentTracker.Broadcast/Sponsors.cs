@@ -41,7 +41,6 @@ public sealed class SponsorBook
 {
     public const string FileName = "sponsors.json";
     public const string LogName = "sponsor-log.jsonl";
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
     private readonly WatchedFile? _file;
     private readonly string? _logPath;
@@ -63,7 +62,7 @@ public sealed class SponsorBook
     {
         _clock = clock ?? (() => DateTime.UtcNow);
         // An example with no placements, so nothing shows until it's filled in.
-        _file = folder == null ? null : new WatchedFile(System.IO.Path.Combine(folder, FileName), file => file.Write(JsonSerializer.Serialize(new { sponsors = new[] { new Sponsor { Name = "Example Sponsor", Tagline = "Fill this in, then list its placements: killcam, replay, montage, standings, grid, multiview, break", Logo = "C:\\\\Sponsors\\\\example-logo.png", ReadScript = "(Optional) What you say out loud for them; set readEveryMinutes, readEveryGames or readEveryRounds" } } }, Json)));
+        _file = folder == null ? null : new WatchedFile(System.IO.Path.Combine(folder, FileName), file => file.Write(JsonSerializer.Serialize(new { sponsors = new[] { new Sponsor { Name = "Example Sponsor", Tagline = "Fill this in, then list its placements: killcam, replay, montage, standings, grid, multiview, break", Logo = "C:\\\\Sponsors\\\\example-logo.png", ReadScript = "(Optional) What you say out loud for them; set readEveryMinutes, readEveryGames or readEveryRounds" } } }, JsonAs.Edited)));
         _logPath = folder == null ? null : System.IO.Path.Combine(folder, LogName);
         Refresh(force: true);
     }
@@ -77,7 +76,7 @@ public sealed class SponsorBook
         {
             if (_file.Changed(force) is not { } text) return;
             using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-            var list = doc.RootElement.TryGetProperty("sponsors", out var s) ? JsonSerializer.Deserialize<List<Sponsor>>(s.GetRawText(), Json) ?? new List<Sponsor>() : new List<Sponsor>();
+            var list = doc.RootElement.TryGetProperty("sponsors", out var s) ? JsonSerializer.Deserialize<List<Sponsor>>(s.GetRawText(), JsonAs.Edited) ?? new List<Sponsor>() : new List<Sponsor>();
             foreach (var x in list) x.Placements = x.Placements.Select(p => p.Trim().ToLowerInvariant()).ToList();
             lock (_lock) _sponsors = list.Where(x => x.Name.Length > 0).ToList();
             Problem = null;
@@ -121,7 +120,7 @@ public sealed class SponsorBook
     /// <summary>The caster read it: logged as an appearance ("read"), and the next one counts from now.</summary>
     public string ReadDone(string name, int games, int rounds)
     {
-        var sp = Sponsors.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        var sp = Sponsors.FirstOrDefault(x => x.Name.Same(name));
         if (sp == null) return "No such sponsor.";
         var now = _clock();
         lock (_lock) _reads[sp.Name] = new ReadTrack { Last = now, Games = games, Rounds = rounds };
@@ -307,7 +306,7 @@ public sealed class SponsorBook
     /// <summary>A sponsor's logo or video file on this PC, for the caster port.</summary>
     public (string Type, byte[] Body)? MediaFile(string name, string what)
     {
-        var sp = Sponsors.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        var sp = Sponsors.FirstOrDefault(x => x.Name.Same(name));
         string path = sp == null ? "" : what == "video" ? sp.Video : sp.Logo;
         if (path.Length == 0 || path.StartsWith("http", StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(path)) return null;
         return (MediaType(path), System.IO.File.ReadAllBytes(path));

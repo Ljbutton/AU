@@ -59,11 +59,10 @@ public sealed class TwitchSettings
     public bool Feature(string name) => !Off && Features.TryGetValue(name, out var on) && on;
     public bool AutoOn(string name) => !Off && Auto.TryGetValue(name, out var on) && on;
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
     public static TwitchSettings Load(string? path)
     {
-        var s = Files.ReadJson<TwitchSettings>(path, Json) ?? new TwitchSettings();
+        var s = Files.ReadJson<TwitchSettings>(path, JsonAs.Edited) ?? new TwitchSettings();
         s.Features ??= DefaultFeatures();
         s.Auto ??= DefaultAuto();
         foreach (var kv in DefaultFeatures()) if (!s.Features.ContainsKey(kv.Key)) s.Features[kv.Key] = kv.Value;
@@ -73,10 +72,5 @@ public sealed class TwitchSettings
         return s;
     }
 
-    public void Save(string? path)
-    {
-        if (path == null) return;
-        try { Files.WriteJson(path, this, Json); }
-        catch (Exception) { }
-    }
+    public void Save(string? path) => Files.SaveJson(path, this, JsonAs.Edited);
 }

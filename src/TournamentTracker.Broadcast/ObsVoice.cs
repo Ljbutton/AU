@@ -173,7 +173,7 @@ public sealed partial class ObsDirector
         foreach (var name in VoiceInputs())
         {
             string lobby = VoiceLobby(name);
-            bool suspect = string.Equals(lobby, loud, StringComparison.OrdinalIgnoreCase)
+            bool suspect = lobby.Same(loud)
                 && _desk.VoiceSentDb(lobby) is double sent && sent > -50
                 && Level(name) is double heard && heard <= -90;
             if (!suspect) { _silentSince.Remove(name); continue; }
@@ -257,7 +257,7 @@ public sealed partial class ObsDirector
         foreach (var name in VoiceInputs())
         {
             string lobby = VoiceLobby(name);
-            var want = (Muted: !string.Equals(lobby, loud, StringComparison.OrdinalIgnoreCase),
+            var want = (Muted: !lobby.Same(loud),
                         Db: Settings.Voice.Volume.TryGetValue(lobby, out var db) ? db : 0,
                         Offset: Settings.Voice.Offset.TryGetValue(lobby, out var ms) ? ms : 0);
             (bool Muted, double Db, int Offset) was;

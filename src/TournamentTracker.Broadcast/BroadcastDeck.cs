@@ -48,7 +48,7 @@ public sealed partial class BroadcastServer
         lock (_specOut)
         {
             if (Family(command) is { } family)
-                _specOut.RemoveAll(x => string.Equals(x.Lobby, lobby, StringComparison.OrdinalIgnoreCase) && Family(x.Command) == family);
+                _specOut.RemoveAll(x => x.Lobby.Same(lobby) && Family(x.Command) == family);
             _specOut.Add((lobby, command));
             if (_specOut.Count > SpecOutMax) _specOut.RemoveRange(0, _specOut.Count - SpecOutMax);
         }
@@ -224,7 +224,7 @@ public sealed partial class BroadcastServer
         desk.WantCam(lobby, pick);
         // Several cameras up with this lobby's among them: only who it follows changes.
         var air = desk.OnAir;
-        bool among = air.Layout == "cams" && air.Slots.Any(s => string.Equals(s, lobby, StringComparison.OrdinalIgnoreCase));
+        bool among = air.Layout == "cams" && air.Slots.Any(s => s.Same(lobby));
         if (!among) desk.Show(lobby, "cam", null, null, "deck", transition);
         // A sponsor break on: that lobby went into the break's picture, and the break carries on.
         if (desk.BreakSaid(desk.OnAir) is { } inBreak) return (paused.Length > 0 ? 202 : 200, inBreak + paused + (ObsLive ? "" : ObsDidnt));
@@ -397,7 +397,7 @@ public sealed partial class BroadcastServer
     internal static TimeSpan DeckRepeat { get; set; } = TimeSpan.FromMilliseconds(300);
 
     private static (int, string, byte[]) DeckReply(int status, bool ok, string message) =>
-        Text(status, "application/json", JsonSerializer.Serialize(new { ok, message }, Json));
+        Text(status, "application/json", JsonSerializer.Serialize(new { ok, message }, JsonAs.Camel));
 
     private static (int, string, byte[]) DeckReply((int Status, string Message) r) => DeckReply(r.Status, r.Status is >= 200 and < 300, r.Message);
 
@@ -443,7 +443,7 @@ public sealed partial class BroadcastServer
         var online = desk.Board.Ranking().Where(r => r.Online).Select(r => r.Lobby).OrderBy(l => desk.NumberOf(l)).ToList();
         string? Shown() => desk.OnAir.Slots.FirstOrDefault(s => s != null);
         // A lobby by its number or its label (online ones).
-        string? Lobby(string which) => int.TryParse(which, out var n) ? desk.LobbyNumbered(n, online) : online.FirstOrDefault(l => string.Equals(l, which, StringComparison.OrdinalIgnoreCase));
+        string? Lobby(string which) => int.TryParse(which, out var n) ? desk.LobbyNumbered(n, online) : online.FirstOrDefault(l => l.Same(which));
         switch (action)
         {
             case "lobby":
@@ -455,7 +455,7 @@ public sealed partial class BroadcastServer
                 string? pick;
                 if (what is "next" or "prev")
                 {
-                    int at = online.FindIndex(l => string.Equals(l, Shown(), StringComparison.OrdinalIgnoreCase));
+                    int at = online.FindIndex(l => l.Same(Shown()));
                     int step = what == "next" ? 1 : -1;
                     pick = online[at < 0 ? 0 : ((at + step) % online.Count + online.Count) % online.Count];
                 }
@@ -657,7 +657,7 @@ public sealed partial class BroadcastServer
             case "prompt":
             {
                 if (what is not ("show" or "skip" or "save")) return (404, "Prompt: show, skip or save.");
-                var first = JsonSerializer.SerializeToElement(desk.PromptState(), Json).GetProperty("prompts").EnumerateArray().FirstOrDefault();
+                var first = JsonSerializer.SerializeToElement(desk.PromptState(), JsonAs.Camel).GetProperty("prompts").EnumerateArray().FirstOrDefault();
                 if (first.ValueKind != JsonValueKind.Object) return (409, "No after-game table is waiting.");
                 return (200, desk.AnswerPrompt(first.GetProperty("id").GetString() ?? "", what));
             }

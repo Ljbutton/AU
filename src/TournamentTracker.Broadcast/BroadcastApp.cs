@@ -77,16 +77,12 @@ public sealed class BroadcastSettings
         ["hideRoomCode"] = "Hide room code",
     };
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true,
-    };
 
-    public string ToJson() => JsonSerializer.Serialize(this, Json);
+    public string ToJson() => JsonSerializer.Serialize(this, JsonAs.Edited);
 
     public static BroadcastSettings Parse(string json)
     {
-        var s = JsonSerializer.Deserialize<BroadcastSettings>(json, Json) ?? new BroadcastSettings();
+        var s = JsonSerializer.Deserialize<BroadcastSettings>(json, JsonAs.Edited) ?? new BroadcastSettings();
         s.Theme ??= new BroadcastTheme();
         s.RoomCodeBox ??= new CodeBox();
         var el = new Dictionary<string, bool>(s.Elements ?? new Dictionary<string, bool>(), StringComparer.OrdinalIgnoreCase);
@@ -219,7 +215,7 @@ public sealed partial class BroadcastApp
         if (g.Lobby == null) return !brk || g.Kind == "playerCard";
         if (brk) return true;
         var (_, _, slots) = Layout(air);
-        int i = slots.FindIndex(x => string.Equals(x.Lobby, g.Lobby, StringComparison.OrdinalIgnoreCase));
+        int i = slots.FindIndex(x => x.Lobby.Same(g.Lobby));
         if (i < 0) return false;
         return air.Layout is "full" or "break" or "cam" || slots[i].Box.W >= _desk.PlayerCardMinTile;
     }
@@ -228,7 +224,7 @@ public sealed partial class BroadcastApp
     private object Place(string? lobby, double w, double h, List<(string? Lobby, Box Box)> slots)
     {
         var air = _desk.OnAir;
-        var slot = air.Layout is "2up" or "4up" or "grid" && lobby != null ? slots.FirstOrDefault(x => string.Equals(x.Lobby, lobby, StringComparison.OrdinalIgnoreCase)) : default;
+        var slot = air.Layout is "2up" or "4up" or "grid" && lobby != null ? slots.FirstOrDefault(x => x.Lobby.Same(lobby)) : default;
         var b = slot.Lobby != null ? slot.Box : new Box(0, 0, w, h);
         return new { x = b.X, y = b.Y, w = b.W, h = b.H, full = slot.Lobby == null };
     }
@@ -268,7 +264,7 @@ public sealed partial class BroadcastApp
         var numbers = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in ranking.OrderBy(r => _desk.NumberOf(r.Lobby)))
         {
-            int at = slots.FindIndex(x => string.Equals(x.Lobby, r.Lobby, StringComparison.OrdinalIgnoreCase));
+            int at = slots.FindIndex(x => x.Lobby.Same(r.Lobby));
             int? number = multi ? (at >= 0 ? at + 1 : null) : _desk.NumberOf(r.Lobby);
             numbers[r.Lobby] = number;
             var live = _desk.Board.Lobby(r.Lobby);
@@ -353,7 +349,7 @@ public sealed partial class BroadcastApp
         Box? box = null;
         if (air.Layout is "2up" or "4up" or "grid" && c.Lobby != null)
         {
-            var slot = slots.FirstOrDefault(x => string.Equals(x.Lobby, c.Lobby, StringComparison.OrdinalIgnoreCase));
+            var slot = slots.FirstOrDefault(x => x.Lobby.Same(c.Lobby));
             if (slot.Lobby != null) box = slot.Box;
         }
         var b = box ?? new Box(0, 0, w, h);

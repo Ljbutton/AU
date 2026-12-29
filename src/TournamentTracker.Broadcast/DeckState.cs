@@ -60,7 +60,7 @@ public sealed partial class BroadcastServer
             lock (_deckLock) stale = _deckJson == null || DateTime.UtcNow - _deckBuiltAt > DeckRebuild;
             if (stale)
             {
-                var node = JsonSerializer.SerializeToNode(DeckStateObject(), Json)!.AsObject();
+                var node = JsonSerializer.SerializeToNode(DeckStateObject(), JsonAs.Camel)!.AsObject();
                 string sig = node.ToJsonString();
                 int rev;
                 bool changed;
@@ -132,7 +132,7 @@ public sealed partial class BroadcastServer
         string? problem = obs == null ? null
             : !connected ? (obs.Problem ?? "OBS isn't connected.")
             : obs.SwitchProblem ?? obs.OutputWarnings().Where(w => w.Level == "bad").Select(w => w.Text).FirstOrDefault() ?? obs.Problem;
-        int prompts = JsonSerializer.SerializeToElement(desk.PromptState(), Json).GetProperty("prompts").GetArrayLength();
+        int prompts = JsonSerializer.SerializeToElement(desk.PromptState(), JsonAs.Camel).GetProperty("prompts").GetArrayLength();
         return new
         {
             obs = new { connected, streaming = obs?.Streaming == true, recording = obs?.Recording == true, problem },
@@ -255,7 +255,7 @@ public sealed partial class BroadcastServer
             {
                 if (!int.TryParse(Clean(parts.ElementAtOrDefault(1) ?? ""), out var no)) return Text(404, "text/plain", "Not found");
                 var name = desk.LobbyNumbered(no, online);
-                var r = name == null ? null : desk.Board.Ranking().FirstOrDefault(x => string.Equals(x.Lobby, name, StringComparison.OrdinalIgnoreCase));
+                var r = name == null ? null : desk.Board.Ranking().FirstOrDefault(x => x.Lobby.Same(name));
                 if (r == null) return Svg($"<rect x=\"3\" y=\"3\" width=\"138\" height=\"138\" fill=\"none\" stroke=\"{Grey}\" stroke-width=\"6\"/><text x=\"72\" y=\"82\" font-family=\"Arial\" font-size=\"48\" font-weight=\"700\" fill=\"{Dim}\" text-anchor=\"middle\">{no}</text><text x=\"72\" y=\"120\" font-family=\"Arial\" font-size=\"16\" fill=\"{Dim}\" text-anchor=\"middle\">NO LOBBY</text>");
                 string tally = CasterDesk.Tally(r.Lobby, desk.OnAir, desk.Preview);
                 string border = tally == "pgm" ? Red : tally == "pvw" ? Green : Grey;

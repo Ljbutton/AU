@@ -15,7 +15,6 @@ public sealed class PlayerLink
 /// </summary>
 public sealed class LinkRegistry
 {
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private readonly Dictionary<string, PlayerLink> _byKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _path;
 
@@ -37,7 +36,7 @@ public sealed class LinkRegistry
     /// <summary>Links a player. A Discord account can only belong to one player at a time.</summary>
     public void Link(string playerKey, string playerName, string discordUserId, string discordName)
     {
-        foreach (var stale in _byKey.Values.Where(l => l.DiscordUserId == discordUserId && !string.Equals(l.PlayerKey, playerKey, StringComparison.OrdinalIgnoreCase)).ToList())
+        foreach (var stale in _byKey.Values.Where(l => l.DiscordUserId == discordUserId && !l.PlayerKey.Same(playerKey)).ToList())
             _byKey.Remove(stale.PlayerKey);
 
         _byKey[playerKey] = new PlayerLink
@@ -92,7 +91,7 @@ public sealed class LinkRegistry
         try
         {
             // A broken file is kept as links.json.corrupt-… before the first new link writes over it.
-            var links = SafeFile.ReadOrRecover(path, text => JsonSerializer.Deserialize<List<PlayerLink>>(text, Json),
+            var links = SafeFile.ReadOrRecover(path, text => JsonSerializer.Deserialize<List<PlayerLink>>(text, JsonAs.Indented),
                 m => log.Error(m + " Starting with no links.")) ?? new List<PlayerLink>();
             foreach (var l in links.Where(l => l != null && l.PlayerKey.Length > 0 && l.DiscordUserId.Length > 0))
             {
@@ -111,6 +110,6 @@ public sealed class LinkRegistry
     {
         Version++;
         if (_path == null) return;
-        SafeFile.WriteAllText(_path, JsonSerializer.Serialize(_byKey.Values.OrderBy(l => l.PlayerName).ToList(), Json));
+        SafeFile.WriteAllText(_path, JsonSerializer.Serialize(_byKey.Values.OrderBy(l => l.PlayerName).ToList(), JsonAs.Indented));
     }
 }

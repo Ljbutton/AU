@@ -72,7 +72,7 @@ public sealed partial class ObsDirector
     private bool NeedsSources(OnAir air)
     {
         var feeds = _feeds();
-        bool Sent(string l) => feeds.Any(f => string.Equals(f.Lobby, l, StringComparison.OrdinalIgnoreCase));
+        bool Sent(string l) => feeds.Any(f => f.Lobby.Same(l));
         foreach (var l in air.Slots)
         {
             if (l == null || !Sent(l)) continue;
@@ -81,7 +81,7 @@ public sealed partial class ObsDirector
         }
         if (air.IsCam && CamFeeds?.Invoke() is { } cams)
             foreach (var l in air.Slots)
-                if (l != null && !Settings.CamSources.ContainsKey(l) && cams.Any(f => string.Equals(f.Lobby, l, StringComparison.OrdinalIgnoreCase))) return true;
+                if (l != null && !Settings.CamSources.ContainsKey(l) && cams.Any(f => f.Lobby.Same(l))) return true;
         return false;
     }
 
@@ -133,7 +133,7 @@ public sealed partial class ObsDirector
                 // several lobbies' cameras side by side (two) or in a quad (three or four).
                 if (CamLobbyOf(item.Source) is string camLobby)
                 {
-                    int camSlot = air.IsCam ? air.Slots.FindIndex(s => string.Equals(s, camLobby, StringComparison.OrdinalIgnoreCase)) : -1;
+                    int camSlot = air.IsCam ? air.Slots.FindIndex(s => s.Same(camLobby)) : -1;
                     bool showCam = camSlot >= 0 && camSlot < camBoxes.Count;
                     if (showCam && !There(item, camBoxes[camSlot])) batch.Add(("SetSceneItemTransform", Place(item, camBoxes[camSlot])));
                     if (item.Enabled != showCam)
@@ -147,7 +147,7 @@ public sealed partial class ObsDirector
                 }
                 string? lobby = LobbyOf(item.Source);
                 if (lobby == null) continue;                     // not ours: leave it alone
-                int slot = air.Slots.FindIndex(s => string.Equals(s, lobby, StringComparison.OrdinalIgnoreCase));
+                int slot = air.Slots.FindIndex(s => s.Same(lobby));
                 bool show = slot >= 0 && slot < boxes.Count;
                 if (show && !There(item, boxes[slot])) batch.Add(("SetSceneItemTransform", Place(item, boxes[slot])));
                 if (item.Enabled != show) batch.Add(("SetSceneItemEnabled", new { sceneName = scene, sceneItemId = item.Id, sceneItemEnabled = show }));
@@ -159,7 +159,7 @@ public sealed partial class ObsDirector
             foreach (var (lobby, source) in Settings.Sources.ToList())
             {
                 if (_dead.Contains(source)) continue;
-                bool muted = !string.Equals(lobby, loud, StringComparison.OrdinalIgnoreCase);
+                bool muted = !lobby.Same(loud);
                 if (KnownMute(source) == muted) continue;
                 mutes.Add((source, muted));
                 batch.Add(("SetInputMute", new { inputName = source, inputMuted = muted }));

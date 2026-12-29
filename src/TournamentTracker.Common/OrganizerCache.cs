@@ -18,7 +18,6 @@ public sealed partial class Organizer
     /// <summary>A lobby not heard from for this long isn't brought back (the same as the Stream Deck's lobby numbers).</summary>
     public static readonly TimeSpan CacheKeptFor = TimeSpan.FromHours(18);
     private static readonly TimeSpan CacheRefresh = TimeSpan.FromMinutes(5);
-    private static readonly JsonSerializerOptions CacheJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly string? _cacheFile;
     /// <summary>Lobbies remembered from before a restart, not confirmed by the results channel yet.</summary>
@@ -55,7 +54,7 @@ public sealed partial class Organizer
         if (_cacheFile == null || !File.Exists(_cacheFile)) return;
         CacheData? file;
         // Only a copy of what the channel says: one that can't be read is just not used.
-        try { file = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(_cacheFile), CacheJson); }
+        try { file = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(_cacheFile), JsonAs.Camel); }
         catch (Exception) { return; }
         if (file == null || file.Channel != _code.ResultsChannelId) return;
         var now = _clock();
@@ -113,7 +112,7 @@ public sealed partial class Organizer
         {
             if (_cts.IsCancellationRequested) return;
             if (data.Lobbies.Count == 0 && !File.Exists(_cacheFile)) return;
-            SafeFile.WriteAllText(_cacheFile, JsonSerializer.Serialize(data, CacheJson));
+            SafeFile.WriteAllText(_cacheFile, JsonSerializer.Serialize(data, JsonAs.Camel));
             _cacheKey = key;
             _cacheSaved = now;
             _cacheWarned = false;
@@ -136,7 +135,7 @@ public sealed partial class Organizer
         try
         {
             if (file == null || !File.Exists(file)) return links;
-            var data = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(file), CacheJson);
+            var data = JsonSerializer.Deserialize<CacheData>(SafeFile.ReadAllText(file), JsonAs.Camel);
             foreach (var l in data?.Lobbies ?? new List<CachedLobby>())
             {
                 if (l.Data.ValueKind != JsonValueKind.Object) continue;

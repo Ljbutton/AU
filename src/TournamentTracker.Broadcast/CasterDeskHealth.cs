@@ -464,7 +464,7 @@ public sealed partial class CasterDesk
     /// </summary>
     private string AwayFrom(string? down)
     {
-        var healthy = Board.Ranking().Where(r => r.Online && !IsDown(r.Lobby) && r.Phase != "menu" && !string.Equals(r.Lobby, down, StringComparison.OrdinalIgnoreCase)).ToList();
+        var healthy = Board.Ranking().Where(r => r.Online && !IsDown(r.Lobby) && r.Phase != "menu" && !r.Lobby.Same(down)).ToList();
         var hot = healthy.FirstOrDefault(r => r.Tier is "must" or "veryHigh" or "high");
         if (hot != null) { Show(hot.Lobby, "full", null, null, "health"); return hot.Lobby; }
         if (healthy.Count > 0) { ShowGrid("health"); return "the grid"; }
@@ -485,7 +485,7 @@ public sealed partial class CasterDesk
     /// </summary>
     private string? BreakAwayFrom(string down)
     {
-        var healthy = Board.Ranking().Where(r => r.Online && !IsDown(r.Lobby) && r.Phase != "menu" && !string.Equals(r.Lobby, down, StringComparison.OrdinalIgnoreCase)).ToList();
+        var healthy = Board.Ranking().Where(r => r.Online && !IsDown(r.Lobby) && r.Phase != "menu" && !r.Lobby.Same(down)).ToList();
         var to = healthy.FirstOrDefault(r => r.Tier is "must" or "veryHigh" or "high") ?? healthy.FirstOrDefault();
         if (to == null || IntoBreak(to.Lobby, "health", null) == null) return null;
         return $"{to.Lobby} (the sponsor break carries on)";

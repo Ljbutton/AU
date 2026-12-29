@@ -26,7 +26,6 @@ public sealed class ChatReply
 /// </summary>
 public sealed partial class TournamentSession : IDisposable
 {
-    private static readonly JsonSerializerOptions GameJson = new() { WriteIndented = true };
 
     private readonly TrackerSettings _settings;
     private readonly ILog _log;

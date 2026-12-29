@@ -69,8 +69,8 @@ public sealed class SharedResults
     /// <summary>Matches by tournament ID; games recorded before IDs existed match by name.</summary>
     public static bool SameTournament(GameRecord game, string tournamentId, string tournamentName) =>
         game.TournamentId.Length > 0
-            ? string.Equals(game.TournamentId, tournamentId, StringComparison.OrdinalIgnoreCase)
-            : string.Equals(game.Tournament, tournamentName, StringComparison.OrdinalIgnoreCase);
+            ? game.TournamentId.Same(tournamentId)
+            : game.Tournament.Same(tournamentName);
 
     public string ChannelId => _channelId;
     public string Token => _token;
@@ -89,7 +89,7 @@ public sealed class SharedResults
     public static bool IsReset(string content)
     {
         string first = content.Trim().Split('\n')[0].Trim();
-        return string.Equals(first, ResetCommand, StringComparison.OrdinalIgnoreCase);
+        return first.Same(ResetCommand);
     }
 
     public async Task<bool> PublishAsync(GameRecord game)

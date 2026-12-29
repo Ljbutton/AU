@@ -23,6 +23,12 @@ internal static class Files
     public static void WriteJson<T>(string path, T value, JsonSerializerOptions? options = null) =>
         SafeFile.WriteAllText(path, JsonSerializer.Serialize(value, options));
 
+    /// <summary>Writes the file when there's a path for it; nothing said when it can't be.</summary>
+    public static void SaveJson<T>(string? path, T value, JsonSerializerOptions? options = null)
+    {
+        try { if (path != null) WriteJson(path, value, options); } catch (Exception) { }
+    }
+
     /// <summary>A file gone, if it's there (nothing said when it can't be).</summary>
     public static void Delete(string? path)
     {

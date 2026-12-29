@@ -23,7 +23,7 @@ public sealed partial class BroadcastServer
     {
         _watch = new WatchServer(_env.WatchPort, _settings.WatchCode, bind: _env.WatchBind)
         {
-            State = () => _watchAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(WatchPayload(), Json), WatchFresh, 0),
+            State = () => _watchAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(WatchPayload(), JsonAs.Camel), WatchFresh, 0),
             Frame = lobby => _capture?.Latest(lobby),
             Suggest = WatchSuggest,
             Log = m => Log.Info(m),
@@ -141,7 +141,7 @@ public sealed partial class BroadcastServer
         string Arg(string name) => input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         int? player = input.TryGetProperty("player", out var pl) && pl.ValueKind == JsonValueKind.Number && pl.TryGetInt32(out var pid) ? pid : null;
         string asked = Arg("lobby");
-        var rank = desk.Board.Ranking().FirstOrDefault(r => string.Equals(r.Lobby, asked, StringComparison.OrdinalIgnoreCase));
+        var rank = desk.Board.Ranking().FirstOrDefault(r => r.Lobby.Same(asked));
         if (rank == null) return (404, $"No lobby {asked}.");
         string reason = Arg("reason").Trim().ToLowerInvariant();
         string? name = null;
@@ -181,7 +181,7 @@ public sealed partial class BroadcastServer
     {
         var desk = _desk!;
         if (s.PlayerId is int id) return CamPress(s.Lobby, id.ToString(System.Globalization.CultureInfo.InvariantCulture), arm: false, cut: true, transition, requireObs: false);
-        if (!desk.Board.Ranking().Any(r => r.Online && string.Equals(r.Lobby, s.Lobby, StringComparison.OrdinalIgnoreCase))) return (409, $"{s.Lobby} isn't sending its game: it can't go on stream.");
+        if (!desk.Board.Ranking().Any(r => r.Online && r.Lobby.Same(s.Lobby))) return (409, $"{s.Lobby} isn't sending its game: it can't go on stream.");
         desk.Show(s.Lobby, "full", null, null, "button", transition);
         return Switched($"{s.Lobby} is on stream.");
     }

@@ -75,13 +75,12 @@ public sealed class MontageManager
 
     private readonly string? _archivePath;
     private readonly List<ArchivedMontage> _archive = new();
-    private static readonly System.Text.Json.JsonSerializerOptions ArchiveJson = new() { WriteIndented = true, PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
     public const string ArchiveFile = "montage-archive.json";
 
     public MontageManager(CasterDesk desk, ReplayManager replays, MontageBuilder builder, SponsorBook? sponsors, Func<ReplaySettings> settings, Func<DateTime>? clock = null, string? archivePath = null)
     {
         _archivePath = archivePath;
-        _archive = Files.ReadJson<List<ArchivedMontage>>(archivePath, ArchiveJson) ?? new List<ArchivedMontage>();
+        _archive = Files.ReadJson<List<ArchivedMontage>>(archivePath, JsonAs.CamelFile) ?? new List<ArchivedMontage>();
         _desk = desk;
         _replays = replays;
         _builder = builder;
@@ -209,7 +208,7 @@ public sealed class MontageManager
         var s = _settings();
         var m = New("game", $"{g.Lobby} · {(g.Game.Length > 0 ? g.Game : "game")}", g.Lobby, g.Round);
         var end = (g.EndedAt ?? _clock()).AddSeconds(10);
-        var clips = ReadyClips(c => string.Equals(c.Lobby, g.Lobby, StringComparison.OrdinalIgnoreCase) && c.EventAt >= g.StartedAt.AddSeconds(-5) && c.EventAt <= end);
+        var clips = ReadyClips(c => c.Lobby.Same(g.Lobby) && c.EventAt >= g.StartedAt.AddSeconds(-5) && c.EventAt <= end);
         m.ClipIds = clips.Select(c => c.Id).ToList();
         var picked = MontageBuilder.Pick(clips, s.GameMontageSeconds - CardSeconds, s.MontageBefore + s.MontageAfter);
         var segs = Opening(m);
@@ -340,7 +339,7 @@ public sealed class MontageManager
         {
             List<ArchivedMontage> keep;
             lock (_lock) keep = _archive.Where(x => !x.Simulated).ToList();
-            Files.WriteJson(_archivePath, keep, ArchiveJson);
+            Files.WriteJson(_archivePath, keep, JsonAs.CamelFile);
         }
         catch (Exception) { }
     }

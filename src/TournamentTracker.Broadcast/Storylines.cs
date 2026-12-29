@@ -54,7 +54,7 @@ public sealed class Storylines
                 case "used": _state.Used.Add(id); _state.Pinned.Remove(id); break;
                 case "restore": _state.Dismissed.Remove(id); _state.Used.Remove(id); break;
             }
-            try { if (_statePath != null) Files.WriteJson(_statePath, _state); } catch (Exception) { }
+            Files.SaveJson(_statePath, _state);
         }
     }
 

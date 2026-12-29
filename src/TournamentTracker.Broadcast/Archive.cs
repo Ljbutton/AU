@@ -84,7 +84,6 @@ public sealed class ArchivedGame
 /// </summary>
 public sealed class GameArchive
 {
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly string? _folder;
     private readonly object _lock = new();
     private readonly List<ArchivedGame> _games = new();
@@ -100,7 +99,7 @@ public sealed class GameArchive
         _clock = clock ?? (() => DateTime.UtcNow);
         if (folder == null || !Directory.Exists(folder)) return;
         foreach (var f in Directory.GetFiles(folder, "*.json"))
-            try { if (JsonSerializer.Deserialize<ArchivedGame>(File.ReadAllText(f), Json) is { } g) _games.Add(g); } catch (Exception) { }
+            try { if (JsonSerializer.Deserialize<ArchivedGame>(File.ReadAllText(f), JsonAs.CamelFile) is { } g) _games.Add(g); } catch (Exception) { }
         _games.Sort((a, b) => a.StartedAt.CompareTo(b.StartedAt));
     }
 
@@ -267,7 +266,7 @@ public sealed class GameArchive
     private void Save(ArchivedGame g)
     {
         if (_folder == null) return;
-        try { SafeFile.WriteAllText(Path.Combine(_folder, g.Id + ".json"), JsonSerializer.Serialize(g, Json)); }
+        try { SafeFile.WriteAllText(Path.Combine(_folder, g.Id + ".json"), JsonSerializer.Serialize(g, JsonAs.CamelFile)); }
         catch (Exception) { }
     }
 

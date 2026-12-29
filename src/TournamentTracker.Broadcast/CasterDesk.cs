@@ -64,7 +64,7 @@ public sealed class OnAir
     /// <summary>"LIVE (full)", "LIVE (2-up, slot 1)", "LIVE (quad, slot 2)", "REPLAY", or null when not on.</summary>
     public string? Label(string lobby)
     {
-        int i = Slots.FindIndex(s => string.Equals(s, lobby, StringComparison.OrdinalIgnoreCase));
+        int i = Slots.FindIndex(s => s.Same(lobby));
         if (i < 0) return null;
         return Layout switch
         {
@@ -664,7 +664,7 @@ public sealed partial class CasterDesk : IDisposable
             int at = Math.Max(0, Math.Min(n - 1, (slot ?? 1) - 1));
             if (lobby.Length > 0)
             {
-                for (int i = 0; i < n; i++) if (string.Equals(filled[i], lobby, StringComparison.OrdinalIgnoreCase)) filled[i] = null;
+                for (int i = 0; i < n; i++) if (filled[i].Same(lobby)) filled[i] = null;
                 filled[at] = lobby;
             }
             // Empty slots get the top scorers not already on (unless the slots were picked by hand).
@@ -672,7 +672,7 @@ public sealed partial class CasterDesk : IDisposable
             {
                 int free = filled.IndexOf(null);
                 if (free < 0) break;
-                if (!filled.Any(f => string.Equals(f, top, StringComparison.OrdinalIgnoreCase))) filled[free] = top;
+                if (!filled.Any(f => f.Same(top))) filled[free] = top;
             }
             return new OnAir { Layout = layout, Slots = filled, By = by, Since = _clock(), Transition = transition };
         });
@@ -799,7 +799,7 @@ public sealed partial class CasterDesk : IDisposable
         {
             if (!r.Online || Board.Lobby(r.Lobby)?.Spec is not JsonElement spec) continue;
             if (!spec.TryGetProperty("audio", out var a) || a.ValueKind != JsonValueKind.String) continue;    // an older host
-            string want = string.Equals(r.Lobby, camOn, StringComparison.OrdinalIgnoreCase) ? "cam" : "wide";
+            string want = r.Lobby.Same(camOn) ? "cam" : "wide";
             if (a.GetString() == want) continue;
             // The same ask again only after 2 s (the host's answer comes with its next snapshot).
             if (_audioSent.TryGetValue(r.Lobby, out var last) && last.Want == want && (now - last.At).TotalSeconds < 2) continue;
@@ -876,7 +876,7 @@ public sealed partial class CasterDesk : IDisposable
         if (AfterGameAuto()) Graphics.Add("afterGame", lobby, $"{lobby} after the game", change);
         else lock (_lock)
         {
-            _prompts.RemoveAll(x => string.Equals(x.Lobby, lobby, StringComparison.OrdinalIgnoreCase));
+            _prompts.RemoveAll(x => x.Lobby.Same(lobby));
             _prompts.Add(new AfterGamePrompt { Id = "p" + (++_promptSeq), Lobby = lobby, Round = round, Data = change, At = _clock() });
         }
     Expire:
@@ -969,7 +969,7 @@ public sealed partial class CasterDesk : IDisposable
     {
         if (BreakRefusal() is { } refused) return refused;
         var list = Sponsors.Sponsors.Where(x => x.Placements.Contains("break")).ToList();
-        var sp = sponsorName != null ? list.FirstOrDefault(x => string.Equals(x.Name, sponsorName, StringComparison.OrdinalIgnoreCase)) : Sponsors.Next("break");
+        var sp = sponsorName != null ? list.FirstOrDefault(x => x.Name.Same(sponsorName)) : Sponsors.Next("break");
         if (sp == null) return list.Count == 0 ? "No sponsor has the \"break\" placement: add it in sponsors.json." : "No such sponsor.";
         lobby ??= OnAir.Slots.FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? Board.Ranking().FirstOrDefault(r => r.Online)?.Lobby;
         OnAir next;

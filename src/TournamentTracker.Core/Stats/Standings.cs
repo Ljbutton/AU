@@ -73,7 +73,7 @@ public sealed class RefereeVoid
             MessageId = messageId,
             TimeUtc = timeUtc,
             Game = m.Groups["game"].Value,
-            Void = string.Equals(m.Groups["cmd"].Value, "void", StringComparison.OrdinalIgnoreCase),
+            Void = m.Groups["cmd"].Value.Same("void"),
             Reason = m.Groups["reason"].Success ? m.Groups["reason"].Value.Trim() : "",
         };
     }
@@ -182,11 +182,11 @@ public static class Standings
 
     private static GameRecord? FindGame(IReadOnlyList<GameRecord> games, string text, DateTime timeUtc)
     {
-        var named = games.FirstOrDefault(g => string.Equals(g.Name, text, StringComparison.OrdinalIgnoreCase)
-                                           || string.Equals(g.Id, text, StringComparison.OrdinalIgnoreCase));
+        var named = games.FirstOrDefault(g => g.Name.Same(text)
+                                           || g.Id.Same(text));
         if (named != null) return named;
         // Just the lobby label: the game that lobby had started when the referee typed it.
-        return games.Where(g => string.Equals(g.Host, text, StringComparison.OrdinalIgnoreCase) && g.StartedUtc <= timeUtc)
+        return games.Where(g => g.Host.Same(text) && g.StartedUtc <= timeUtc)
                     .OrderByDescending(g => g.StartedUtc)
                     .FirstOrDefault();
     }
@@ -195,7 +195,7 @@ public static class Standings
     {
         var color = Colors.Parse(text);
         if (color.HasValue && game.Players.FirstOrDefault(p => p.ColorId == color.Value) is GamePlayer byColor) return byColor;
-        var exact = game.Players.Where(p => string.Equals(p.Name, text, StringComparison.OrdinalIgnoreCase)).ToList();
+        var exact = game.Players.Where(p => p.Name.Same(text)).ToList();
         if (exact.Count == 1) return exact[0];
         var prefix = game.Players.Where(p => p.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
         return prefix.Count == 1 ? prefix[0] : null;
@@ -216,7 +216,7 @@ public static class Standings
 
     /// <summary>Counted games a lobby has played in a round.</summary>
     public static int GamesPlayed(IEnumerable<GameRecord> games, string host, int round) =>
-        games.Count(g => g.Counted && g.Round == round && string.Equals(g.Host, host, StringComparison.OrdinalIgnoreCase));
+        games.Count(g => g.Counted && g.Round == round && g.Host.Same(host));
 
     /// <summary>
     /// One lobby's standings for a round: its players ranked by this round's points, the
@@ -227,8 +227,8 @@ public static class Standings
     public static List<StandingRow> Lobby(IReadOnlyList<GameRecord> games, string host, int round, int advance, int gamesPerRound = 0)
     {
         var bumps = Tiebreaks(games, advance, gamesPerRound);
-        var roundGames = games.Where(g => g.Round == round && string.Equals(g.Host, host, StringComparison.OrdinalIgnoreCase)).ToList();
-        return Ranked(roundGames, games, advance, bumps, b => b.Round == round && string.Equals(b.Host, host, StringComparison.OrdinalIgnoreCase));
+        var roundGames = games.Where(g => g.Round == round && g.Host.Same(host)).ToList();
+        return Ranked(roundGames, games, advance, bumps, b => b.Round == round && b.Host.Same(host));
     }
 
     /// <summary>Every lobby together for a round (no cut line: players advance per lobby).</summary>

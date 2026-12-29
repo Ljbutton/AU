@@ -245,7 +245,7 @@ public sealed class RedAlertSupport
             {
                 foreach (var kv in o.ToList())
                 {
-                    if (names.Any(n => string.Equals(n, kv.Key, StringComparison.OrdinalIgnoreCase)))
+                    if (names.Any(n => n.Same(kv.Key)))
                     {
                         bool empty = kv.Value is JsonValue v && v.TryGetValue<string>(out var s) && s.Length == 0;
                         if (kv.Value != null && !empty) o[kv.Key] = Removed;

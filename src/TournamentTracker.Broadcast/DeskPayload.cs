@@ -95,6 +95,6 @@ public sealed partial class BroadcastServer
         };
     }
 
-    private Task<byte[]> DeskAnswerAsync() => _deskAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(DeskPayload(), Json), DeskFresh, Interlocked.Read(ref _postVersion));
-    private Task<byte[]> LiveAnswerAsync() => _liveAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(LivePayload(), Json), DeskFresh, Interlocked.Read(ref _postVersion));
+    private Task<byte[]> DeskAnswerAsync() => _deskAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(DeskPayload(), JsonAs.Camel), DeskFresh, Interlocked.Read(ref _postVersion));
+    private Task<byte[]> LiveAnswerAsync() => _liveAnswer.GetAsync(() => JsonSerializer.SerializeToUtf8Bytes(LivePayload(), JsonAs.Camel), DeskFresh, Interlocked.Read(ref _postVersion));
 }

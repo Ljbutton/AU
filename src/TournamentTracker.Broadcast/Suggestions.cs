@@ -103,7 +103,7 @@ public sealed class SuggestionBox
     {
         if (playerId is int id)
             return air.IsCam && air.Has(lobby) && picks.TryGetValue(lobby, out var pick) && pick == id;
-        return air.Layout == "full" && air.Slots.Count > 0 && string.Equals(air.Slots[0], lobby, StringComparison.OrdinalIgnoreCase);
+        return air.Layout == "full" && air.Slots.Count > 0 && air.Slots[0].Same(lobby);
     }
 
     /// <summary>
@@ -140,7 +140,7 @@ public sealed class SuggestionBox
             times.Add(now);
             if (_sent.Count > 200) foreach (var k in _sent.Where(kv => kv.Value.All(t => (now - t).TotalSeconds >= 60)).Select(kv => kv.Key).ToList()) _sent.Remove(k);
             // Already suggested: their name goes on it (the newest text wins when they wrote one).
-            var same = _live.FirstOrDefault(s => string.Equals(s.Lobby, lobby, StringComparison.OrdinalIgnoreCase) && s.Reason == reason && s.PlayerId == playerId && (reason.Length > 0 || s.Text == text));
+            var same = _live.FirstOrDefault(s => s.Lobby.Same(lobby) && s.Reason == reason && s.PlayerId == playerId && (reason.Length > 0 || s.Text == text));
             if (same != null)
             {
                 merged = true;

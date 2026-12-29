@@ -35,7 +35,6 @@ public sealed class FeedSimulator
         ["Polus"] = new[] { "Office", "Laboratory", "Specimen Room", "Admin", "Communications", "Weapons", "O2", "Electrical", "Security", "Storage", "Dropship", "Boiler Room" },
         ["MIRA HQ"] = new[] { "Launchpad", "Reactor", "Laboratory", "Locker Room", "Communications", "MedBay", "Office", "Admin", "Greenhouse", "Balcony", "Cafeteria", "Storage" },
     };
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly List<SimLobby> _lobbies;
     private static readonly ScoringRules Rules = new();
@@ -71,7 +70,7 @@ public sealed class FeedSimulator
     /// </summary>
     public bool Fail(string lobby, string what, DateTime now)
     {
-        var l = _lobbies.FirstOrDefault(x => string.Equals(x.Label, lobby, StringComparison.OrdinalIgnoreCase));
+        var l = _lobbies.FirstOrDefault(x => x.Label.Same(lobby));
         if (l == null) return false;
         switch (what)
         {
@@ -90,7 +89,7 @@ public sealed class FeedSimulator
     /// <summary>What's switched off for a lobby (for the buttons).</summary>
     public object? Failures(string lobby)
     {
-        var l = _lobbies.FirstOrDefault(x => string.Equals(x.Label, lobby, StringComparison.OrdinalIgnoreCase));
+        var l = _lobbies.FirstOrDefault(x => x.Label.Same(lobby));
         return l == null ? null : new { video = l.VideoLost, audio = l.AudioLost, data = l.DataLost, lag = l.LagMs > 0, crash = l.Crashed };
     }
 
@@ -274,7 +273,7 @@ public sealed class FeedSimulator
             // The mod's messages are numbered (so repeats after a drop are dropped); the page's own aren't, and aren't held.
             bool queued = type is not ("voice" or "health" or "host");
             if (queued) { msg["src"] = _src; msg["seq"] = ++_seq; }
-            _pending.Add((_now, JsonSerializer.Serialize(msg, Json), queued));
+            _pending.Add((_now, JsonSerializer.Serialize(msg, JsonAs.Camel), queued));
         }
 
         private readonly List<(DateTime At, string Json, bool Queued)> _pending = new List<(DateTime, string, bool)>();

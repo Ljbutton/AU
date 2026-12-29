@@ -168,7 +168,6 @@ public sealed class DisconnectHistory
     /// <summary>How far back what the mod sent is listed with a disconnect.</summary>
     public static readonly TimeSpan SentWindow = TimeSpan.FromSeconds(10);
 
-    private static readonly JsonSerializerOptions FileJson = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly string _path;
     private readonly ILog _log;
@@ -264,7 +263,7 @@ public sealed class DisconnectHistory
         try
         {
             // A broken file is kept as disconnects.json.corrupt-… before the next disconnect writes a new one.
-            var list = SafeFile.ReadOrRecover(_path, text => JsonSerializer.Deserialize<List<DisconnectRecord>>(text, FileJson),
+            var list = SafeFile.ReadOrRecover(_path, text => JsonSerializer.Deserialize<List<DisconnectRecord>>(text, JsonAs.CamelFile),
                 m => _log.Warn(m.TrimEnd('.') + "; starting a new one.")) ?? new List<DisconnectRecord>();
             list.RemoveAll(r => r == null);
             return list.Count > Keep ? list.GetRange(list.Count - Keep, Keep) : list;
@@ -281,7 +280,7 @@ public sealed class DisconnectHistory
         try
         {
             // Written whole to a side file first, so a game closing mid-write never leaves half a file.
-            SafeFile.WriteAllText(_path, JsonSerializer.Serialize(records, FileJson));
+            SafeFile.WriteAllText(_path, JsonSerializer.Serialize(records, JsonAs.CamelFile));
         }
         catch (Exception e)
         {

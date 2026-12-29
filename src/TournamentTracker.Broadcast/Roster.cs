@@ -150,7 +150,7 @@ public sealed class Roster
         if (manual != null)
         {
             if (manual.Length == 0) return (null, MatchHow.Manual);          // picked "nobody"
-            var m = all.FirstOrDefault(e => string.Equals(e.Name, manual, StringComparison.OrdinalIgnoreCase));
+            var m = all.FirstOrDefault(e => e.Name.Same(manual));
             if (m != null) return (m, MatchHow.Manual);
         }
         if (!string.IsNullOrEmpty(discordId))
@@ -164,7 +164,7 @@ public sealed class Roster
             var f = all.FirstOrDefault(e => e.FriendCodes.Contains(key.ToLowerInvariant()));
             if (f != null) return (f, MatchHow.FriendCode);
         }
-        var g = all.Where(e => e.InGameNames.Any(n => string.Equals(n, inGameName.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+        var g = all.Where(e => e.InGameNames.Any(n => n.Same(inGameName.Trim()))).ToList();
         if (g.Count == 1) return (g[0], MatchHow.InGameName);
         return (null, MatchHow.None);
     }
@@ -177,8 +177,7 @@ public sealed class Roster
             if (rosterName == null) _overrides.Remove(key);
             else _overrides[key] = rosterName;
             _version++;
-            try { if (_overridesPath != null) Files.WriteJson(_overridesPath, _overrides, new JsonSerializerOptions { WriteIndented = true }); }
-            catch (Exception) { }
+            Files.SaveJson(_overridesPath, _overrides, JsonAs.Indented);
         }
     }
 

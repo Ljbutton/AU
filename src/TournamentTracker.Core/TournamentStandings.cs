@@ -64,7 +64,7 @@ public sealed partial class TournamentSession
         string lobby = LobbyLabel();
         var rows = Stats.Standings.Lobby(games, lobby, round, _settings.AdvanceCount, _settings.GamesPerRound);
         if (rows.Count == 0) return;
-        var roundGames = games.Where(g => g.Round == round && string.Equals(g.Host, lobby, StringComparison.OrdinalIgnoreCase)).ToList();
+        var roundGames = games.Where(g => g.Round == round && g.Host.Same(lobby)).ToList();
         var message = StandingsFormatter.RoundSummary(_settings.TournamentName, lobby.Length > 0 ? lobby + "'s lobby" : "This lobby", round, rows, roundGames);
         var result = await _rest.PostEmbedsAsync(Shared.Token, Shared.ChannelId, message).ConfigureAwait(false);
         if (!result.Ok) _log.Warn("Couldn't post the round summary: " + result);
@@ -110,7 +110,7 @@ public sealed partial class TournamentSession
         string lobby = LobbyLabel();
         foreach (var r in load.Adjustments)
         {
-            if (r.Game == null || !string.Equals(r.Game.Host, lobby, StringComparison.OrdinalIgnoreCase)) continue;
+            if (r.Game == null || !r.Game.Host.Same(lobby)) continue;
             if (!_acknowledged.Add(r.Adjustment.MessageId)) continue;
             await Shared.ReactAsync(r.Adjustment.MessageId, r.Applied ? "✅" : "❓").ConfigureAwait(false);
         }
@@ -125,7 +125,7 @@ public sealed partial class TournamentSession
         string lobby = LobbyLabel();
         foreach (var tie in Stats.Standings.Tiebreaks(load.GameRecords, _settings.AdvanceCount, _settings.GamesPerRound))
         {
-            if (!string.Equals(tie.Host, lobby, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!tie.Host.Same(lobby)) continue;
             string text = "Tiebreak · " + tie.Describe();
             if (!_notedTiebreaks.Add(text)) continue;
             if (load.Notes.Contains(text)) continue;   // already posted before a restart

@@ -49,16 +49,12 @@ public sealed class ObsSettings
     /// <summary>Red Alert's own sources that had to move to a fresh name ("TT Broadcast" → "TT Broadcast 2") because OBS kept a removed one.</summary>
     public Dictionary<string, string> Renamed { get; set; } = new();
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true,
-    };
 
     public static ObsSettings Load(string? path)
     {
         try
         {
-            if (Files.ReadJson<ObsSettings>(path, Json) is { } s)
+            if (Files.ReadJson<ObsSettings>(path, JsonAs.Edited) is { } s)
             {
                 s.Sources = new Dictionary<string, string>(s.Sources ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
                 s.CamSources = new Dictionary<string, string>(s.CamSources ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
@@ -80,7 +76,7 @@ public sealed class ObsSettings
 
     public void Save(string? path)
     {
-        if (path != null) Files.WriteJson(path, this, Json);
+        if (path != null) Files.WriteJson(path, this, JsonAs.Edited);
     }
 }
 
@@ -595,7 +591,7 @@ public sealed partial class ObsDirector : IAsyncDisposable
         // desk keeps that very switch (a panic knows its own be-right-back screen by it).
         var now = _desk.OnAir;
         bool noLobby = now.Slots.All(x => x == null) && slots.All(x => x == null);
-        if (now.Layout == layout && (noLobby || now.Slots.Count == slots.Count && now.Slots.Zip(slots).All(p => string.Equals(p.First, p.Second, StringComparison.OrdinalIgnoreCase))))
+        if (now.Layout == layout && (noLobby || now.Slots.Count == slots.Count && now.Slots.Zip(slots).All(p => p.First.Same(p.Second))))
         {
             _desk.ObsConfirmed(now, scene);
             return;

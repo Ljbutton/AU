@@ -67,7 +67,7 @@ public sealed partial class CasterDesk
     /// <summary>A lobby on the grid that has dropped (down for a while, or gone quiet for good): its tile goes.</summary>
     private bool GridDropped(string lobby)
     {
-        var r = Board.Ranking().FirstOrDefault(x => string.Equals(x.Lobby, lobby, StringComparison.OrdinalIgnoreCase));
+        var r = Board.Ranking().FirstOrDefault(x => x.Lobby.Same(lobby));
         if (r == null) return true;
         return DownLong(lobby) || !r.Online && !Reconnecting(lobby);
     }

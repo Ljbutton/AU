@@ -32,7 +32,6 @@ public sealed class Alert
 public sealed class AlertQueue
 {
     public static readonly string[] Kinds = { "kill", "win", "report", "button" };
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Func<DateTime> _clock;
     private readonly string? _path;
     private readonly object _lock = new();
@@ -47,16 +46,13 @@ public sealed class AlertQueue
         _path = path;
         try
         {
-            Settings = Files.ReadJson<AlertSettings>(path, Json) ?? new AlertSettings();
+            Settings = Files.ReadJson<AlertSettings>(path, JsonAs.CamelFile) ?? new AlertSettings();
             foreach (var k in Kinds) if (!Settings.Types.ContainsKey(k)) Settings.Types[k] = true;
         }
         catch (Exception) { Settings = new AlertSettings(); }
     }
 
-    public void Save()
-    {
-        try { if (_path != null) Files.WriteJson(_path, Settings, Json); } catch (Exception) { }
-    }
+    public void Save() => Files.SaveJson(_path, Settings, JsonAs.CamelFile);
 
     public void SetPaused(bool paused)
     {
@@ -93,7 +89,7 @@ public sealed class AlertQueue
         var now = _clock();
         lock (_lock)
         {
-            var same = _list.FirstOrDefault(a => string.Equals(a.Lobby, lobby, StringComparison.OrdinalIgnoreCase));
+            var same = _list.FirstOrDefault(a => a.Lobby.Same(lobby));
             if (same != null)
             {
                 same.Count++;
@@ -110,7 +106,7 @@ public sealed class AlertQueue
     /// <summary>A lobby came on screen: its banner goes.</summary>
     public void Seen(string lobby)
     {
-        lock (_lock) _list.RemoveAll(a => string.Equals(a.Lobby, lobby, StringComparison.OrdinalIgnoreCase));
+        lock (_lock) _list.RemoveAll(a => a.Lobby.Same(lobby));
     }
 
     public void Forget(Func<string, bool> which) { lock (_lock) _list.RemoveAll(a => which(a.Lobby)); }

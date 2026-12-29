@@ -113,7 +113,7 @@ public sealed partial class TournamentSession
         if (host == null) return null;
         var hostLink = Links.Find(host.Key);
         string? code = i.Option("code")?.Trim();
-        bool byCode = code != null && _lobbyCode.Length > 0 && string.Equals(code, _lobbyCode, StringComparison.OrdinalIgnoreCase);
+        bool byCode = code != null && _lobbyCode.Length > 0 && code.Same(_lobbyCode);
         bool isHost = hostLink != null && hostLink.DiscordUserId == i.UserId;
         if (!isHost && !byCode) return null;
         if (!isHost && hostLink != null && !i.IsStaff)
@@ -176,7 +176,7 @@ public sealed partial class TournamentSession
         if (i.Command == "unlink")
         {
             var link = Links.FindByDiscordId(userId);
-            bool here = link != null && Players.Any(p => string.Equals(p.Key, link.PlayerKey, StringComparison.OrdinalIgnoreCase));
+            bool here = link != null && Players.Any(p => p.Key.Same(link.PlayerKey));
             if (!here && !inMyVoice) return null;
             if (other != null && !i.IsStaff && !hostAsking) return "Only referees can unlink someone else.";
             if (link == null) return other != null ? $"@{userName} isn't linked." : "You aren't linked.";
@@ -250,9 +250,9 @@ public sealed partial class TournamentSession
     private void FinishLink(PlayerSnapshot player, string query, IReadOnlyList<GuildMember> found)
     {
         // An exact username or nickname wins; otherwise it has to be the only match.
-        var exact = found.Where(m => string.Equals(m.Username, query, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(m.Nick, query, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(m.GlobalName, query, StringComparison.OrdinalIgnoreCase)).ToList();
+        var exact = found.Where(m => m.Username.Same(query)
+            || m.Nick.Same(query)
+            || m.GlobalName.Same(query)).ToList();
         var pick = exact.Count == 1 ? exact[0] : exact.Count == 0 && found.Count == 1 ? found[0] : null;
         if (pick == null)
         {

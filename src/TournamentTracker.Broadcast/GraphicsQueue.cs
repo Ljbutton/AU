@@ -44,7 +44,7 @@ public sealed class GraphicsQueue
         var g = new Graphic { Id = "g" + Interlocked.Increment(ref _seq), Kind = kind, Lobby = lobby, Title = title, Data = data, Persistent = persistent, Queued = _clock() };
         lock (_lock)
         {
-            int same = _waiting.FindIndex(x => x.Kind == kind && string.Equals(x.Lobby, lobby, StringComparison.OrdinalIgnoreCase) && (kind != "playerCard" || Equals(x.Data, data)));
+            int same = _waiting.FindIndex(x => x.Kind == kind && x.Lobby.Same(lobby) && (kind != "playerCard" || Equals(x.Data, data)));
             if (same >= 0) _waiting[same] = g; else _waiting.Add(g);
         }
         return g;

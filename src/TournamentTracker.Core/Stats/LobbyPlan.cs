@@ -79,9 +79,9 @@ public sealed class LobbyPlan
     public PlannedLobby? FindLobby(string text)
     {
         string t = text.Trim();
-        return Lobbies.FirstOrDefault(l => string.Equals(l.Name, t, StringComparison.OrdinalIgnoreCase))
+        return Lobbies.FirstOrDefault(l => l.Name.Same(t))
             ?? Lobbies.FirstOrDefault(l => l.Name.EndsWith(" " + t, StringComparison.OrdinalIgnoreCase))
-            ?? Lobbies.FirstOrDefault(l => string.Equals(l.Host, t, StringComparison.OrdinalIgnoreCase));
+            ?? Lobbies.FirstOrDefault(l => l.Host.Same(t));
     }
 
     /// <summary>A player in a lobby (or, with <paramref name="alternates"/>, among the alternates) by name or unique start of a name.</summary>
@@ -90,7 +90,7 @@ public sealed class LobbyPlan
         var all = Lobbies.SelectMany(l => l.Players.Select(p => (p, (PlannedLobby?)l)))
             .Concat(alternates ? Alternates.Select(p => (p, (PlannedLobby?)null)) : Enumerable.Empty<(PlannedPlayer, PlannedLobby?)>())
             .ToList();
-        var exact = all.Where(x => string.Equals(x.Item1.Name, text, StringComparison.OrdinalIgnoreCase)).ToList();
+        var exact = all.Where(x => x.Item1.Name.Same(text)).ToList();
         if (exact.Count == 1) return exact[0];
         var prefix = all.Where(x => x.Item1.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
         return prefix.Count == 1 ? prefix[0] : ((PlannedPlayer, PlannedLobby?)?)null;

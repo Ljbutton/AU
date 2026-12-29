@@ -24,26 +24,15 @@ public sealed class HealthSettings
     /// <summary>Data this much older than now (sent again after a drop) still counts for stats, not as live.</summary>
     public double StaleSeconds { get; set; } = 8;
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
     public static HealthSettings Load(string? path)
     {
-        try
-        {
-            if (path == null) return new HealthSettings();
-            if (!File.Exists(path)) Files.WriteJson(path, new HealthSettings(), Json);
-            // Edited wrong: the defaults are used and a copy is kept (health.json.corrupt-…) in case it's saved over.
-            return Files.ReadJson<HealthSettings>(path, Json) ?? new HealthSettings();
-        }
-        catch (Exception) { return new HealthSettings(); }
+        if (!File.Exists(path)) Files.SaveJson(path, new HealthSettings(), JsonAs.Edited);
+        // Edited wrong: the defaults are used and a copy is kept (health.json.corrupt-…) in case it's saved over.
+        return Files.ReadJson<HealthSettings>(path, JsonAs.Edited) ?? new HealthSettings();
     }
 
-    public void Save(string? path)
-    {
-        if (path == null) return;
-        try { Files.WriteJson(path, this, Json); }
-        catch (Exception) { }
-    }
+    public void Save(string? path) => Files.SaveJson(path, this, JsonAs.Edited);
 }
 
 /// <summary>One lobby's health now: green (all good), yellow (degraded) or red (down), and why in plain words.</summary>

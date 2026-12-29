@@ -9,7 +9,6 @@ namespace TournamentTracker;
 /// </summary>
 public sealed partial class TournamentSession
 {
-    private static readonly JsonSerializerOptions ApiJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private const int ActivityLimit = 300;
 
     private readonly List<(long Seq, DateTime At, string Text)> _activity = new List<(long, DateTime, string)>();
@@ -181,7 +180,7 @@ public sealed partial class TournamentSession
             Games = GamesForApp(),
             Notices = NoticesForApp(),
         };
-        Work.Post(() => _statusJson = JsonSerializer.Serialize(status, ApiJson));
+        Work.Post(() => _statusJson = JsonSerializer.Serialize(status, JsonAs.Camel));
     }
 
     // ---- Host authority (the "+25" modded flag) -------------------------------------------------

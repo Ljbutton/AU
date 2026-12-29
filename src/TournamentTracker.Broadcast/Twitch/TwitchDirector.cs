@@ -325,7 +325,7 @@ public sealed class TwitchDirector : IDisposable
         switch (kind)
         {
             case "gameStart":
-                if (Settings.AutoOn("predictions") && string.Equals(lobby, Featured(), StringComparison.OrdinalIgnoreCase))
+                if (Settings.AutoOn("predictions") && lobby.Same(Featured()))
                     Later("prediction " + game, () => StartGamePredictionAsync(lobby, game, round));
                 break;
             case "meeting":
@@ -699,7 +699,7 @@ public sealed class TwitchDirector : IDisposable
         if (Poll != null) return "A poll is already running (Twitch allows one at a time).";
         var air = _desk.OnAir;
         string? on = air.Layout == "full" ? air.Slots.FirstOrDefault() : null;
-        var lobbies = _desk.Board.Ranking().Where(r => r.Online && r.Phase != "menu" && !_desk.IsDown(r.Lobby) && !string.Equals(r.Lobby, on, StringComparison.OrdinalIgnoreCase)).Select(r => r.Lobby).ToList();
+        var lobbies = _desk.Board.Ranking().Where(r => r.Online && r.Phase != "menu" && !_desk.IsDown(r.Lobby) && !r.Lobby.Same(on)).Select(r => r.Lobby).ToList();
         if (lobbies.Count < 2) return "It needs two lobbies to choose from.";
         var opts = Shuffle(lobbies.Take(TwitchLimits.PollMaxChoices).Select(l => new TwitchOption { Title = l, Value = l }).ToList());
         return await OpenPollAsync("lobby", "Which lobby should we watch next?", opts, Settings.LobbyPollSeconds).ConfigureAwait(false);

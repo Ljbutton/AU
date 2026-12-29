@@ -68,7 +68,7 @@ public sealed partial class TournamentSession
     private GameRecord? FindGame(string name)
     {
         name = name.Trim();
-        bool Is(GameRecord g) => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)
+        bool Is(GameRecord g) => g.Name.Same(name)
                                  || g.GameNumber.ToString(CultureInfo.InvariantCulture) == name || g.Id == name;
         var waiting = Held.FirstOrDefault(h => h.Game != null && Is(h.Game));
         if (waiting != null) return waiting.Game;
@@ -139,8 +139,8 @@ public sealed partial class TournamentSession
         var game = FindGame(args[0]);
         if (game == null) { Reply($"No game {args[0]} on this PC.", false); return; }
         var player = game.ByKey(args[1])
-                     ?? game.Players.FirstOrDefault(p => string.Equals(p.Name, args[1], StringComparison.OrdinalIgnoreCase))
-                     ?? game.Players.FirstOrDefault(p => string.Equals(Colors.Name(p.ColorId), args[1], StringComparison.OrdinalIgnoreCase));
+                     ?? game.Players.FirstOrDefault(p => p.Name.Same(args[1]))
+                     ?? game.Players.FirstOrDefault(p => Colors.Name(p.ColorId).Same(args[1]));
         if (player == null) { Reply($"No player {args[1]} in game {game.Name}.", false); return; }
         if (!double.TryParse(args[2].Replace("+", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double change) || change == 0 || Math.Abs(change) > 1000)
         {
@@ -154,7 +154,7 @@ public sealed partial class TournamentSession
         }
         string reason = string.Join(" ", args.Skip(3)).Trim();
         // An older Button's + and − on the Referee tab sent "referee" as the reason: that's no reason.
-        if (string.Equals(reason, "referee", StringComparison.OrdinalIgnoreCase)) reason = "";
+        if (reason.Same("referee")) reason = "";
         bool counted = game.Counted;
         if (counted) Store.Remove(game);
         player.PointBreakdown.Add(new PointLine(PointLine.RefereeRule(reason), change));

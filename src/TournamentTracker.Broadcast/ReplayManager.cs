@@ -761,8 +761,8 @@ public sealed class ReplayManager : IDisposable
                 gone++;
                 lock (_lock)
                 {
-                    _clips.RemoveAll(c => c.File != null && string.Equals(Path.GetFullPath(c.File), f.FullName, StringComparison.OrdinalIgnoreCase));
-                    foreach (var c in _clips.Where(c => c.CamFile != null && string.Equals(Path.GetFullPath(c.CamFile), f.FullName, StringComparison.OrdinalIgnoreCase))) { c.CamFile = null; c.CamSavedAt = null; }
+                    _clips.RemoveAll(c => c.File != null && Path.GetFullPath(c.File).Same(f.FullName));
+                    foreach (var c in _clips.Where(c => c.CamFile != null && Path.GetFullPath(c.CamFile).Same(f.FullName))) { c.CamFile = null; c.CamSavedAt = null; }
                 }
             }
             catch (Exception) { }

@@ -18,7 +18,6 @@ namespace TournamentTracker;
 public sealed partial class TournamentSession
 {
     private const int FeedKeep = 600;
-    private static readonly JsonSerializerOptions FeedJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly object _feedLock = new();
     private readonly List<(long Seq, string Json)> _feed = new List<(long, string)>();
@@ -94,7 +93,7 @@ public sealed partial class TournamentSession
             lock (_feedLock)
             {
                 msg["seq"] = _feedSeq + 1;
-                string json = JsonSerializer.Serialize(msg, FeedJson);
+                string json = JsonSerializer.Serialize(msg, JsonAs.Camel);
                 _feed.Add((++_feedSeq, json));
                 if (_feed.Count > FeedKeep) _feed.RemoveRange(0, _feed.Count - FeedKeep);
             }

@@ -140,7 +140,7 @@ public sealed class Tables
         {
             var rows = Lobby(lobby, r);
             if (rows.Count > 0) return (r, rows);
-            if (r == round && Games.Any(g => g.Counted && g.Round == r && string.Equals(g.Host, lobby, StringComparison.OrdinalIgnoreCase))) return (r, rows);
+            if (r == round && Games.Any(g => g.Counted && g.Round == r && g.Host.Same(lobby))) return (r, rows);
         }
         return (round, new List<TableRow>());
     }
@@ -224,7 +224,7 @@ public sealed class Tables
         int round = CurrentRound;
         foreach (var lobby in lobbies)
         {
-            int count = Memo("count|" + lobby.ToLowerInvariant() + "|" + round, g => new int[] { g.Count(x => x.Counted && x.Round == round && string.Equals(x.Host, lobby, StringComparison.OrdinalIgnoreCase)) })[0];
+            int count = Memo("count|" + lobby.ToLowerInvariant() + "|" + round, g => new int[] { g.Count(x => x.Counted && x.Round == round && x.Host.Same(lobby)) })[0];
             var table = Lobby(lobby, round);
             var ranks = table.ToDictionary(r => r.Key, r => r.Rank);
             lock (_lock)

@@ -65,13 +65,13 @@ public sealed class SetupCode
     /// <summary>Point values, so every host scores the same way. Missing: the defaults.</summary>
     [JsonPropertyName("sc")] public ScoringRules? Scoring { get; set; }
 
-    public bool IsTournament => string.Equals(Mode, "tournament", StringComparison.OrdinalIgnoreCase);
+    public bool IsTournament => Mode.Same("tournament");
 
     /// <summary>
     /// An administration code: unlocks the organiser's view in The Button (every lobby live,
     /// standings, referee actions, the caster overlay). Not a host code: a game ignores it.
     /// </summary>
-    public bool IsAdmin => string.Equals(Mode, "admin", StringComparison.OrdinalIgnoreCase);
+    public bool IsAdmin => Mode.Same("admin");
 
     public string Describe() =>
         IsAdmin ? $"{TournamentName} (administration)" :

@@ -109,7 +109,7 @@ public sealed partial class ObsDirector
         // Hear Preview plays in OBS's monitoring device: it should be the caster's headphones.
         string? monId = await Try("GetProfileParameter", new { parameterCategory = "Audio", parameterName = "MonitoringDeviceId" }) is { } mi ? ParamOrDefault(mi) : null;
         string? monName = await Try("GetProfileParameter", new { parameterCategory = "Audio", parameterName = "MonitoringDeviceName" }) is { } mn ? ParamOrDefault(mn) : null;
-        bool monOff = monId is "disabled" || string.Equals(monName, "Disabled", StringComparison.OrdinalIgnoreCase);
+        bool monOff = monId is "disabled" || monName.Same("Disabled");
         bool monDefault = !monOff && (string.IsNullOrEmpty(monId) || monId == "default");
         bool cue = Settings.Voice.HearPreview;
         MonitoringDevice = monOff ? "Disabled" : monDefault ? "Default" : (string.IsNullOrEmpty(monName) ? monId : monName);

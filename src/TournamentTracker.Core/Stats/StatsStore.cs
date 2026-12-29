@@ -44,7 +44,6 @@ public sealed class PlayerTotals
 /// <summary>Cumulative per-player totals for one tournament, persisted as JSON.</summary>
 public sealed class StatsStore
 {
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public string Tournament { get; set; } = "";
     public int GamesRecorded { get; set; }
@@ -144,8 +143,8 @@ public sealed class StatsStore
 
     /// <summary>The saved totals; a fresh store when there are none. A corrupt file must never stop a tournament game: a copy is kept (stats.json.corrupt-…) and it starts over.</summary>
     public static StatsStore Load(string path, string tournament, Action<string>? warn = null) =>
-        SafeFile.ReadOrRecover(path, text => JsonSerializer.Deserialize<StatsStore>(text, Json), warn)
+        SafeFile.ReadOrRecover(path, text => JsonSerializer.Deserialize<StatsStore>(text, JsonAs.Indented), warn)
         ?? new StatsStore { Tournament = tournament };
 
-    public void Save(string path) => SafeFile.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+    public void Save(string path) => SafeFile.WriteAllText(path, JsonSerializer.Serialize(this, JsonAs.Indented));
 }

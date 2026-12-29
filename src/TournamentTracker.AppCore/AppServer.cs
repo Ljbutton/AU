@@ -109,7 +109,6 @@ public sealed class AppEnvironment
 /// </summary>
 public sealed class AppServer : IDisposable
 {
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
@@ -323,7 +322,7 @@ public sealed class AppServer : IDisposable
     }
 
     private static (int, string, byte[]) Text(int status, string type, string text) => (status, type, Encoding.UTF8.GetBytes(text));
-    private static (int, string, byte[]) Ok(object value) => Text(200, "application/json", JsonSerializer.Serialize(value, Json));
+    private static (int, string, byte[]) Ok(object value) => Text(200, "application/json", JsonSerializer.Serialize(value, JsonAs.Camel));
 
     internal async Task<(int Status, string Type, byte[] Body)> Route(string method, string path, Dictionary<string, string> headers, string body)
     {
@@ -786,7 +785,7 @@ public sealed class AppServer : IDisposable
             : $"Connection check ({r.At:yyyy-MM-dd HH:mm} UTC): {r.Score.Level}. {r.Score.Headline} {string.Join("; ", r.Score.Facts)}." + (r.Score.Advice.Count > 0 ? " Advice given: " + string.Join(" ", r.Score.Advice) : ""));
         notes.Add($"Sharing: {(ShareMode == SendPage.ShareWindow ? "the Among Us window" : "the entire screen")}{(_settings.LowQuality ? ", lower quality" : "")}; lobby voice {(_settings.VoiceOff ? "off" : "on")}; send page {(SendPageOpen ? "open (video: " + (_sendVideo.Length > 0 ? _sendVideo : "unknown") + ")" : "not open")}.");
         if (_feedNote != null) notes.Add("Send page note: " + _feedNote);
-        notes.Add("Discord bot (The Button's): " + JsonSerializer.Serialize(_bridge.Status(), Json));
+        notes.Add("Discord bot (The Button's): " + JsonSerializer.Serialize(_bridge.Status(), JsonAs.Camel));
         notes.Add("Setup code: " + (SetupCode.TryParse(_settings.SetupCode, out var code, out _) ? code.Describe() : "none") + (_settings.AdminCode != null ? "; administration code saved" : ""));
         if (_organizer is { } organizer)
             notes.Add($"Organiser view: {organizer.Tournament}{(organizer.Problem is { } problem ? "; problem: " + problem : "")}{(mod.GameFound ? "" : "; organiser PC (no Among Us here, and none needed)")}.");

@@ -46,7 +46,7 @@ public sealed partial class ObsDirector
         if (!_desk.Simulating && CasterDesk.IsSimLobby(lobby)) return null;
         var feeds = VoiceFeeds?.Invoke();
         if (feeds == null) return null;
-        foreach (var (l, url) in feeds) if (string.Equals(l, lobby, StringComparison.OrdinalIgnoreCase)) return url;
+        foreach (var (l, url) in feeds) if (l.Same(lobby)) return url;
         return null;
     }
 
@@ -115,7 +115,7 @@ public sealed partial class ObsDirector
     private void QueueCue(bool force)
     {
         if (_obs == null) return;
-        if (!force && string.Equals(CueWant(), _cueWanted, StringComparison.OrdinalIgnoreCase)) return;
+        if (!force && CueWant().Same(_cueWanted)) return;
         if (Interlocked.Exchange(ref _cueQueued, 1) == 1) return;
         _ = Task.Run(async () =>
         {

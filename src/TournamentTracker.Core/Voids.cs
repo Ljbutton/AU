@@ -97,7 +97,7 @@ public sealed partial class TournamentSession
         foreach (var file in load.Unsettled)
         {
             var game = load.GameRecords.FirstOrDefault(g => g.Id == file.Key);
-            if (game == null || !string.Equals(game.Host, lobby, StringComparison.OrdinalIgnoreCase)) continue;
+            if (game == null || !game.Host.Same(lobby)) continue;
             var commands = load.Voids.Where(v => v.Game == game && !v.Settled).ToList();
             string key = string.Join(",", commands.Select(c => c.Command.MessageId));
             if (!_settledVoids.Add(key)) continue;
@@ -150,7 +150,7 @@ public sealed partial class TournamentSession
         // The new copy is saved whole first; only then does a copy under another name (before a void, say) go.
         string tag = game.Voided ? "-void" : game.Counted ? "" : "-abandoned";
         string path = Path.Combine(_gamesDir, $"game-{game.Id}{tag}.json");
-        SafeFile.WriteAllText(path, JsonSerializer.Serialize(game, GameJson));
+        SafeFile.WriteAllText(path, JsonSerializer.Serialize(game, JsonAs.Indented));
         foreach (var suffix in GameFileSuffixes)
         {
             string old = Path.Combine(_gamesDir, $"game-{game.Id}{suffix}.json");

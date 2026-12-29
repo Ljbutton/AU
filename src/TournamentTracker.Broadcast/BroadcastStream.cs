@@ -81,7 +81,7 @@ public sealed partial class BroadcastApp
     {
         if (lobby != null && Str(live, "layout") is "2up" or "4up" or "grid" && live["slots"] is JsonArray slots)
             foreach (var s in slots.OfType<JsonObject>())
-                if (string.Equals(Str(s, "lobby"), lobby, StringComparison.OrdinalIgnoreCase))
+                if (Str(s, "lobby").Same(lobby))
                     return new JsonObject { ["x"] = s["x"]?.DeepClone(), ["y"] = s["y"]?.DeepClone(), ["w"] = s["w"]?.DeepClone(), ["h"] = s["h"]?.DeepClone(), ["full"] = false };
         var c = live["canvas"] as JsonObject;
         return new JsonObject { ["x"] = 0, ["y"] = 0, ["w"] = c?["w"]?.DeepClone(), ["h"] = c?["h"]?.DeepClone(), ["full"] = true };

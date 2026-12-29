@@ -11,7 +11,6 @@ namespace TournamentTracker;
 /// </summary>
 public sealed partial class TournamentSession
 {
-    private static readonly JsonSerializerOptions OverlayJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly HashSet<string> PublicEvents = new() { "meeting", "eject", "end" };
 
     private OverlayServer? _overlay;
@@ -63,8 +62,8 @@ public sealed partial class TournamentSession
         object safe = OverlayState(phase, players, map, full: false), full = OverlayState(phase, players, map, full: true);
         Work.Post(() =>
         {
-            overlay.SafeJson = JsonSerializer.Serialize(safe, OverlayJson);
-            overlay.FullJson = JsonSerializer.Serialize(full, OverlayJson);
+            overlay.SafeJson = JsonSerializer.Serialize(safe, JsonAs.Camel);
+            overlay.FullJson = JsonSerializer.Serialize(full, JsonAs.Camel);
         });
     }
 

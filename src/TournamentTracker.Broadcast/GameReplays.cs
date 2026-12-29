@@ -135,8 +135,8 @@ public sealed class GameReplays
     public string? Find(string lobby, string game)
     {
         lock (_lock)
-            return _games.Values.Where(g => string.Equals(g.Name, game, StringComparison.OrdinalIgnoreCase)
-                    && (lobby.Length == 0 || string.Equals(g.Lobby, lobby, StringComparison.OrdinalIgnoreCase)))
+            return _games.Values.Where(g => g.Name.Same(game)
+                    && (lobby.Length == 0 || g.Lobby.Same(lobby)))
                 .OrderByDescending(g => g.First).FirstOrDefault()?.Id;
     }
 

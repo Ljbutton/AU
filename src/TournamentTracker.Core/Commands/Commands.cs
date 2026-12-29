@@ -229,7 +229,7 @@ public sealed partial class TournamentSession
             var byColor = Players.FirstOrDefault(p => p.ColorId == color.Value);
             if (byColor != null) return byColor;
         }
-        var exact = Players.Where(p => string.Equals(p.Name, text, StringComparison.OrdinalIgnoreCase)).ToList();
+        var exact = Players.Where(p => p.Name.Same(text)).ToList();
         if (exact.Count == 1) return exact[0];
         var prefix = Players.Where(p => p.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
         return prefix.Count == 1 ? prefix[0] : null;

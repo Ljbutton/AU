@@ -71,7 +71,6 @@ public sealed class WatchServer : IDisposable
     /// <summary>Requests whose head has arrived so far (tests).</summary>
     internal int HeadsSeen => Volatile.Read(ref _heads);
 
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly object _lock = new();
     private readonly Func<DateTime> _clock;
     private readonly int _wantPort;
@@ -471,7 +470,7 @@ public sealed class WatchServer : IDisposable
         await stream.WriteAsync(a.Body, 0, a.Body.Length, limit.Token).ConfigureAwait(false);
     }
 
-    private static Answer Reply(int status, object value) => new Answer(status, "application/json", JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    private static Answer Reply(int status, object value) => new Answer(status, "application/json", JsonSerializer.SerializeToUtf8Bytes(value, JsonAs.Camel));
     private static Answer Say(int status, string message) => Reply(status, new { ok = status is >= 200 and < 300, message });
 
     /// <summary>The token a request carries: its X-Watch-Token header, else the page's cookie.</summary>
