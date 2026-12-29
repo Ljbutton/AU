@@ -98,11 +98,11 @@ public sealed class ModBackup
     public static bool Wanted(string relative)
     {
         var parts = Split(relative);
-        string n = parts[parts.Length - 1].ToLowerInvariant();
+        string n = parts[^1].ToLowerInvariant();
         if (SafeFile.IsSideFile(n)) return false;
-        if (parts.Length == 1) return n == Links || ((n.StartsWith("state-") || n.StartsWith("stats-")) && n.EndsWith(".json"));
-        if (parts.Length < 3 || !parts[0].Equals(Games, StringComparison.OrdinalIgnoreCase)) return false;
-        return (n.StartsWith("game-") && n.EndsWith(".json")) || n == Waiting || (n.StartsWith("tt-replay-") && (n.EndsWith(".json.gz") || n.EndsWith(".json")));
+        if (parts.Length == 1) return n == Links || (n.StartsWith("state-") || n.StartsWith("stats-")) && n.EndsWith(".json");
+        if (parts.Length < 3 || !parts[0].Same(Games)) return false;
+        return n == Waiting || n.StartsWith("game-") && n.EndsWith(".json") || n.StartsWith("tt-replay-") && (n.EndsWith(".json.gz") || n.EndsWith(".json"));
     }
 
     private static string[] Split(string relative) => relative.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
@@ -111,24 +111,21 @@ public sealed class ModBackup
     private static (string Tournament, string Id)? GameOf(string relative)
     {
         var parts = Split(relative);
-        string name = parts[parts.Length - 1];
+        string name = parts[^1];
         if (parts.Length < 3 || !name.StartsWith("game-", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return null;
-        string id = name.Substring(5, name.Length - 10);
+        string id = name[5..^5];
         foreach (var suffix in new[] { "-void", "-abandoned" })
-            if (id.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) { id = id.Substring(0, id.Length - suffix.Length); break; }
+            if (id.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) { id = id[..^suffix.Length]; break; }
         return (parts[1], id);
     }
-
-    private static string Key((string Tournament, string Id) g) => g.Tournament + "/" + g.Id;
 
     /// <summary>The tournament a single file belongs to: links.json is everyone's (""), state-x.json, stats-x.json and games/x/waiting.json are x's; null for games and replays.</summary>
     private static string? SingleOf(string relative)
     {
         var parts = Split(relative);
-        string n = parts[parts.Length - 1];
-        if (parts.Length == 1)
-            return n.Equals(Links, StringComparison.OrdinalIgnoreCase) ? "" : n.Length > 11 ? n.Substring(6, n.Length - 11) : null;
-        return n.Equals(Waiting, StringComparison.OrdinalIgnoreCase) && parts.Length == 3 ? parts[1] : null;
+        string n = parts[^1];
+        if (parts.Length == 1) return n.Same(Links) ? "" : n.Length > 11 ? n[6..^5] : null;
+        return n.Same(Waiting) && parts.Length == 3 ? parts[1] : null;
     }
 
     /// <summary>The wanted files under a folder, by their path inside it.</summary>
@@ -158,9 +155,9 @@ public sealed class ModBackup
     {
         var games = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var rel in relatives)
-            if (GameOf(rel) is { } g)
+            if (GameOf(rel) is var (tournament, id))
             {
-                string key = Key(g);
+                string key = tournament + "/" + id;
                 if (!games.TryGetValue(key, out var at)) games[key] = at = new List<string>();
                 at.Add(rel);
             }
@@ -183,17 +180,13 @@ public sealed class ModBackup
 
     private static bool ReadableJson(byte[] bytes)
     {
-        try
-        {
-            using var doc = JsonDocument.Parse(bytes);
-            return true;
-        }
+        try { using var doc = JsonDocument.Parse(bytes); return true; }
         catch (Exception) { return false; }
     }
 
     private static void TryDelete(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
+        try { File.Delete(path); } catch (Exception) { }
     }
 
     // ---- Keeping it up to date --------------------------------------------------------------
@@ -217,7 +210,7 @@ public sealed class ModBackup
             var inSource = GamesIn(source.Keys);
             var inBackup = GamesIn(backup.Keys);
             // Tournaments with games only the backup has: their links, waiting list, round and totals stay the backup's.
-            var careful = new HashSet<string>(inBackup.Keys.Where(k => !inSource.ContainsKey(k)).Select(k => k.Substring(0, k.IndexOf('/'))), StringComparer.OrdinalIgnoreCase);
+            var careful = new HashSet<string>(inBackup.Keys.Where(k => !inSource.ContainsKey(k)).Select(k => k[..k.IndexOf('/')]), StringComparer.OrdinalIgnoreCase);
             int copied = 0;
             string? problem = null;
             foreach (var kv in source)
@@ -267,12 +260,6 @@ public sealed class ModBackup
         catch (Exception) { }
     }
 
-    /// <summary>The backup is to be looked at again in full on the next <see cref="Mirror"/> (after a restore, say).</summary>
-    public void LookAgain()
-    {
-        lock (_lock) _seen = "";
-    }
-
     // ---- Putting it back --------------------------------------------------------------------
 
     /// <summary>
@@ -295,88 +282,62 @@ public sealed class ModBackup
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);                        // tournaments whose games changed
             var failed = new List<string>();
 
-            void Put(string rel, Action copy)
+            bool Put(string rel, Action copy)
             {
-                try { copy(); }
-                catch (Exception e) { failed.Add($"{rel} ({e.Message})"); throw; }
+                try { copy(); return true; }
+                catch (Exception e) { failed.Add($"{rel} ({e.Message})"); return false; }
             }
 
             foreach (var kv in inBackup)
             {
                 string rel = kv.Value.OrderByDescending(x => backup[x].LastWriteTimeUtc).First();
                 var file = backup[rel];
-                var game = GameOf(rel)!.Value;
-                try
+                var (tournament, id) = GameOf(rel)!.Value;
+                bool there = inSource.TryGetValue(kv.Key, out var names);
+                if (there && file.LastWriteTimeUtc <= names!.Max(x => source[x].LastWriteTimeUtc)) continue;   // the mod's copy is as new or newer
+                if (!Put(rel, () => Copy(file, Path.Combine(dataDir, rel)))) continue;
+                if (there) foreach (var old in names!.Where(x => !x.Same(rel))) TryDelete(Path.Combine(dataDir, old));
+                else
                 {
-                    if (inSource.TryGetValue(kv.Key, out var names))
-                    {
-                        if (file.LastWriteTimeUtc <= names.Max(x => source[x].LastWriteTimeUtc)) continue;   // the mod's copy is as new or newer
-                        Put(rel, () => Copy(file, Path.Combine(dataDir, rel)));
-                        foreach (var old in names.Where(x => !x.Equals(rel, StringComparison.OrdinalIgnoreCase))) TryDelete(Path.Combine(dataDir, old));
-                    }
-                    else
-                    {
-                        Put(rel, () => Copy(file, Path.Combine(dataDir, rel)));
-                        if (!returned.TryGetValue(game.Tournament, out var ids)) returned[game.Tournament] = ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        ids.Add(game.Id);
-                    }
-                    changed.Add(game.Tournament);
-                    r.Games++;
+                    if (!returned.TryGetValue(tournament, out var ids)) returned[tournament] = ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    ids.Add(id);
                 }
-                catch (Exception) { }
+                changed.Add(tournament);
+                r.Games++;
             }
 
-            foreach (var kv in backup)
+            foreach (var (rel, file) in backup)
             {
-                if (GameOf(kv.Key) != null || SingleOf(kv.Key) != null) continue;
-                if (source.TryGetValue(kv.Key, out var have) && have.LastWriteTimeUtc >= kv.Value.LastWriteTimeUtc) continue;
-                try { Put(kv.Key, () => Copy(kv.Value, Path.Combine(dataDir, kv.Key))); r.Replays++; }
-                catch (Exception) { }
-            }
-
-            foreach (var kv in backup)
-            {
-                string? of = SingleOf(kv.Key);
-                if (of == null) continue;
-                string to = Path.Combine(dataDir, kv.Key);
-                string name = Path.GetFileName(kv.Key).ToLowerInvariant();
-                bool older = !source.TryGetValue(kv.Key, out var have) || have.LastWriteTimeUtc < kv.Value.LastWriteTimeUtc;   // the mod's is missing or older
-                try
-                {
-                    if (name.StartsWith("stats-") && changed.Contains(of)) continue;    // worked out again below
-                    if (older)
+                string to = Path.Combine(dataDir, rel), name = Path.GetFileName(rel).ToLowerInvariant();
+                string? of = SingleOf(rel);
+                if (GameOf(rel) != null) continue;                                                // put back above
+                if (of != null && name.StartsWith("stats-") && changed.Contains(of)) continue;    // worked out again below
+                if (!source.TryGetValue(rel, out var have) || have.LastWriteTimeUtc < file.LastWriteTimeUtc)   // the mod's is missing or older
+                    Put(rel, () =>
                     {
-                        Put(kv.Key, () => Copy(kv.Value, to));
-                        if (name.Equals(Links)) r.Links += LinkRegistry.Load(to, NullLog.Instance).All.Count;
-                        else if (name.Equals(Waiting)) r.Waiting |= (JsonNode.Parse(SafeFile.ReadAllText(to)) as JsonArray)?.Count > 0;
+                        Copy(file, to);
+                        if (of == null) r.Replays++;
+                        else if (name == Links) r.Links = LinkRegistry.Load(to, NullLog.Instance).All.Count;
+                        else if (name == Waiting) r.Waiting |= (JsonNode.Parse(SafeFile.ReadAllText(to)) as JsonArray)?.Count > 0;
                         else if (name.StartsWith("state-")) r.Round = true;
                         else r.Totals = true;
-                    }
-                    else if (name.Equals(Links))
-                    {
-                        // The mod's are newer (made again after a reinstall, say): they stay, and players and Discord accounts it has no link for come back.
-                        var bak = LinkRegistry.Load(kv.Value.FullName, NullLog.Instance);
-                        Put(kv.Key, () => r.Links = LinkRegistry.Load(to, NullLog.Instance).AddMissing(bak.All));
-                    }
-                    else if (name.Equals(Waiting) && returned.TryGetValue(of, out var ids))
-                    {
-                        Put(kv.Key, () => r.Waiting |= AddWaiting(to, kv.Value.FullName, ids));
-                    }
-                }
-                catch (Exception) { }
+                    });
+                // The mod's are newer (made again after a reinstall, say): they stay, and players and Discord accounts it has no link for come back.
+                else if (name == Links)
+                    Put(rel, () => r.Links = LinkRegistry.Load(to, NullLog.Instance).AddMissing(LinkRegistry.Load(file.FullName, NullLog.Instance).All));
+                else if (of != null && name == Waiting && returned.TryGetValue(of, out var ids))
+                    Put(rel, () => r.Waiting |= AddWaiting(to, file.FullName, ids));
             }
 
             foreach (var tournament in changed)
-            {
-                try { Put("stats-" + tournament + ".json", () => RebuildTotals(dataDir, tournament)); r.Totals = true; }
-                catch (Exception) { }
-            }
+                if (Put("stats-" + tournament + ".json", () => RebuildTotals(dataDir, tournament))) r.Totals = true;
 
             _seen = "";
             var parts = new List<string>();
-            if (r.Games > 0) parts.Add(r.Games == 1 ? "1 game" : $"{r.Games} games");
-            if (r.Replays > 0) parts.Add(r.Replays == 1 ? "1 replay" : $"{r.Replays} replays");
-            if (r.Links > 0) parts.Add(r.Links == 1 ? "1 player's link" : $"{r.Links} players' links");
+            void Count(int n, string one, string many) { if (n > 0) parts.Add(n == 1 ? "1 " + one : $"{n} {many}"); }
+            Count(r.Games, "game", "games");
+            Count(r.Replays, "replay", "replays");
+            Count(r.Links, "player's link", "players' links");
             if (r.Waiting) parts.Add("the games waiting for Submit");
             if (r.Round) parts.Add("the round");
             if (r.Totals) parts.Add("the points totals");
@@ -389,7 +350,7 @@ public sealed class ModBackup
     }
 
     private static string Join(List<string> parts) =>
-        parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[parts.Count - 1];
+        parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
 
     /// <summary>Adds to the mod's waiting list the backup's entries for the games just put back (the mod's entries stay). True when it added any.</summary>
     private static bool AddWaiting(string modFile, string backupFile, HashSet<string> returned)
@@ -397,7 +358,7 @@ public sealed class ModBackup
         var mine = JsonNode.Parse(SafeFile.ReadAllText(modFile)) as JsonArray ?? new JsonArray();
         var theirs = JsonNode.Parse(SafeFile.ReadAllText(backupFile)) as JsonArray ?? new JsonArray();
         static string? Id(JsonNode? n) => n is JsonObject o && o["Id"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-        var have = new HashSet<string>(mine.Select(Id).Where(i => i != null).Select(i => i!), StringComparer.OrdinalIgnoreCase);
+        var have = new HashSet<string>(mine.Select(Id).OfType<string>(), StringComparer.OrdinalIgnoreCase);
         int added = 0;
         foreach (var entry in theirs)
             if (Id(entry) is { } id && returned.Contains(id) && have.Add(id))
@@ -444,11 +405,9 @@ public sealed class ModBackup
             foreach (var kv in GamesIn(backup.Keys).Where(kv => !inSource.ContainsKey(kv.Key)))
             {
                 var game = GameOf(kv.Value[0])!.Value;
-                foreach (var rel in kv.Value) TryDelete(Path.Combine(Folder, rel));
                 string replay = $"tt-replay-{game.Id}.json";
-                foreach (var rel in backup.Keys.Where(rel => Split(rel) is { Length: >= 3 } p && p[1].Equals(game.Tournament, StringComparison.OrdinalIgnoreCase)
-                    && Path.GetFileName(rel).StartsWith(replay, StringComparison.OrdinalIgnoreCase)))
-                    TryDelete(Path.Combine(Folder, rel));
+                var replays = backup.Keys.Where(rel => Split(rel) is { Length: >= 3 } p && p[1].Same(game.Tournament) && p[^1].StartsWith(replay, StringComparison.OrdinalIgnoreCase));
+                foreach (var rel in kv.Value.Concat(replays)) TryDelete(Path.Combine(Folder, rel));
                 gone++;
             }
             _seen = "";
@@ -474,7 +433,7 @@ public sealed class ModBackup
                 {
                     var at = SafeFile.CorruptAt(f.Name) ?? f.LastWriteTimeUtc;
                     if (utcNow - at > DamagedShown) continue;
-                    list.Add(new DamagedFile { Name = f.Name.Substring(0, f.Name.LastIndexOf(SafeFile.CorruptMark, StringComparison.Ordinal)), Kept = f.Name, At = at, Whose = whose });
+                    list.Add(new DamagedFile { Name = f.Name[..f.Name.LastIndexOf(SafeFile.CorruptMark, StringComparison.Ordinal)], Kept = f.Name, At = at, Whose = whose });
                 }
             }
             catch (Exception) { }
