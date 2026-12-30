@@ -298,7 +298,8 @@ public sealed partial class TournamentSession : IDisposable
                     if (roundDone) await PostRoundSummaryAsync(game.Round).ConfigureAwait(false);
                 });
         }
-        else if (game.Counted && _settings.PostLeaderboardAfterEachGame)
+        // (A preliminary game's went with its report.)
+        else if (game.Counted && _settings.PostLeaderboardAfterEachGame && _settings.Mode != TrackerMode.Preliminary)
         {
             Post(_settings.StatsWebhookUrl, LeaderboardMessage());
         }

@@ -18,7 +18,8 @@ public sealed class Montage
     public string? Problem { get; set; }
     public DateTime Created { get; set; }
     public double Duration { get; set; }
-    public List<string> ClipIds { get; set; } = new();
+    /// <summary>What it's cut from (a rebuilt one's can be from an earlier session, so not in today's clips).</summary>
+    public List<Clip> Clips { get; set; } = new();
     public string? Lobby { get; set; }
     public int Round { get; set; }
     public string? Sponsor { get; set; }

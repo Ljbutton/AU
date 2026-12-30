@@ -249,8 +249,8 @@ public sealed partial class BroadcastServer : IDisposable
             try
             {
                 await twitch.ForgetAsync(which).ConfigureAwait(false);
-                var clips = await replays.ForgetAsync(which).ConfigureAwait(false);
-                await replays.StopIfAsync(montages.Forget(which, clips)).ConfigureAwait(false);
+                await replays.ForgetAsync(which).ConfigureAwait(false);
+                await replays.StopIfAsync(montages.Forget(which)).ConfigureAwait(false);
                 await obs.ForgetSimAsync(which).ConfigureAwait(false);
             }
             catch (Exception) { }

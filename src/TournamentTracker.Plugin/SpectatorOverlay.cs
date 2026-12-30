@@ -324,9 +324,9 @@ internal static class SpectatorOverlay
         DimKey.Add(x0); DimKey.Add(y0); DimKey.Add(sx); DimKey.Add(sy); DimKey.Add(dim);
         foreach (var (id, sight) in Sights)
         {
-            bool shown = false;
-            foreach (var p in Crew) if (p.Id == id) { shown = !p.InVent; break; }
-            if (!shown) sight.Fade = MathF.Max(0f, sight.Fade - dt / 0.2f);
+            bool here = false;
+            foreach (var p in Crew) if (p.Id == id) { here = true; break; }      // theirs is worked out below (in a vent too)
+            if (!here) sight.Fade = MathF.Max(0f, sight.Fade - dt / 0.2f);
         }
         foreach (var p in Crew)
         {

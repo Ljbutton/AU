@@ -332,6 +332,24 @@ public class PlayerCamReplayTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_player_camera_problem_goes_once_the_camera_is_there()
+    {
+        Assert.Null(_director.CamProblem);
+        lock (_obs)
+        {
+            _obs.Inputs.Remove("TT Cam LJ");
+            foreach (var scene in _obs.Scenes.Values) scene.RemoveAll(i => i.Source == "TT Cam LJ");
+            _obs.Fail.Add("CreateInput");
+        }
+        await _director.BuildAsync();
+        Assert.StartsWith("Player camera for LJ: ", _director.CamProblem);
+        lock (_obs) _obs.Fail.Remove("CreateInput");
+        await _director.BuildAsync();
+        Assert.Contains("TT Cam LJ", _obs.Inputs.Keys);
+        Assert.Null(_director.CamProblem);
+    }
+
+    [Fact]
     public async Task The_camera_has_its_own_scene_and_buffer_and_a_kill_replay_opens_on_it()
     {
         // Only in the TT Player Cam scene, under the lobby's picture, muted, with its own replay buffer.

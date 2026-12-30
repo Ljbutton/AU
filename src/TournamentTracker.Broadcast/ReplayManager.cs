@@ -77,9 +77,8 @@ public sealed class ReplayManager : IDisposable
     /// <summary>
     /// Simulation stopped: its clips go, files too (stand-ins and anything OBS saved of a fake
     /// lobby), and a replay or montage of them that's up is stopped (OBS stays on its scene).
-    /// The ids of the clips that went.
     /// </summary>
-    public async Task<HashSet<string>> ForgetAsync(Func<string, bool> which, ISet<string>? alsoPlaying = null)
+    public async Task ForgetAsync(Func<string, bool> which, ISet<string>? alsoPlaying = null)
     {
         List<Clip> gone;
         bool stop;
@@ -92,7 +91,6 @@ public sealed class ReplayManager : IDisposable
         }
         if (stop) await OffAsync().ConfigureAwait(false);
         foreach (var c in gone) { Files.Delete(c.File); Files.Delete(c.Thumbnail); }
-        return gone.Select(c => c.Id).ToHashSet();
     }
 
     /// <summary>Stops the replay or montage up now if it's one of these (no scene change).</summary>

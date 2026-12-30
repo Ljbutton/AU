@@ -80,7 +80,7 @@ public sealed class MontageManager
         lock (_lock)
         {
             foreach (var c in _archive.SelectMany(a => a.Clips)) Add(c.File);
-            foreach (var c in _list.SelectMany(m => m.ClipIds).Select(_replays.Find)) { Add(c?.File); Add(c?.CamFile); }
+            foreach (var c in _list.SelectMany(m => m.Clips)) { Add(c.File); Add(c.CamFile); }
         }
         return files;
     }
@@ -94,7 +94,7 @@ public sealed class MontageManager
         var m = new Montage
         {
             Id = "m" + Interlocked.Increment(ref _seq), Kind = kind, Title = title, Lobby = lobby, Round = round, Created = _clock(),
-            ClipIds = clips.Select(c => c.Id).ToList(), Sponsor = sp?.Name, Simulated = _desk.Simulating,
+            Clips = clips, Sponsor = sp?.Name, Simulated = _desk.Simulating,
         };
         lock (_lock) _list.Add(m);
         var pieces = new List<Segment>();
@@ -254,7 +254,7 @@ public sealed class MontageManager
         if (m.State != "ready" || m.File == null) return m.State == "building" ? "Still building." : "Not ready: " + (m.Problem ?? "it failed.");
         string said = await PlayLoggedAsync(m.Id, m.File, m.Title, m.Sponsor, m.Moments, m.Lobby).ConfigureAwait(false);
         if (_replays.Now?.Id == m.Id) Unqueue(m.Id);
-        if (m.Kind == "custom") foreach (var c in m.ClipIds.Select(_replays.Find)) if (c != null) c.Used = true;
+        if (m.Kind == "custom") foreach (var c in m.Clips) c.Used = true;
         return said;
     }
 
@@ -272,7 +272,7 @@ public sealed class MontageManager
         {
             Id = $"{m.Id}-{m.Created:yyyyMMddHHmmss}", Kind = m.Kind, Title = m.Title, File = m.File, Created = m.Created, PlayedAt = _clock(),
             Lobby = m.Lobby, Round = m.Round, Sponsor = m.Sponsor, Duration = m.Duration, Moments = m.Moments, Simulated = m.Simulated,
-            Clips = m.ClipIds.Select(_replays.Find).OfType<Clip>().Select(c => new ArchivedClip(c)).ToList(),
+            Clips = m.Clips.Select(c => new ArchivedClip(c)).ToList(),
         };
         lock (_lock)
         {
@@ -312,7 +312,8 @@ public sealed class MontageManager
     public async Task<Montage> RebuildAsync(string id)
     {
         var a = FindArchived(id) ?? throw new InvalidOperationException("That montage isn't in the archive.");
-        var clips = a.Clips.Select(c => _replays.Find(c.Id) ?? new Clip(c)).Where(c => File.Exists(c.File)).ToList();
+        // Today's own clip when it's the same one: clip ids start again at r1 with each start of Red Alert.
+        var clips = a.Clips.Select(c => _replays.Find(c.Id) is { } today && today.File == c.File ? today : new Clip(c)).Where(c => File.Exists(c.File)).ToList();
         var (m, segs) = Start(a.Kind, a.Title, a.Lobby, a.Round, clips);
         if (a.Kind != "custom") segs.Add(Card(a.Title.ToUpperInvariant(), a.Kind == "round" ? "Round " + a.Round : null));
         segs.AddRange(await CutAsync(clips).ConfigureAwait(false));
@@ -343,12 +344,12 @@ public sealed class MontageManager
     }
 
     /// <summary>Simulation stopped: montages of its lobbies or clips go, files too. Their ids.</summary>
-    public HashSet<string> Forget(Func<string, bool> which, ISet<string> clips)
+    public HashSet<string> Forget(Func<string, bool> which)
     {
         List<(string Id, string? File)> gone;
         lock (_lock)
         {
-            var made = _list.Where(m => m.Simulated || which(m.Lobby ?? "") || m.ClipIds.Any(clips.Contains) || m.Moments.Any(x => which(x.Lobby))).ToList();
+            var made = _list.Where(m => m.Simulated || which(m.Lobby ?? "") || m.Clips.Any(c => which(c.Lobby)) || m.Moments.Any(x => which(x.Lobby))).ToList();
             var played = _archive.Where(a => a.Simulated || which(a.Lobby ?? "") || a.Clips.Any(c => which(c.Lobby))).ToList();
             _list.RemoveAll(made.Contains);
             _archive.RemoveAll(played.Contains);
@@ -394,7 +395,7 @@ public sealed class MontageManager
                 List = _list.AsEnumerable().Reverse().Take(20).Select(m => new
                 {
                     m.Id, m.Kind, m.Title, m.State, m.Problem, m.Duration, m.Sponsor,
-                    Clips = m.ClipIds.Count,
+                    Clips = m.Clips.Count,
                     Ago = Math.Max(0, (int)(now - m.Created).TotalSeconds),
                     Playing = _replays.Now?.Id == m.Id,
                 }).ToList(),

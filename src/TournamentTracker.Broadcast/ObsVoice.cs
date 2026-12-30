@@ -116,7 +116,12 @@ public sealed partial class ObsDirector
                     lock (_voices) _voices.Remove(current);
                     fresh = true;
                 }
-                if (fresh) await obs.MuteAsync(name, true).ConfigureAwait(false);
+                if (fresh)
+                {
+                    await obs.MuteAsync(name, true).ConfigureAwait(false);
+                    // Made again under the same name (deleted in OBS): what was set on it went too, so it's all set again.
+                    lock (_voices) if (_voices.TryGetValue(name, out var again)) again.Set = null;
+                }
                 placed.AddRange(items.Select(i => (i.Key, i.Value)));
                 if (fresh || duckChanged || linked == null) await DuckAsync(obs, name, duck).ConfigureAwait(false);
                 lock (_voices)

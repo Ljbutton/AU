@@ -87,7 +87,8 @@ public sealed partial class TournamentSession
             // Changed by its host since the channel was read (while an earlier one was being reposted): the next read settles it.
             if (!game.Host.Same(lobby) || !load.GameRecords.Contains(game)) continue;
             var built = commands.Select(c => c.Command.MessageId).ToList();
-            string key = string.Join(",", built);
+            // This very copy, so a slow read of the channel doesn't repost it; one its host changed during the repost is another, built in next time.
+            string key = Encoding.UTF8.GetString(file);
             if (!_settledVoids.Add(key)) continue;
             if (await Shared!.SettleVoidAsync(Shared.ChannelId, game, file, commands).ConfigureAwait(false))
                 _mainThread.Enqueue(() => MatchLocal(game.Id, game.Voided, game.VoidReason, built));

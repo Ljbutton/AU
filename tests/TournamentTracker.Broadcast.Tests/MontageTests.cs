@@ -173,7 +173,7 @@ public class MontageTests : IDisposable
             for (int i = 0; i < 600 && !montages.All.Any(m => m.Kind == "game" && m.Lobby == "ZZ" && m.State != "building"); i++) await Task.Delay(50);
             var game = montages.All.Single(m => m.Kind == "game" && m.Lobby == "ZZ");
             Assert.Equal("ready", game.State);
-            Assert.Contains(clip.Id, game.ClipIds);
+            Assert.Contains(clip, game.Clips);
             Assert.Equal("Acme", game.Sponsor);
             Assert.True(File.Exists(game.File));
 
@@ -200,7 +200,23 @@ public class MontageTests : IDisposable
             var rebuilt = await montages.RebuildAsync(archived.Id);
             Assert.Equal("ready", rebuilt.State);
             Assert.True(File.Exists(rebuilt.File));
-            Assert.Equal(new[] { clip.Id }, rebuilt.ClipIds);
+            Assert.Same(clip, rebuilt.Clips.Single());
+            // One from an earlier session, whose clip had the same id as today's (ids start again at r1): rebuilt from
+            // its own clip, and once played it's archived with that clip, so it can be rebuilt again.
+            string old = Path.Combine(_dir.Path, "earlier.mp4"), file = Path.Combine(_dir.Path, "earlier-archive.json");
+            File.Copy(clip.File!, old);
+            File.WriteAllText(file, JsonSerializer.Serialize(new[] { new ArchivedMontage { Id = "m1-old", Kind = "custom", Title = "Earlier", Created = _clock.Now, PlayedAt = _clock.Now, Clips = new() { new ArchivedClip(clip) { File = old, Title = "Earlier play" } } } }, JsonAs.CamelFile));
+            var later = new MontageManager(desk, replays, builder, desk.Sponsors, () => director.Settings.Replay, () => _clock.Now, file);
+            var again = await later.RebuildAsync("m1-old");
+            Assert.Equal("ready", again.State);
+            Assert.Equal(old, again.Clips.Single().File);
+            Assert.StartsWith("Montage: Earlier", await later.PlayAsync(again.Id));
+            obs.MediaState = "OBS_MEDIA_STATE_ENDED";
+            _clock.Advance(1);
+            await replays.TickAsync();
+            var kept = later.Archive.Single(a => a.Id != "m1-old").Clips.Single();
+            Assert.Equal((old, "Earlier play"), (kept.File, kept.Title));
+
             Assert.Contains("for good", montages.DeleteArchived(archived.Id));
             Assert.False(File.Exists(archived.File));
             Assert.DoesNotContain(montages.Archive, a => a.Id == archived.Id);

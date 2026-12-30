@@ -255,8 +255,8 @@ public sealed partial class Organizer : IDisposable
         try { data = JsonDocument.Parse(json).RootElement.Clone(); }
         catch (JsonException) { return ""; }
         string lobby = data.Str("lobby") ?? "";
-        if (lobby.Length == 0) return "";
-        long sent = data.Get("t", JsonValueKind.Number)?.GetInt64() ?? 0;
+        if (lobby.Length == 0 || !Sound(data)) return "";
+        long sent = data.Get("t").ValueKind == JsonValueKind.Number && data.Get("t").TryGetInt64(out long t) && t is > 0 and < MaxUnixSeconds ? t : 0;
         lock (_lock)
         {
             bool known = _lobbies.TryGetValue(lobby, out var have);
@@ -276,6 +276,22 @@ public sealed partial class Organizer : IDisposable
             }
         }
         return lobby;
+    }
+
+    /// <summary>The year 9999, the last a time in seconds can be.</summary>
+    private const long MaxUnixSeconds = 253402300800;
+
+    /// <summary>
+    /// The lists in a lobby's live data are as a mod writes them (or not there): players, standings and
+    /// events. A damaged message isn't taken, or it would stop every lobby's view, not just its own.
+    /// </summary>
+    private static bool Sound(JsonElement data)
+    {
+        // One letter for each value in a row: s is text, n a whole number.
+        bool Rows(string name, string row) => data.Get(name) is var rows && (rows.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+            || rows.ValueKind == JsonValueKind.Array && rows.EnumerateArray().All(r => r.ValueKind == JsonValueKind.Array && r.GetArrayLength() >= row.Length
+                && row.Zip(r.EnumerateArray()).All(x => x.First == 's' ? x.Second.ValueKind == JsonValueKind.String : x.Second.ValueKind == JsonValueKind.Number && x.Second.TryGetInt32(out _))));
+        return Rows("p", "snnnnnn") && Rows("st", "ss") && Rows("f", "sss");
     }
 
     public async Task LoadStandingsAsync()
@@ -349,7 +365,7 @@ public sealed partial class Organizer : IDisposable
             games = _load?.GameRecords;
         }
         int adv = Advance, per = GamesPerRound;
-        int round = lobbies.Select(l => l.Data.TryGetProperty("round", out var r) ? r.GetInt32() : 0).DefaultIfEmpty(0).Max();
+        int round = lobbies.Select(l => l.Data.Int("round") ?? 0).DefaultIfEmpty(0).Max();
         if (games != null && round == 0) round = games.Select(g => g.Round).DefaultIfEmpty(0).Max();
         // A round that hasn't had a game yet would show empty tables: keep the last round with games (its final standings) until then.
         int shown = round;

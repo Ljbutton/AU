@@ -100,6 +100,21 @@ public class BroadcastVoiceTests : IDisposable
             // Kept in obs.json.
             var saved = ObsSettings.Load(Path.Combine(_dir.Path, ObsSettings.FileName));
             Assert.Equal(350, saved.Voice.Offset["lj"]);
+
+            // The heard lobby's source deleted in OBS: made again, heard again, at its own level and delay.
+            await director.ApplyAsync(Air("full", "LJ"));
+            Assert.False(obs.Muted["TT Voice LJ"]);
+            lock (obs)
+            {
+                obs.Inputs.Remove("TT Voice LJ");
+                foreach (var scene in obs.Scenes.Values) scene.RemoveAll(i => i.Source == "TT Voice LJ");
+                obs.Muted.Remove("TT Voice LJ"); obs.Volume.Remove("TT Voice LJ"); obs.SyncOffset.Remove("TT Voice LJ");
+            }
+            await director.EnsureVoiceAsync();
+            Assert.Contains("TT Voice LJ", obs.Inputs.Keys);
+            Assert.False(obs.Muted["TT Voice LJ"]);
+            Assert.Equal(-6, obs.Volume["TT Voice LJ"]);
+            Assert.Equal(350, obs.SyncOffset["TT Voice LJ"]);
         }
         finally { desk.Dispose(); }
     }

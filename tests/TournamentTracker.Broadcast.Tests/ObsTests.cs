@@ -171,10 +171,15 @@ public sealed class FakeObs : IAsyncDisposable
             lock (this) hang = Hang.Contains(type);
             if (hang) continue;
             var (ok, comment, response) = await Process(type, data);
-            await Send(ws, new { op = 7, d = new { requestType = type, requestId = id, requestStatus = new { result = ok, code = ok ? 100 : 600, comment }, responseData = response } });
+            var answer = new { op = 7, d = new { requestType = type, requestId = id, requestStatus = new { result = ok, code = ok ? 100 : 600, comment }, responseData = response } };
+            if (Late?.Invoke(type) is { } wait) { _ = Task.Run(async () => { await wait; await Send(ws, answer); }); continue; }
+            await Send(ws, answer);
             if (ok) await After(type, data);
         }
     }
+
+    /// <summary>For a request whose answer (as it was when asked) only goes out once something else has happened; null: straight away.</summary>
+    public Func<string, Task?>? Late;
 
     /// <summary>Batches (RequestBatch messages) asked so far.</summary>
     public int Batches;

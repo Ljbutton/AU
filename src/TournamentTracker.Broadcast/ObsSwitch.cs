@@ -181,9 +181,11 @@ public sealed partial class ObsDirector
     {
         try
         {
+            // Noted before asking: the put-back can finish while OBS answers, and ours would be taken for theirs.
+            var last = _swap;
             var (current, all) = await obs.TransitionsAsync().ConfigureAwait(false);
             var fits = all.Where(t => t.Kind == kind + "_transition").Select(t => t.Name).ToList();
-            string user = _swap is { Restore: { } theirs } last && current == last.Use ? theirs : current;
+            string user = last is { Restore: { } theirs } && current == last.Use ? theirs : current;
             string? use = fits.Contains(user) ? user : fits.FirstOrDefault();
             string? restore = user.Length > 0 && user != use ? user : null;
             // Theirs, and already in: nothing to do (a put-back still due sets theirs anyway).
