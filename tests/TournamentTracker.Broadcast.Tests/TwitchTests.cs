@@ -219,6 +219,18 @@ public class TwitchTests : IDisposable
     }
 
     [Fact]
+    public async Task Your_own_banned_words_match_as_written_or_spelled_with_numbers()
+    {
+        await Start(set: s => s.BannedWords = new() { "69", " ", "", "N1nj4", "чит" });
+        Assert.False(_tw.Profane("Jake Rivera"));                     // a word without letters no longer matches everything
+        Assert.False(_tw.Profane("jakey 7"));
+        Assert.True(_tw.Profane("player69"));
+        Assert.True(_tw.Profane("NINJA kid"));
+        Assert.True(_tw.Profane("n1nj4"));
+        Assert.True(_tw.Profane("это ЧИТ"));
+    }
+
+    [Fact]
     public async Task Channel_point_shoutouts_are_filtered_matched_to_the_roster_and_approved_and_replays_play()
     {
         var api = await Start();

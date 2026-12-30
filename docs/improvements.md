@@ -1,6 +1,6 @@
 # What's left to do
 
-What needs doing, or could be done, to improve the tournament system, as of The Button and the mod **v0.1.69** and Red Alert **0.3.21** (29 December 2026; first written for v0.1.64). Each item says why, where the evidence is (file and line as of v0.1.64), and a rough size: **S** is under half a day, **M** is 1–2 days, **L** is 3 days or more.
+What needs doing, or could be done, to improve the tournament system, as of The Button and the mod **v0.1.70** and Red Alert **0.3.22** (30 December 2026; first written for v0.1.64). Each item says why, where the evidence is (file and line as of v0.1.64), and a rough size: **S** is under half a day, **M** is 1–2 days, **L** is 3 days or more.
 
 What each app already does is in [features-the-button.md](features-the-button.md), [features-mod.md](features-mod.md) and [features-red-alert.md](features-red-alert.md).
 
@@ -509,6 +509,23 @@ These ideas from earlier audits are in the code now, so they are not on the list
 - **The Referee tab on one screen,** with one void reason, the admin lobby list filled when the tab opens, and the "Not held for Submit" subtitle (`index.html:918`).
 
 ---
+
+## Done in 0.1.70
+
+Done in The Button and the mod 0.1.70 and Red Alert 0.3.22: the older bugs the clean-up found.
+
+- **A referee's void sticks** even when the host changes that same game while the mod is reposting it (`Voids.cs`): the changed copy gets the void built in on the next read.
+- **One leaderboard after a preliminary game** when the mod runs from its settings file, with no setup code or results channel (it was posted twice).
+- **One lobby's damaged live data no longer stops the others** in the organiser's view and Red Alert (`Organizer.cs`): it isn't taken, and that lobby keeps its last good data.
+- **In the referee's dimmed view, players going into a vent fade over 0.2 s,** as they do coming out (it was twice as fast).
+- **A lobby's voice source deleted in OBS while it's heard** is made again and heard again, at its own level and delay (`ObsVoice.cs`).
+- **The caster's own OBS transition isn't lost** when a second cut or fade comes just as OBS is putting it back (`ObsSwitch.cs`).
+- **Game replays past 200 in one run of Red Alert:** the oldest goes, not the new one (`GameReplays.cs`).
+- **Rebuilding a montage from an earlier session** uses its own clips, not today's with the same id, and once played it's archived with them, so it can be rebuilt again (`MontageManager.cs`).
+- **The montage archive's buttons don't move** while Delete asks "Sure?", so a double-click on Rebuild can't land on Replay.
+- **Your own banned words for shoutouts:** one without letters ("69") is looked for as written instead of matching everything, and one spelled with numbers ("n1nja") matches the word it stands for.
+- **An old player camera error** leaves the support bundle once the camera is there.
+- **Removed: "Count kills (staff view)"** on Red Alert's Settings page, a checkbox that did nothing.
 
 ## Done in 0.1.69
 

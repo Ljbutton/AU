@@ -92,6 +92,29 @@ public class OrganizerTests : IDisposable
         Assert.Equal("", SetupCode.BotIdOf("not-a-token"));
     }
 
+    [Theory]
+    [InlineData("""{"lobby":"MAL","phase":"Tasks","t":5,"f":["0:12"]}""")]                          // an event that isn't a list
+    [InlineData("""{"lobby":"MAL","phase":"Tasks","t":5,"f":[["0:12",3,"x"]]}""")]
+    [InlineData("""{"lobby":"MAL","phase":"Tasks","t":5,"p":[["Red",0,0]]}""")]                     // a player cut short
+    [InlineData("""{"lobby":"MAL","phase":"Tasks","t":5,"p":[["Red","0",0,0,0,0,0]]}""")]
+    [InlineData("""{"lobby":"MAL","phase":"Tasks","t":5,"st":{"Red":"4"}}""")]
+    [InlineData("""{"lobby":"MAL","phase":"Tasks","round":"two","t":99999999999999999}""")]        // a time no clock has
+    [InlineData("""{"lobby":"MAL","t":1.5}""")]
+    [InlineData("""{"lobby":"MAL","phase":""")]
+    public void One_lobbys_damaged_live_data_never_stops_the_others(string damaged)
+    {
+        var o = Organiser();
+        string title = TournamentSession.LiveTitlePrefix;
+        Assert.True(o.Take(title + "MAL", damaged));
+        Assert.True(o.Take(title + "LJ", """{"lobby":"LJ","phase":"Tasks","round":2,"t":50,"p":[["Red",0,0,0,1,2,5]],"st":[["Red","4"]],"f":[["0:12","kill","Red killed Blue"]]}"""));
+        Assert.True(o.Take(title + "MAL", damaged));
+        Assert.Equal(2, JsonSerializer.SerializeToElement(o.State()).GetProperty("Round").GetInt32());
+        Assert.Contains(o.LiveLobbies(), l => l.Label == "LJ" && l.Sent == 50);
+        // A good message from it later is taken as always.
+        Assert.True(o.Take(title + "MAL", """{"lobby":"MAL","phase":"Meeting","round":3,"t":60,"p":[],"st":[],"f":[]}"""));
+        Assert.Contains(o.LiveLobbies(), l => l.Label == "MAL" && l.Sent == 60);
+    }
+
     [Fact]
     public void Awards_list_the_top_three_in_each_category()
     {

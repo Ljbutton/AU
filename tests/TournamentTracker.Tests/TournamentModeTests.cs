@@ -435,6 +435,55 @@ public class TournamentModeTests : IDisposable
     }
 
     [Fact]
+    public async Task Referee_void_sticks_when_the_host_changes_that_game_while_it_is_being_reposted()
+    {
+        var (s, lobby) = AtRoundOne();
+        var game = Play(s, lobby);
+        Play(s, lobby);                                            // LJ-1 isn't the last game any more
+        await s.PendingPosts;
+        s.Pump();
+        string red = game.Players.First(p => p.ColorId == 0).Key;
+        // Just as the copy with the void built in goes to Discord, the host takes 2 points off in the Referee tab.
+        bool changed = false;
+        _http.Default = q =>
+        {
+            var answer = _discord.Handle(q);
+            if (!changed && _discord.Messages.Any(m => m.Content.StartsWith("Game LJ-1 is void")))
+            {
+                changed = true;
+                s.RunCommand($"!adjust LJ-1 {red} -2 left the call");
+            }
+            return answer;
+        };
+        _clock.Advance(1);
+        _discord.BotSays("results", "!void LJ-1 restarted after a crash", _clock.Now);
+        s.RunCommand("!lb");
+        await s.PendingPosts;
+        Assert.True(changed);
+        s.RunCommand("!lb");                                       // the next read finds the host's copy, and builds the void into it
+        await s.PendingPosts;
+        s.Pump();
+
+        _discord.Messages.RemoveAll(m => m.Content.StartsWith("!void"));
+        s.RunCommand("!lb");
+        await s.PendingPosts;
+        Assert.Equal(1, s.Combined!.Store.GamesRecorded);          // LJ-2 only
+        Assert.True(s.Combined.GameRecords.Single(g => g.Name == "LJ-1").Voided);
+        Assert.InRange(_discord.Messages.Count(m => m.Content.StartsWith("Game LJ-1 is void")), 1, 2);   // never over and over
+    }
+
+    [Fact]
+    public async Task A_preliminary_game_without_a_setup_code_posts_one_leaderboard()
+    {
+        var settings = new TrackerSettings { Mode = TrackerMode.Preliminary, TournamentName = "Cup", StatsWebhookUrl = Webhook, LiveStatus = false, ControlPort = -1, VerifyResults = false, Scoring = SheetRules.Fixed() };
+        var s = new TournamentSession(settings, _dir.Path, NullLog.Instance, new HttpClient(_http), () => _clock.Now, new FakeVoiceApi(), new VoicePresenceState("g1"));
+        _sessions.Add(s);
+        Play(s, Lobby());
+        await s.PendingPosts;
+        Assert.Single(_discord.Webhooks, w => FakeDiscord.Title(w.Payload).Contains("Leaderboard", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task A_disconnect_prompts_the_host_and_notes_it_for_referees()
     {
         var (s, lobby) = AtRoundOne();

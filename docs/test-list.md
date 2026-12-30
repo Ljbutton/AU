@@ -793,3 +793,13 @@ _The code was made smaller; nothing should look or work differently. These are t
 - [ ] The Watch page from another PC: sign in, pictures, **Show this**, and a suggestion arriving on the desk
 - [ ] The Stream Deck: lobby, cam, Preview, Take and sponsor keys light and work as before
 - [ ] The on-stream graphics in OBS look the same: names, status bar, standings, ticker, top 3, player card, storyline
+
+## New in 0.1.70 (Red Alert 0.3.22)
+
+- [ ] As the referee with the dimmed view on: a crewmate goes into a vent → their light fades out as gently as it comes back
+- [ ] A referee voids a game and the host changes a player's points in the same game straight after → after a minute the boards leave the game out; delete the `!void` message → it stays out
+- [ ] In OBS, delete **TT Voice** of the lobby on stream → within about 10 s it's back and the lobby is heard again
+- [ ] In OBS, pick your own transition (a stinger or a luma wipe), then press Cut and Fade quickly several times → a few seconds later OBS is back on yours
+- [ ] Replays page → Archive: press **Delete** once ("Sure? Delete for good") → the other buttons stay where they are
+- [ ] Rebuild a montage from an earlier day → it has that day's clips
+- [ ] Settings → Caster overlay: no "Count kills (staff view)"

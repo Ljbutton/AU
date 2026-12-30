@@ -148,6 +148,21 @@ public class GameReplayTests : IDisposable
     }
 
     [Fact]
+    public void The_newest_games_are_kept_and_the_oldest_go()
+    {
+        var replays = new GameReplays(null, () => _clock.Now);
+        for (int i = 1; i <= GameReplays.Keep + 3; i++)
+        {
+            _clock.Advance(1);
+            replays.Add("LJ", JsonDocument.Parse($"{{\"id\":\"g{i}\",\"name\":\"LJ-{i}\",\"players\":[],\"from\":0,\"frames\":[[0.1]],\"events\":[]}}").RootElement);
+        }
+        var kept = replays.List().Select(g => JsonSerializer.SerializeToElement(g).GetProperty("Name").GetString()).ToList();
+        Assert.Equal(GameReplays.Keep, kept.Count);
+        Assert.Equal($"LJ-{GameReplays.Keep + 3}", kept[0]);
+        Assert.Equal("LJ-4", kept[^1]);
+    }
+
+    [Fact]
     public void Stopping_simulation_forgets_its_games()
     {
         var replays = new GameReplays(Path.Combine(_dir.Path, "sim"), () => _clock.Now);

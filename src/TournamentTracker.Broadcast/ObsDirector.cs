@@ -386,8 +386,9 @@ public sealed partial class ObsDirector : IAsyncDisposable
     /// </summary>
     private async Task<bool> AddCamSourcesAsync(ObsClient obs, HashSet<string> inputs, bool full)
     {
-        if (CamFeeds?.Invoke() is not { } feeds || !Settings.Scenes.TryGetValue("cam", out var scene)) return false;
+        if (CamFeeds?.Invoke() is not { } feeds || !Settings.Scenes.TryGetValue("cam", out var scene)) { CamProblem = null; return false; }
         bool changed = false;
+        string? problem = null;
         foreach (var (lobby, url) in feeds)
         {
             if (LeftOver(lobby)) continue;
@@ -401,12 +402,13 @@ public sealed partial class ObsDirector : IAsyncDisposable
                 // The camera's own sound stays off (muted when it's made, and again at each full look).
                 if (added || moved || full) await TryAsync(obs.MuteAsync(name, true)).ConfigureAwait(false);
             }
-            catch (Exception e) { CamProblem = $"Player camera for {lobby}: {e.Message}"; }
+            catch (Exception e) { problem = $"Player camera for {lobby}: {e.Message}"; }
         }
+        CamProblem = problem;
         return changed;
     }
 
-    /// <summary>Why a player camera source couldn't be made (shown on the OBS page), or null.</summary>
+    /// <summary>Why a player camera source couldn't be made the last time they were looked over, or null.</summary>
     public string? CamProblem { get; private set; }
 
     /// <summary>Waits for a request that OBS may refuse without harm; whether it did it.</summary>

@@ -63,7 +63,7 @@ public sealed class CasterServer : IDisposable
         {
             if (Live(want)) _cast = want;
             else if (!Live(_cast))
-                _cast = lobbies.Where(l => l.Data.GetProperty("phase").GetString() != "Menu").OrderByDescending(l => l.Sent).Select(l => l.Label).FirstOrDefault() ?? _cast;
+                _cast = lobbies.Where(l => l.Data.Str("phase") != "Menu").OrderByDescending(l => l.Sent).Select(l => l.Label).FirstOrDefault() ?? _cast;
             if (!Live(_cast)) return;
             data = lobbies.First(l => l.Label.Same(_cast)).Data;
         }
@@ -98,20 +98,20 @@ public sealed class CasterServer : IDisposable
     /// <summary>What the caster's video pages read: the lobby being cast and every lobby's video. Public for tests.</summary>
     public string FeedsJson()
     {
-        var lobbies = _org.LiveLobbies().Where(l => l.Data.GetProperty("phase").GetString() != "Menu")
+        var lobbies = _org.LiveLobbies().Where(l => l.Data.Str("phase") != "Menu")
             .OrderBy(l => l.Label, StringComparer.OrdinalIgnoreCase).ToList();
         return JsonSerializer.Serialize(new
         {
             Cast = Casting,
             Lobbies = lobbies.Select(l =>
             {
-                var players = l.Data.TryGetProperty("p", out var p) ? p.EnumerateArray().ToList() : new List<JsonElement>();
+                var players = l.Data.Items("p").ToList();
                 return new
                 {
                     l.Label,
                     Video = Organizer.VideoUrl(l.Data),
                     Sound = Organizer.SoundUrl(l.Data),
-                    Phase = l.Data.GetProperty("phase").GetString(),
+                    Phase = l.Data.Str("phase"),
                     Alive = players.Count(x => x[2].GetInt32() == 0),
                     Total = players.Count,
                     // On stream: only what the players already know.
@@ -154,7 +154,7 @@ public sealed class CasterServer : IDisposable
             PerRound = I("per"),
             Phase = phase,
             Map = S("map"),
-            Players = d.GetProperty("p").EnumerateArray().Select(p => new
+            Players = d.Items("p").Select(p => new
             {
                 Name = p[0].GetString(),
                 Color = p[1].GetInt32(),
@@ -164,8 +164,8 @@ public sealed class CasterServer : IDisposable
             }).ToList(),
             StandingsTitle = I("round") > 0 ? $"Round {I("round")} standings" : "Standings",
             Advance = I("adv"),
-            Standings = d.GetProperty("st").EnumerateArray().Select(s => new { Name = s[0].GetString(), Points = s[1].GetString() }).ToList(),
-            Feed = d.GetProperty("f").EnumerateArray().Where(f => full || Organizer.PublicEvents.Contains(f[1].GetString() ?? ""))
+            Standings = d.Items("st").Select(s => new { Name = s[0].GetString(), Points = s[1].GetString() }).ToList(),
+            Feed = d.Items("f").Where(f => full || Organizer.PublicEvents.Contains(f[1].GetString() ?? ""))
                 .TakeLast(6).Select(f => new { At = f[0].GetString(), Text = f[2].GetString() }).ToList(),
         };
     }

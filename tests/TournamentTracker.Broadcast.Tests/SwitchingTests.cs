@@ -325,6 +325,22 @@ public class SwitchingTests : IAsyncLifetime
         await Task.Delay(1000);
         await Until(() => Current() == "Luma");
 
+        // A fade while OBS is putting Luma back after a cut (its answer to the fade still says "Cut"): Luma isn't lost.
+        await _director.ApplyAsync(new OnAir { Layout = "full", Slots = new List<string?> { "MAL" } }, "cut");
+        bool asked = false;
+        _obs.Late = type =>
+        {
+            if (asked || type != "GetSceneTransitionList") return null;
+            asked = true;
+            return Task.Run(async () => { await Until(() => Current() == "Luma"); await Task.Delay(100); });
+        };
+        await _director.ApplyAsync(new OnAir { Layout = "4up", Slots = new List<string?> { "MAL", "LJ", null, null } }, "fade");
+        _obs.Late = null;
+        Assert.True(asked);
+        Assert.Equal("Fade", Current());
+        await Task.Delay(1600);
+        await Until(() => Current() == "Luma");
+
         // Picked by hand in OBS while a cut of ours is in: it stays.
         await _director.ApplyAsync(new OnAir { Layout = "full", Slots = new List<string?> { "LJ" } }, "cut");
         lock (_obs) _obs.CurrentTransition = "Fade";

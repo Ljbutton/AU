@@ -766,9 +766,11 @@ public sealed class TwitchDirector : IDisposable
     public bool Profane(string text)
     {
         const string written = "013457@$!", meant = "oieastasi";
-        string Letters(string s) => Regex.Replace(s.ToLowerInvariant(), "[^a-z]", "");
-        string said = Letters(string.Concat(text.Select(c => written.Contains(c) ? meant[written.IndexOf(c)] : c)));
-        return Banned.Concat(Settings.BannedWords).Any(w => w.Length > 0 && said.Contains(Letters(w), StringComparison.Ordinal));
+        string Letters(string s) => Regex.Replace(string.Concat(s.Select(c => written.Contains(c) ? meant[written.IndexOf(c)] : c)).ToLowerInvariant(), "[^a-z]", "");
+        string said = Letters(text);
+        // A word without letters ("69") is looked for as it's written.
+        return Banned.Concat(Settings.BannedWords).Select(w => w.Trim()).Any(w => w.Any(char.IsAsciiLetter)
+            ? said.Contains(Letters(w), StringComparison.Ordinal) : w.Length > 0 && text.Contains(w, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task RedeemedAsync(JsonElement ev)

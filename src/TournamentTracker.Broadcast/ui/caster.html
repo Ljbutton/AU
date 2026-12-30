@@ -292,6 +292,7 @@ button.b.sw-onoff:not(.on){background:transparent;color:var(--muted);border-colo
 .ar details{grid-column:1/-1;font-size:12.5px}.ar summary{cursor:pointer;color:var(--muted)}
 .ar ol{margin:4px 0 0;padding-left:20px;display:grid;gap:2px}.ar li.gone{color:var(--muted);text-decoration:line-through}
 .ar .b.sure{background:var(--red);border-color:var(--red);color:#fff}
+.ar [data-ar=archiveDelete]{min-width:12.4em}   /* as wide as its "Sure?", so the others never move under the mouse */
 .warn{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 14px;background:#1a1408;border:1px solid var(--warn);border-left:5px solid var(--warn);color:#ffe2a8;font-size:14px}
 .warn.bad{background:#1c0806;border-color:var(--red);color:#ffb3ad}
 .warn b{font:700 18px/1 var(--hand);letter-spacing:.08em;text-transform:uppercase;color:#fff}
@@ -753,8 +754,7 @@ a.b:focus-visible{outline:2px solid var(--red);outline-offset:2px}
     <div class="pop rp-keymap" id="rp-keymap" hidden></div>
   </div>
   <div class="card cast-card" id="cast-card" data-page="settings">
-    <div class="row split"><div><b>Caster overlay</b> <span class="cast-state" id="org-casting"></span></div>
-      <div class="row"><label class="muted fs13"><input type="checkbox"> Count kills (staff view)</label></div></div>
+    <div class="row split"><div><b>Caster overlay</b> <span class="cast-state" id="org-casting"></span></div></div>
     <div class="urls" id="org-cast-url"></div>
     <div class="row" id="org-cast-list"></div>
     <div class="muted help" style="margin:0;font-size:12px">OBS Browser sources. The overlay, video and multiview follow what's on stream (the full-screen lobby, or slot 1 of a multi-view); Pin keeps them on one lobby. On the Live desk, keys 1–9 put that lobby in Preview (Shift+1–9 puts it on stream at once), Enter takes Preview on stream and N previews the lobby worth watching. Overlay 360×720, add <span class="mono">?full=1</span> on a delayed stream for roles and kills. Video (with the game sound of the lobby on air) and multiview (silent) 1920×1080: hosts turn on "Send my game to the caster" in their Button.</div>

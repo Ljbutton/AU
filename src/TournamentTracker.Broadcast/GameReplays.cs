@@ -73,7 +73,7 @@ public sealed class GameReplays
         {
             if (!_games.TryGetValue(id, out g!))
             {
-                g = new Game { Id = id, Lobby = lobby, First = now, Sim = sim };
+                g = new Game { Id = id, Lobby = lobby, First = now, Last = now, Sim = sim };
                 _games[id] = g;
                 foreach (var old in _games.Values.OrderByDescending(x => x.Last).Skip(Keep)) _games.Remove(old.Id);
             }
