@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using TournamentTracker.Control;
@@ -293,23 +292,7 @@ public sealed class WatchServer : IDisposable
     }
 
     /// <summary>This PC's addresses on its networks (IPv4), for the team's links.</summary>
-    public static List<string> LocalAddresses()
-    {
-        var list = new List<string>();
-        try
-        {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                foreach (var a in nic.GetIPProperties().UnicastAddresses)
-                    if (a.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address) && !a.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
-                        list.Add(a.Address.ToString());
-            }
-        }
-        catch (Exception) { }
-        // Home and venue networks (192.168.…, 10.…, 172.16–31.…) first.
-        return list.Distinct().OrderBy(a => a.StartsWith("192.168.", StringComparison.Ordinal) ? 0 : a.StartsWith("10.", StringComparison.Ordinal) ? 1 : a.StartsWith("172.", StringComparison.Ordinal) ? 2 : 3).ToList();
-    }
+    public static List<string> LocalAddresses() => LocalServer.Addresses();
 
     // ---- Serving ----------------------------------------------------------------------------------------
 

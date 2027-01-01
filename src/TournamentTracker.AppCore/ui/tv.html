@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'">
+<title>Tournament board</title>
+<!-- The TV board (TvServer.cs, TvBoard.cs): one screen, read from across the room, on a TV with little memory. No
+     pictures but the crewmate heads, nothing that moves, and a part is only redrawn when it changed. -->
+<style>
+@font-face{font-family:"Teko";font-weight:700;src:url(/fonts/teko-700.woff2) format("woff2")}
+@font-face{font-family:"Amatic SC";font-weight:700;src:url(/fonts/amatic-sc-700.woff2) format("woff2")}
+@font-face{font-family:"Varela Round";src:url(/fonts/varela-round.woff2) format("woff2")}
+/* 100rem wide and 56.25rem high on any 16:9 screen. */
+html{font-size:min(1vw,1.7778vh);--fg:#f2f4f7;--muted:#a3adba;--line:rgba(255,255,255,.14);--green:#2fbf58;--amber:#ffc15a;--red:#ff4d5e;--blue:#9cc3ff}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#07090d;color:var(--fg);overflow:hidden;cursor:none}
+body{font:1.7rem/1.25 "Varela Round",sans-serif;padding:2.4rem 3rem;display:flex;flex-direction:column}
+[hidden]{display:none!important}
+header{display:flex;align-items:baseline;gap:2rem;height:6rem;flex:none}
+h1{font:700 5rem/1 "Amatic SC",cursive;letter-spacing:.04em;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#round{font:700 3.2rem/1 "Teko",sans-serif;letter-spacing:.04em;color:var(--green);white-space:nowrap}
+#said{margin-left:auto;flex:none;color:var(--amber);font-size:1.5rem}
+main{flex:1;min-height:0;display:flex;gap:3rem}
+#lobbies{flex:1;min-width:0;display:grid;gap:1.4rem;align-content:start}
+#lobbies.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#table{flex:none;width:37rem;display:flex;flex-direction:column}
+.t2{font:700 3.2rem/1 "Amatic SC",cursive;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:var(--muted);font-size:1.5rem}
+/* A lobby: its state is the colour of its edge. */
+.lob{border-left:.5rem solid var(--line);padding:.2rem 0 .2rem 1.6rem;min-width:0}
+.lob.Tasks{border-color:var(--blue)}.lob.Meeting{border-color:var(--amber)}.lob.Lobby{border-color:var(--green)}
+.lob .top{display:flex;align-items:baseline;gap:1.4rem}
+.state{font:700 2.6rem/1 "Teko",sans-serif;letter-spacing:.04em;white-space:nowrap;flex:none;color:var(--muted)}
+.Tasks .state{color:var(--blue)}.Meeting .state{color:var(--amber)}.Lobby .state{color:var(--green)}
+.code{font:700 2.6rem/1 "Teko",sans-serif;letter-spacing:.12em;margin-left:auto;flex:none}
+.ps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.9rem 1.4rem;margin-top:1.6rem}
+.p{display:flex;align-items:center;gap:.9rem;min-width:0}
+.p img{width:4.6rem;height:4.6rem;flex:none}
+.p span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dead{opacity:.38}.dead span{text-decoration:line-through}
+.ev{margin-top:1.6rem;color:var(--muted);font-size:1.5rem}
+.ev div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev b{font-weight:400;color:var(--fg);margin-right:1rem}
+.many .lob{height:13.6rem;overflow:hidden}
+.many .ev{display:none}
+/* Two or three: smaller, still with names. Four to six, two beside each other: only the heads. */
+.many .ps{grid-template-columns:repeat(5,minmax(0,1fr));gap:.3rem .8rem;margin-top:.8rem}
+.many .p{gap:.5rem;font-size:1.35rem}
+.many .p img{width:2.4rem;height:2.4rem}
+.grid .lob{height:13rem}
+.grid .ps{display:flex;flex-wrap:wrap;gap:.25rem}
+.grid .p img{width:2.7rem;height:2.7rem}
+.grid .p span{display:none}
+.many .muted{font-size:1.35rem}
+.quiet{opacity:.5}
+.row{display:flex;align-items:center;gap:1rem;height:3.5rem;border-top:.1rem solid var(--line);font-size:1.8rem}
+.row .n{width:2.6rem;text-align:right;color:var(--muted);font:700 2.3rem/1 "Teko",sans-serif}
+.row img{width:2.7rem;height:2.7rem}
+.row .who{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .pts{font:700 2.7rem/1 "Teko",sans-serif}
+.row.up .n,.row.up .pts{color:var(--green)}
+.row.cut{border-top:.25rem dashed var(--green)}
+#rows{margin-top:1.2rem;border-bottom:.1rem solid var(--line)}
+#pages{margin-top:1rem;color:var(--muted);font-size:1.4rem;min-height:1.8rem}
+#center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:1.6rem}
+#center b{font:700 6rem/1 "Amatic SC",cursive;letter-spacing:.04em}
+#center i{font:700 15rem/.9 "Teko",sans-serif;letter-spacing:.1em;color:var(--green)}
+#center p{margin:0;font-size:2rem;color:var(--muted);max-width:66rem}
+</style>
+</head>
+<body>
+<header id="head" hidden><h1 id="title"></h1><span id="round"></span><span id="said"></span></header>
+<main id="main" hidden>
+  <section id="lobbies"></section>
+  <section id="table"><div class="t2" id="tt"></div><div class="muted" id="tn"></div><div id="rows"></div><div id="pages"></div></section>
+</main>
+<div id="center"><b>Connecting</b></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shown = {};
+function html(id, h) { if (shown[id] !== h) { shown[id] = h; $(id).innerHTML = h; } }
+const head = c => `<img src="/crew/${c >= 0 && c < 18 ? c : 15}.png" alt="">`;
+// Names in an event come as "[[6|Jake]]" from some places.
+const plain = t => String(t ?? '').replace(/\[\[(\d+)\|([^\]]*)\]\]/g, '$2');
+const STATE = { Lobby: 'Open', Tasks: 'Playing', Meeting: 'Meeting', GameOver: 'Game over' };
+const dots = (...parts) => parts.filter(Boolean).join(' · ');
+
+// This screen's own key: from the TV app (after the #), else made here once and kept by the browser.
+const given = new URLSearchParams(location.hash.slice(1));
+let key = given.get('key');
+if (!key) {
+  try { key = localStorage.getItem('tv-key'); } catch (e) { }
+  if (!key) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('tv-key', key); } catch (e) { }
+  }
+}
+const name = given.get('name') || 'A browser';
+const app = window.TvApp;                 // the TV app: looks for the PC again, and keeps the TV awake
+
+function center(h) { $('main').hidden = $('head').hidden = true; $('center').hidden = false; html('center', h); }
+
+// ---- The lobbies -----------------------------------------------------------------------------------
+function lobby(l) {
+  const alive = l.players.filter(p => !p.dead).length, playing = l.phase === 'Tasks' || l.phase === 'Meeting';
+  return `<div class="lob ${l.quiet ? 'quiet' : esc(l.phase)}">
+    <div class="top"><span class="t2">${esc(l.label || 'Lobby')}</span><span class="state">${l.quiet ? 'No news' : esc(STATE[l.phase] || l.phase)}</span>${l.phase === 'Lobby' && l.code && !l.quiet ? `<span class="code">${esc(l.code)}</span>` : ''}</div>
+    <div class="muted">${dots(l.perRound ? `Game ${l.game} of ${l.perRound}` : '', esc(l.map), playing ? `${alive} of ${l.players.length} alive` : `${l.players.length} player${l.players.length === 1 ? '' : 's'}`)}</div>
+    <div class="ps">${l.players.map(p => `<div class="p${p.dead ? ' dead' : ''}">${head(p.color)}<span>${esc(p.name)}</span></div>`).join('')}</div>
+    <div class="ev">${l.events.map(e => `<div><b>${esc(e.at)}</b>${esc(plain(e.text))}</div>`).join('')}</div>
+  </div>`;
+}
+
+// ---- The standings: 10 rows at a time; on to the next by itself, or with left and right ------------------
+const ROWS = 10, TURN = 12000, AFTER_KEY = 60000;
+let board = null, at = 0, turnAt = Date.now() + TURN;
+const pages = () => board.tables.flatMap(t => Array.from({ length: Math.max(1, Math.ceil(t.rows.length / ROWS)) }, (_, i) => ({ t, from: i * ROWS })));
+function drawTable() {
+  const all = pages();
+  $('table').hidden = !all.length;
+  if (!all.length) return;
+  at = (at % all.length + all.length) % all.length;
+  const { t, from } = all[at];
+  html('tt', esc(t.title)); html('tn', esc(t.note));
+  html('rows', t.rows.slice(from, from + ROWS).map((r, i) => `<div class="row${r.up ? ' up' : ''}${t.cut && from + i === t.cut ? ' cut' : ''}"><span class="n">${r.rank}</span>${head(r.color)}<span class="who">${esc(r.name)}</span><span class="pts">${r.points}</span></div>`).join(''));
+  html('pages', all.length > 1 ? `${at + 1} of ${all.length} · press left or right for more` : '');
+}
+function turn(by, wait) { if (board) { at += by; turnAt = Date.now() + wait; drawTable(); } }
+addEventListener('keydown', e => {
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (by) { e.preventDefault(); turn(by, AFTER_KEY); }
+});
+
+function draw() {
+  const b = board;
+  if (!b.lobbies.length && !b.tables.length) return center(`<b>${esc(b.tournament || 'Among Us')}</b><p>${esc(b.problem) || 'No lobby is open right now. It shows here as soon as a host opens one.'}</p>`);
+  $('center').hidden = true; $('main').hidden = $('head').hidden = false;
+  html('title', esc(b.tournament || 'Among Us')); html('round', b.round ? `Round ${b.round}` : '');
+  const n = b.lobbies.length;
+  $('lobbies').className = n > 3 ? 'many grid' : n > 1 ? 'many' : '';
+  // Six fit beside the standings; the ones in a game first when there are more.
+  const order = { Meeting: 0, Tasks: 0, Lobby: 1 };
+  const list = n > 6 ? [...b.lobbies].sort((x, y) => (x.quiet - y.quiet) || (order[x.phase] ?? 2) - (order[y.phase] ?? 2)).slice(0, 6) : b.lobbies;
+  html('lobbies', n ? list.map(lobby).join('') + (n > 6 ? `<div class="muted">And ${n - 6} more</div>` : '') : '<div class="t2">No lobby is open right now</div><div class="muted">It shows here as soon as a host opens one.</div>');
+  drawTable();
+}
+
+// ---- Asking The Button ------------------------------------------------------------------------------
+let okAt = Date.now(), liveAt = Date.now(), told = 0;
+async function ask() {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 6000);
+  try {
+    const r = await fetch('/board?name=' + encodeURIComponent(name), { headers: { 'X-Tv-Key': key }, cache: 'no-store', signal: stop.signal });
+    const d = await r.json();
+    okAt = Date.now();
+    if (d.waiting) {
+      board = null;
+      center(d.number ? `<b>Allow this screen on your PC</b><i>${esc(d.number)}</i><p>In The Button, open Settings and find TV board. Press Allow next to this number. You only do this once.</p>`
+        : '<b>This screen isn\'t allowed</b><p>In The Button, open Settings and look under TV board. If nothing waits there, switch TV board off and on again.</p>');
+      return;
+    }
+    if (!d.lobbies) throw 0;
+    board = d;
+    if (Date.now() > turnAt) { at++; turnAt = Date.now() + TURN; }
+    draw();
+    html('said', esc(d.problem));
+    if (d.lobbies.some(l => !l.quiet)) liveAt = Date.now();
+  } catch (e) {
+    const gone = Date.now() - okAt;
+    if (gone > 8000) {
+      if (board) html('said', 'No answer from The Button on the PC');
+      else center('<b>Can\'t reach The Button</b><p>Open The Button on your PC and check that the TV board is on in Settings.</p>');
+    }
+    // The PC may have a new address: the TV app looks for it again.
+    if (gone > 20000 && Date.now() - told > 20000) { told = Date.now(); app?.lost(); }
+  } finally { clearTimeout(t); }
+}
+async function loop() {
+  await ask();
+  // Nothing open for half an hour: the TV may go to sleep as it always does.
+  app?.awake(!!board && Date.now() - liveAt < 30 * 60000);
+  setTimeout(loop, 2000);
+}
+loop();
+</script>
+</body>
+</html>

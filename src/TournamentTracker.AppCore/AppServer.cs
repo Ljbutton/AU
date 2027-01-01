@@ -50,6 +50,10 @@ public sealed class AppSettings
     /// <summary>Send the game at 720p, 30 fps, at most 2.5 Mbps: for a slow upload.</summary>
     public bool LowQuality { get; set; }
 
+    /// <summary>The TV board is on: TVs on this network that were allowed once can show the standings and lobbies (see TvServer).</summary>
+    public bool TvBoard { get; set; }
+    public List<AllowedTv> Tvs { get; set; } = new();
+
     /// <summary>
     /// The Button's own token and port, kept across restarts (an update, say), so an open "Send my game
     /// to the caster" tab keeps reaching it. Made the first time.
@@ -87,6 +91,9 @@ public sealed class AppEnvironment
     public string? UnityLogs { get; set; }
     /// <summary>Check my connection's servers, sizes and timings (shorter, and pretend servers, in tests).</summary>
     public ConnectionCheck.Options CheckOptions { get; set; } = new();
+    /// <summary>The port the TV board tries first (0 in tests: any), and the address it listens on (null: every network).</summary>
+    public int TvPort { get; set; } = TvServer.DefaultPort;
+    public IPAddress? TvBind { get; set; }
     /// <summary>Opens a folder, file or web link with Windows.</summary>
     public Action<string> Open { get; set; } = _ => { };
     public string Version { get; set; } = "";
@@ -227,6 +234,8 @@ public sealed class AppServer : IDisposable
         // The bot stays online while The Button is open; the mod reaches Discord through it.
         _bridge = new DiscordBridge(() => DiscordBridge.FromSetupCode(_settings.SetupCode, _settings.HostDiscord),
             () => GamePath == null ? null : ModInstaller.DataDir(GamePath), connect: env.Bots);
+        Tv = new TvServer(TvBoardAsync, _settings.Tvs ?? new(), tvs => { _settings.Tvs = tvs; TrySave(); }, env.TvPort, env.TvBind);
+        if (_settings.TvBoard) Tv.Start();
     }
 
     public string? GamePath => _settings.GamePath;
@@ -376,6 +385,10 @@ public sealed class AppServer : IDisposable
                 _settings.ShowModConsole = on;
                 if (GameFolder is { } game) try { ModInstaller.SetConsole(game, on); } catch (Exception) { }
             }, "The mod's console window shows from the next start of Among Us.", "No console window from the next start of Among Us (the log is still in Settings → Mod and updates → Open log).")),
+            ("POST", "/app/tv") => Ok(Switch(on, () => { _settings.TvBoard = on; if (on) Tv.Start(); else Tv.Stop(); },
+                "The TV board is on. If Windows asks about the network, choose Allow.", "The TV board is off.")),
+            ("POST", "/app/tv/allow") => Ok(Tv.Allow(Arg("id")) is { } tv ? Say(true, $"{tv} shows the board now.") : Say(false, "That screen isn't waiting any more. Open the board on it again.")),
+            ("POST", "/app/tv/remove") => Ok(Tv.Remove(Arg("id")) ? Say(true, "It can't show the board.") : Say(false, "That screen isn't on the list any more.")),
             ("POST", "/app/hostdiscord") => Ok(await SaveHostDiscordAsync(input).ConfigureAwait(false)),
             ("POST", "/app/twitch") => Ok(SetTwitch(Arg("name").Trim())),
             _ => Error(404, "not found"),
@@ -572,6 +585,7 @@ public sealed class AppServer : IDisposable
             Share = new { Mode = ShareMode, Low = _settings.LowQuality, VoiceOn = !_settings.VoiceOff, Instructions = SendPage.Instructions(ShareMode, !_settings.VoiceOff) },
             Health = HealthView(status),
             ConnCheck = ConnectionCheckView(),
+            Tv = TvView(),
             Backup = _backup?.State,
             Damaged = _damaged,
         };
@@ -712,6 +726,42 @@ public sealed class AppServer : IDisposable
                 UploadText = r.UploadMbps is { } mbps ? ConnectionCheck.Mbps(mbps) : null,
                 Sent = SupportBundle.Size(r.BytesSent),
             },
+        };
+    }
+
+    // ---- The TV board -------------------------------------------------------------------------
+
+    internal TvServer Tv { get; }
+    private readonly TvBoard _tvBoard = new();
+    private readonly SemaphoreSlim _tvGate = new(1, 1);
+    private byte[] _tvJson = Array.Empty<byte>();
+    private DateTime _tvBuilt = DateTime.MinValue;
+
+    /// <summary>What the TVs show, put together at most once a second however many ask.</summary>
+    private async Task<byte[]> TvBoardAsync()
+    {
+        await _tvGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (DateTime.UtcNow - _tvBuilt < TimeSpan.FromSeconds(1)) return _tvJson;
+            JsonElement? organiser = _organizer is { } o ? JsonSerializer.SerializeToElement(o.State(), JsonAs.Camel) : null;
+            _tvJson = JsonSerializer.SerializeToUtf8Bytes(_tvBoard.Build(organiser, await StatusAsync().ConfigureAwait(false)), JsonAs.Camel);
+            _tvBuilt = DateTime.UtcNow;
+            return _tvJson;
+        }
+        finally { _tvGate.Release(); }
+    }
+
+    private object TvView()
+    {
+        var (allowed, waiting) = Tv.Tvs();
+        return new
+        {
+            On = _settings.TvBoard,
+            Tv.Problem,
+            Address = Tv.Port > 0 ? LocalServer.Addresses().Select(ip => $"http://{ip}:{Tv.Port}").FirstOrDefault() : null,
+            Allowed = allowed,
+            Waiting = waiting,
         };
     }
 
@@ -1139,6 +1189,7 @@ public sealed class AppServer : IDisposable
         _cts.Cancel();
         _tick.Dispose();
         _bridge.Dispose();
+        Tv.Dispose();
         _organizer?.Dispose();
         _voice?.Dispose();
         try { _listener.Stop(); } catch (Exception) { }

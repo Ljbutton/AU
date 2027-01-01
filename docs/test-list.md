@@ -803,3 +803,12 @@ _The code was made smaller; nothing should look or work differently. These are t
 - [ ] Replays page → Archive: press **Delete** once ("Sure? Delete for good") → the other buttons stay where they are
 - [ ] Rebuild a montage from an earlier day → it has that day's clips
 - [ ] Settings → Caster overlay: no "Count kills (staff view)"
+
+## New: the TV board
+
+- [ ] Settings → TV board → On: Windows asks about the network → Allow; the card says how to open it
+- [ ] Open Board on the Fire TV → it finds the PC by itself and shows a number; the same number in The Button → Allow → the board shows
+- [ ] A kill during a game → the board shows nothing; the next meeting → the player is crossed out
+- [ ] A finished game waits for Submit → the standings stay as they were; Submit → they change
+- [ ] Left and right on the remote turn the standings; Home and back into Board → it's there again without asking
+- [ ] Close The Button → the board says so; open it again → the board goes on by itself
