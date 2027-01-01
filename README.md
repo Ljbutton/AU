@@ -365,6 +365,14 @@ example the players on one side of the screen and the standings on the other. St
 and the feed stay hidden until there's something in them. Turning the switch off stops it;
 the choice is remembered.
 
+### TV board
+
+**Settings → TV board** shows the tournament full screen on a TV on the same network: every lobby and the
+standings, with only what the players already know. On a Fire TV the small **Board** app
+([tools/tv-board](tools/tv-board)) finds the PC by itself; on anything else, open the address shown there in a
+browser. Each screen is allowed once in The Button. It's off until you switch it on. More in
+[docs/features-the-button.md](docs/features-the-button.md#tv-board).
+
 ### Organiser tab (administration code)
 
 With an administration code pasted into Settings → Setup code, The Button gets an

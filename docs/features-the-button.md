@@ -399,6 +399,7 @@ tournament lobby's bot keeps in the private results channel, so it works on a PC
   Entire screen) and **Lower quality**, the same settings as the send page.
 * **Your Twitch:** the host's channel name, shown with their lobby on the tournament stream (sent
   with the game). Letters, numbers and _ only; empty removes it.
+* **TV board:** the tournament full screen on a TV on the same network (off by default). See *TV board* below.
 * **Tournament** (tournament codes with a results channel):
   * **Lead lobby:** **Take over** makes this lobby's game the one that builds the next round's
     lobbies and pings the players when the organiser starts a round from the Organiser tab; one
@@ -413,6 +414,23 @@ tournament lobby's bot keeps in the private results channel, so it works on a PC
   last copied at <time>", **Restore backup** (close Among Us first) and **Backup folder** (see
   *Safe saving and the backup*).
 * **Advanced** (folded): **Data folder**, **Config file** and **Mod log**.
+
+## TV board
+
+**Settings → TV board → Show the tournament on a TV**, for match nights:
+
+* **What it shows:** the tournament and round; every lobby (open with its code, playing, in a meeting, game over),
+  its map, game number and players; and the standings with the cut line. With the administration code that's every
+  lobby the Organiser tab knows, and each lobby's table plus all of them together; without it, this PC's own lobby
+  and its table. One lobby shows its latest meetings and ejections too. Tables turn by themselves every 12 seconds;
+  left and right on the remote turn them by hand.
+* **No spoilers:** only what the players already know. A death shows once a meeting revealed it; roles, kills and
+  tasks never do. A game that waits for **Submit** doesn't change the standings until it's submitted.
+* **On a Fire TV:** the **Board** app (`tools/tv-board`) finds the PC by itself and keeps the TV awake while a lobby is open
+  (and half an hour after). On anything else, open the address the card shows in a browser.
+* **Allow, once per screen:** a new screen shows a 4-digit number, and the card (and a pill in the top bar) asks
+  with the same number: **Allow** or **No**. Allowed screens are listed with **Remove**.
+* The Button has to stay open on the PC. The first time, Windows asks whether The Button may use the network: **Allow**.
 
 ## The mod: installing, updating and repairing
 
@@ -610,7 +628,7 @@ code (Settings → Administration → **Make setup codes**).
 
 ## Local connections
 
-Everything listens on this PC only (127.0.0.1). The Button's own requests, the Discord bridge and
+Everything listens on this PC only (127.0.0.1), except the TV board while it's switched on. The Button's own requests, the Discord bridge and
 the mod's connection each need a private key, so no website can drive them.
 
 | What | Port |
@@ -619,6 +637,7 @@ the mod's connection each need a private key, so no website can drive them.
 | The Discord bridge the mod uses | A free port each start, written in the mod's folder |
 | The mod's connection, which The Button talks to | 8766 (or a free one, written in the mod's folder) |
 | The stream overlay (mod) | 8765 |
+| The TV board, only while it's on: this network, allowed screens, the board and nothing else | 8790 (or the next free one up to 8799); TVs find the PC by UDP 8790 |
 
 ## Limits and requirements
 

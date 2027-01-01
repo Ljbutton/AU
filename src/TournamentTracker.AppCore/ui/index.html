@@ -478,6 +478,15 @@ details.advanced summary h2{margin:0}
     <p class="muted mb8">Shown on the tournament stream with your lobby, with the Twitch logo, so viewers can find your stream. Sent with your game when you turn on "Send my game to the caster".</p>
     <form class="row" id="twitch-form"><input id="twitch-name" placeholder="your channel name (twitch.tv/…)" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px"><button class="b primary">Save</button></form>
   </div>
+  <div class="card">
+    <h2>TV board</h2>
+    <div class="toggle"><div><b>Show the tournament on a TV</b><span>Standings and every lobby, full screen, on a TV on the same network. Only what the players already know: no roles, and a death only after the next meeting.</span></div><button class="b" id="tv-on"></button></div>
+    <p class="note bad mt8" id="tv-problem" hidden></p>
+    <div id="tv-box" hidden>
+      <div id="tv-list"></div>
+      <p class="muted m0 mt8 fs125" id="tv-how"></p>
+    </div>
+  </div>
   <div class="card" id="tour-card" hidden>
     <h2>Tournament</h2>
     <div class="toggle"><div><b>Lead lobby</b><span>The lead lobby's game builds the next round's lobbies and pings the players when the organiser starts a round from The Button's Organiser tab. One lobby at a time: usually yours.</span></div><button class="b" id="t-lead" data-cmd="lead"></button></div>
@@ -615,6 +624,7 @@ function renderAlerts() {
   else if (u.busy) list.push(['', `Updating The Button to ${u.available || 'the new version'}…`, null, 'busy']);
   else if (u.available && u.error) list.push(['bad', `The Button ${u.available} didn't install · Try again`, null, 'update']);
   else if (u.available) list.push(['', `The Button ${u.available} is out · Update`, null, 'update']);
+  if (S.tv.waiting.length) list.push(['', `${S.tv.waiting[0].name} wants to show the board`]);
   if (!S.setup) { if (!orgOnly) list.push(['', 'No setup code installed']); }
   else if (S.setup.error) list.push(['bad', 'Setup code damaged']);
   const a = S.status?.autoMute;
@@ -1193,6 +1203,7 @@ function renderSettings() {
   renderConnection();
   renderHostDiscord();
   renderAppUpdate();
+  renderTv();
   renderAdmin();
   renderBackup();
 }
@@ -1212,6 +1223,19 @@ function renderBackup() {
   $('backup-box').hidden = !b || !S.game.found;
   if (b) setText($('backup-line'), (b.files ? `It holds ${b.files} file${b.files === 1 ? '' : 's'}${b.copiedAt ? ', last copied at ' + clock(b.copiedAt) : ''}.` : 'Nothing copied yet: it starts with the mod\'s first saved game.') + (b.problem ? ' ' + b.problem : ''));
 }
+// The TV board: screens that wait for Allow (the same number shows on them), and the ones allowed.
+function renderTv() {
+  const t = S.tv;
+  lit('tv-on', t.on, 'On', 'Off');
+  showLine('tv-problem', t.on && t.problem);
+  $('tv-box').hidden = !t.on;
+  setHtml($('tv-list'), t.waiting.map(w => `<div class="note warn mt8 row split"><span><b>${esc(w.name)}</b> wants to show the board. It shows the number <b>${esc(w.number)}</b>.</span><span class="row"><button class="b primary" data-tv-allow="${esc(w.id)}">Allow</button><button class="b" data-tv-remove="${esc(w.id)}">No</button></span></div>`).join('')
+    + t.allowed.map(a => `<div class="toggle mt6"><div><b>${esc(a.name)}</b><span>${a.on ? 'Showing the board now' : 'Allowed'}</span></div><button class="b sm" data-tv-remove="${esc(a.id)}">Remove</button></div>`).join(''));
+  setText($('tv-how'), `On the Fire TV, open the Board app: it finds this PC by itself.${t.address ? ` On anything else, open ${t.address} in a browser.` : ''} A new screen has to be allowed here once. Keep The Button open while the board shows.`);
+}
+listen('tv-on', 'click', () => post('/app/tv', { on: String(!S.tv.on) }));
+listenIn('tv-list', 'click', '[data-tv-allow]', b => post('/app/tv/allow', { id: b.dataset.tvAllow }));
+listenIn('tv-list', 'click', '[data-tv-remove]', b => post('/app/tv/remove', { id: b.dataset.tvRemove }));
 function renderAdmin() {
   const on = !!S.admin;
   $('admin-card').hidden = !on;
